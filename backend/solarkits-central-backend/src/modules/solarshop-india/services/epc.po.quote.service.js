@@ -14,6 +14,7 @@ const {
   GovtTenderKit,
 } = require('../../admin-panel/models/india_solarshop_db');
 const { sendAdminNotification } = require('../../admin-panel/services/admin.notification.service');
+const poWarehouseLockSvc = require('../../admin-panel/services/poWarehouseLock.service');
 
 const LOCKED_AFTER_PAYMENT_STATUSES = [
   'PAYMENT_SUBMITTED',
@@ -304,13 +305,37 @@ async function submitPoQuoteRequest({ payload, actor }) {
   const resolvedContactPerson = contact_person || epcDoc?.name || null;
   const resolvedMobile = mobile || epcDoc?.whatsapp || epcDoc?.registered_whatsapp || null;
   const resolvedEmail = email || epcDoc?.email || null;
+
+  // Plan B v2: Shared Quote-Time Delivery Warehouse & Cross-State Resolution (Universal EPC + BDE + Franchisee)
+  const deliveryCtx = await poWarehouseLockSvc.resolveAndBuildQuoteDeliveryContext({
+    epc_id: resolvedEpcId,
+    requested_warehouse_id: payload.warehouse_id || payload.delivery_location?.warehouse_id || null,
+    delivery_location: payload.delivery_location || {
+      warehouse_id: payload.warehouse_id || null,
+      state_id: project_location?.state_id || null,
+      state_name: project_location?.state_name || null,
+      district_id: project_location?.district_id || null,
+      district_name: project_location?.district_name || null,
+      city: project_location?.city || null,
+      pincode: project_location?.pincode || null,
+      address: payload.address || null,
+      contact_person: resolvedContactPerson,
+      contact_phone: resolvedMobile,
+      site_type: payload.site_type || 'project_site',
+      map_link: payload.map_link || null,
+      delivery_instructions: payload.delivery_instructions || null,
+    },
+    project_location: project_location || {},
+    actor,
+  });
+
   const resolvedLocation = {
-    state_id: project_location?.state_id || epcDoc?.states?.[0]?._id || null,
-    state_name: project_location?.state_name || epcDoc?.state_name || epcDoc?.states?.[0]?.name || null,
-    district_id: project_location?.district_id || epcDoc?.districts?.[0]?._id || null,
-    district_name: project_location?.district_name || epcDoc?.district_name || epcDoc?.districts?.[0]?.name || null,
-    city: project_location?.city || null,
-    pincode: project_location?.pincode || epcDoc?.pincode || null,
+    state_id: deliveryCtx.project_location?.state_id || epcDoc?.states?.[0]?._id || null,
+    state_name: deliveryCtx.project_location?.state_name || epcDoc?.state_name || epcDoc?.states?.[0]?.name || null,
+    district_id: deliveryCtx.project_location?.district_id || epcDoc?.districts?.[0]?._id || null,
+    district_name: deliveryCtx.project_location?.district_name || epcDoc?.district_name || epcDoc?.districts?.[0]?.name || null,
+    city: deliveryCtx.project_location?.city || null,
+    pincode: deliveryCtx.project_location?.pincode || epcDoc?.pincode || null,
   };
 
   const request_id = await generateRequestId();
@@ -331,6 +356,13 @@ async function submitPoQuoteRequest({ payload, actor }) {
     expected_quantity: qty,
     project_name: project_name || null,
     project_location: resolvedLocation,
+    delivery_location: deliveryCtx.delivery_location,
+    epc_profile_gst_state_snapshot: deliveryCtx.epc_profile_gst_state_snapshot,
+    is_cross_state_delivery: deliveryCtx.is_cross_state_delivery,
+    acted_by_type: deliveryCtx.acted_by_type,
+    acted_by_id: deliveryCtx.acted_by_id,
+    acted_by_name: deliveryCtx.acted_by_name,
+    on_behalf_of_epc_id: deliveryCtx.on_behalf_of_epc_id,
     tender_reference: tender_reference || null,
     expected_procurement_date: expected_procurement_date ? new Date(expected_procurement_date) : null,
     required_delivery_timeline: required_delivery_timeline || null,
@@ -376,8 +408,9 @@ async function listPoQuoteRequests({ filter = {}, page = 1, limit = 20 }) {
   const [total, items, channelCounts] = await Promise.all([
     EpcPoQuoteRequest.countDocuments(query),
     EpcPoQuoteRequest.find(query)
-      .populate('epc_id', 'name email whatsapp gstin')
+      .populate('epc_id', 'name email whatsapp gstin state_name states')
       .populate('franchisee_id', 'company_name name email mobile')
+      .populate('bde_id', 'name full_name email mobile')
       .populate('combo_kit_id', 'kit_name name capacity_kw total_kw')
       .sort({ created_at: -1 })
       .skip((safePage - 1) * safeLimit)
@@ -411,8 +444,9 @@ async function getPoQuoteRequestById({ id }) {
     throw Object.assign(new Error('Valid PO quote request ID is required'), { statusCode: 400 });
   }
   const doc = await EpcPoQuoteRequest.findOne({ _id: id, deleted_at: null })
-    .populate('epc_id', 'name email whatsapp gstin')
+    .populate('epc_id', 'name email whatsapp gstin state_name states')
     .populate('franchisee_id', 'company_name name email mobile')
+    .populate('bde_id', 'name full_name email mobile')
     .populate('combo_kit_id', 'kit_name name capacity_kw total_kw')
     .lean();
   if (!doc) {
@@ -747,6 +781,9 @@ async function initiateFpoOrderFromQuote(doc, tx, actor) {
       ? 'FRANCHISEE'
       : 'SOLAR_EPC';
 
+  const lockPayload = poWarehouseLockSvc.buildPoInitiationLockPayload({ quoteDoc: doc, actor });
+  const dl = doc.delivery_location || doc.project_location || {};
+
   const fpo = await FpoOrder.create({
     po_number: poNumber,
     idempotency_key: `QUOTE-${doc.request_id}-${Date.now()}`,
@@ -774,19 +811,23 @@ async function initiateFpoOrderFromQuote(doc, tx, actor) {
       gstin: doc.gstin || null,
       phone: doc.mobile || null,
       email: doc.email || null,
-      state: doc.project_location?.state_name || null,
-      district: doc.project_location?.district_name || null,
+      state: dl.state_name || doc.project_location?.state_name || null,
+      district: dl.district_name || doc.project_location?.district_name || null,
     },
     destination_type: 'direct',
+    destination_address: dl.address || null,
+    destination_pincode: dl.pincode || doc.project_location?.pincode || null,
     delivery_address: {
-      state_id: doc.project_location?.state_id || null,
-      state_name: doc.project_location?.state_name || null,
-      district_id: doc.project_location?.district_id || null,
-      district_name: doc.project_location?.district_name || null,
-      pincode: doc.project_location?.pincode || null,
-      contact_name: doc.contact_person || doc.company_name || null,
-      contact_phone: doc.mobile || null,
+      line: dl.address || null,
+      state_id: dl.state_id || doc.project_location?.state_id || null,
+      state_name: dl.state_name || doc.project_location?.state_name || null,
+      district_id: dl.district_id || doc.project_location?.district_id || null,
+      district_name: dl.district_name || doc.project_location?.district_name || null,
+      pincode: dl.pincode || doc.project_location?.pincode || null,
+      contact_name: dl.contact_person || doc.contact_person || doc.company_name || null,
+      contact_phone: dl.contact_phone || doc.mobile || null,
     },
+    ...lockPayload,
     franchisee_id: doc.franchisee_id || null,
     epc_id: doc.epc_id || null,
     system_capacity_kw: doc.kit_kw || null,
@@ -822,6 +863,7 @@ async function initiateFpoOrderFromQuote(doc, tx, actor) {
   doc.converted_fpo_order_id = fpo._id;
   doc.converted_po_number = fpo.po_number;
   doc.status = 'PO_INITIATED';
+  doc.delivery_lock = lockPayload.delivery_lock;
   await doc.save();
 
   await logAudit({

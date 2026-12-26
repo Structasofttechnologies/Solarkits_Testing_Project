@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import axiosInstance from "@/utils/axiosInstance";
 
 import { trackEvent } from "@/utils/ga4";
+import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { useLanguage } from "@/i18n/LanguageContext";
@@ -32,6 +33,8 @@ export default function PoQuoteRequestModal({
   const [selectedTenderOption, setSelectedTenderOption] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [createdRequest, setCreatedRequest] = useState(null);
+  const [poWarehouses, setPoWarehouses] = useState([]);
+  const [epcGstSnapshot, setEpcGstSnapshot] = useState(null);
 
   const [form, setForm] = useState({
     expected_quantity: initialQuantity || 100,
@@ -40,6 +43,18 @@ export default function PoQuoteRequestModal({
     required_delivery_timeline: "",
     additional_requirements: "",
     wants_trial_kit: false,
+    warehouse_id: "",
+    state_id: "",
+    state_name: "",
+    district_name: "",
+    city: "",
+    pincode: "",
+    address: "",
+    site_type: "project_site",
+    contact_person: "",
+    contact_phone: "",
+    map_link: "",
+    delivery_instructions: "",
   });
 
   const trialQty = Math.max(1, Number(trialKitInfo?.trialKitQty || kit?.trial_kit_quantity || 1));
@@ -61,8 +76,32 @@ export default function PoQuoteRequestModal({
       required_delivery_timeline: "",
       additional_requirements: "",
       wants_trial_kit: false,
+      warehouse_id: "",
+      state_id: selectedState?.id || selectedState?._id || "",
+      state_name: selectedState?.name || user?.state_name || "",
+      district_name: selectedDistrict?.name || user?.district_name || "",
+      city: "",
+      pincode: user?.pincode || "",
+      address: user?.address || "",
+      site_type: "project_site",
+      contact_person: user?.name || "",
+      contact_phone: user?.whatsapp || user?.mobile || "",
+      map_link: "",
+      delivery_instructions: "",
     });
   }, [isOpen, initialQuantity]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    axiosInstance
+      .get("/india/v1/shop/delivery-eligibility/warehouses", { params: { order_type: "po" } })
+      .then((res) => {
+        const d = res.data?.data || {};
+        setPoWarehouses(Array.isArray(d.warehouses) ? d.warehouses : []);
+        setEpcGstSnapshot(d.epc_gst_snapshot || null);
+      })
+      .catch(() => { });
+  }, [isOpen]);
 
   const fetchModalReferenceData = useCallback((silent = false) => {
     if (!isOpen || !kit) return;
@@ -146,6 +185,34 @@ export default function PoQuoteRequestModal({
     }
   };
 
+  const selectedWhObj = poWarehouses.find((w) => String(w._id || w.id) === String(form.warehouse_id)) || null;
+  const effectiveTargetStateName = form.state_name || selectedWhObj?.state_name || selectedState?.name || user?.state_name || "";
+  const effectiveTargetStateId = form.state_id || selectedWhObj?.state_id || selectedState?.id || selectedState?._id || "";
+  const isCrossStatePreview = Boolean(
+    effectiveTargetStateName &&
+    epcGstSnapshot &&
+    ((epcGstSnapshot.registered_states?.length > 0 &&
+      !epcGstSnapshot.registered_states.some(
+        (s) =>
+          (effectiveTargetStateId && s.state_id && String(s.state_id) === String(effectiveTargetStateId)) ||
+          (s.state_name && s.state_name.trim().toLowerCase() === effectiveTargetStateName.trim().toLowerCase())
+      )) ||
+      (!epcGstSnapshot.registered_states?.length &&
+        epcGstSnapshot.primary_state_name &&
+        epcGstSnapshot.primary_state_name.trim().toLowerCase() !== effectiveTargetStateName.trim().toLowerCase()))
+  );
+
+  const handleWarehouseSelect = (whId) => {
+    const wh = poWarehouses.find((w) => String(w._id || w.id) === String(whId));
+    setForm((prev) => ({
+      ...prev,
+      warehouse_id: whId,
+      state_id: wh?.state_id || prev.state_id,
+      state_name: wh?.state_name || prev.state_name,
+      pincode: "",
+    }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const finalProjectName = form.project_name.trim();
@@ -153,17 +220,42 @@ export default function PoQuoteRequestModal({
       toast.error("Please select or enter Project / Tender Name");
       return;
     }
+    if (!form.warehouse_id && poWarehouses.length > 0) {
+      toast.error("Please select target delivery warehouse for this PO quote");
+      return;
+    }
     setSubmitting(true);
     try {
+      const targetStateId = form.state_id || selectedWhObj?.state_id || selectedState?.id || selectedState?._id || null;
+      const targetStateName = form.state_name || selectedWhObj?.state_name || selectedState?.name || user?.state_name || "";
       const res = await axiosInstance.post("/india/v1/shop/po-quotes/request", {
         combo_kit_id: kitId,
         expected_quantity: Number(form.expected_quantity),
         project_name: finalProjectName,
+        warehouse_id: form.warehouse_id || null,
+        delivery_location: {
+          warehouse_id: form.warehouse_id || null,
+          warehouse_name: selectedWhObj?.warehouse_name || null,
+          warehouse_code: selectedWhObj?.warehouse_code || null,
+          state_id: targetStateId,
+          state_name: targetStateName,
+          district_name: form.district_name.trim() || selectedDistrict?.name || user?.district_name || "",
+          city: form.city.trim() || null,
+          pincode: form.pincode.trim() || null,
+          address: form.address.trim() || null,
+          site_type: form.site_type || "project_site",
+          contact_person: form.contact_person.trim() || user?.name || "",
+          contact_phone: form.contact_phone.trim() || user?.whatsapp || "",
+          map_link: form.map_link.trim() || null,
+          delivery_instructions: form.delivery_instructions.trim() || null,
+        },
         project_location: {
-          state_id: selectedState?.id || selectedState?._id || null,
-          state_name: selectedState?.name || user?.state_name || "",
-          district_id: selectedDistrict?.id || selectedDistrict?._id || null,
-          district_name: selectedDistrict?.name || user?.district_name || "",
+          state_id: targetStateId,
+          state_name: targetStateName,
+          district_id: !isCrossStatePreview ? (selectedDistrict?.id || selectedDistrict?._id || null) : null,
+          district_name: form.district_name.trim() || selectedDistrict?.name || user?.district_name || "",
+          city: form.city.trim() || null,
+          pincode: form.pincode.trim() || null,
         },
         tender_reference: form.tender_reference.trim() || null,
         required_delivery_timeline: form.required_delivery_timeline.trim() || null,
@@ -451,6 +543,151 @@ export default function PoQuoteRequestModal({
                   onChange={(e) => setForm({ ...form, additional_requirements: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                 />
+              </div>
+
+              {/* Plan B v2: Quote-Time Target Delivery Warehouse & Cross-State Location */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2">
+                  <div>
+                    <div className="font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                      <FiLock size={12} className="text-amber-600" /> Target Delivery Warehouse & Site Details *
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Locked permanently on PO initiation. Cross-state delivery (different from GST state) is allowed here.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {epcGstSnapshot?.primary_state_name && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                        Profile GST State: {epcGstSnapshot.primary_state_name}
+                      </span>
+                    )}
+                    {isCrossStatePreview && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white">
+                        CROSS-STATE DELIVERY
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                      Serving Delivery Warehouse {poWarehouses.length > 0 ? "*" : ""}
+                    </label>
+                    <select
+                      required={poWarehouses.length > 0}
+                      value={form.warehouse_id}
+                      onChange={(e) => handleWarehouseSelect(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="">Select target delivery warehouse...</option>
+                      {poWarehouses.map((w) => (
+                        <option key={w._id || w.id} value={w._id || w.id}>
+                          {w.warehouse_name || w.warehouse_code} ({w.warehouse_code}){w.state_name ? ` — ${w.state_name}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                      Delivery Site Type
+                    </label>
+                    <select
+                      value={form.site_type}
+                      onChange={(e) => setForm({ ...form, site_type: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="project_site">Project Site</option>
+                      <option value="epc_warehouse">EPC Warehouse</option>
+                      <option value="other">Other Site</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Target State</label>
+                    <input
+                      value={form.state_name}
+                      onChange={(e) => setForm({ ...form, state_name: e.target.value })}
+                      placeholder="e.g. Uttar Pradesh / Gujarat"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">District / City</label>
+                    <input
+                      value={form.district_name}
+                      onChange={(e) => setForm({ ...form, district_name: e.target.value, city: e.target.value })}
+                      placeholder="e.g. Lucknow / Ahmedabad"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Delivery PIN Code</label>
+                    <DistrictPincodeSelect
+                      compact
+                      value={form.pincode}
+                      onChange={(pin) => setForm({ ...form, pincode: pin })}
+                      warehouseId={form.warehouse_id || null}
+                      orderType="po"
+                      stateId={effectiveTargetStateId || null}
+                      stateName={effectiveTargetStateName}
+                      districtName={form.district_name}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Site Contact Person & Phone</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        placeholder="Contact name"
+                        value={form.contact_person}
+                        onChange={(e) => setForm({ ...form, contact_person: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                      <input
+                        placeholder="10-digit phone"
+                        value={form.contact_phone}
+                        onChange={(e) => setForm({ ...form, contact_phone: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Full Site / Depot Address</label>
+                  <input
+                    placeholder="Plot / Industrial Area / Village / Landmark"
+                    value={form.address}
+                    onChange={(e) => setForm({ ...form, address: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Google Map Link (Optional)</label>
+                    <input
+                      placeholder="https://maps.google.com/..."
+                      value={form.map_link}
+                      onChange={(e) => setForm({ ...form, map_link: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Delivery Instructions (Optional)</label>
+                    <input
+                      placeholder="Crane/unloading notes, gate timings..."
+                      value={form.delivery_instructions}
+                      onChange={(e) => setForm({ ...form, delivery_instructions: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                </div>
               </div>
 
               {canOrderTrialNow && (

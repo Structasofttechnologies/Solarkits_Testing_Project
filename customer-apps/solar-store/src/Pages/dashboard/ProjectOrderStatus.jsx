@@ -16,6 +16,7 @@ import Button from "@/Components/Button";
 import CustomInput from "@/Components/CustomInput";
 import MapLocationPicker from "@/Components/MapLocationPicker";
 import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
+import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import GuidedSpotlightTour, { TourTriggerButton } from "@/Components/GuidedSpotlightTour";
 import { useLanguage } from "../../i18n/LanguageContext";
@@ -60,6 +61,71 @@ export default function ProjectOrderStatus() {
   // Trial feedback modal state
   const [feedbackModalOrder, setFeedbackModalOrder] = useState(null);
   const [poQuoteModalOrder, setPoQuoteModalOrder] = useState(null);
+
+  // Plan B v2: Loose Order Post-Confirmation Address Change Request Modal State
+  const [addrReqOrder, setAddrReqOrder] = useState(null);
+  const [addrReqList, setAddrReqList] = useState([]);
+  const [addrReqForm, setAddrReqForm] = useState({
+    line: "",
+    pincode: "",
+    district_name: "",
+    state_name: "",
+    contact_name: "",
+    contact_phone: "",
+    reason: "",
+  });
+  const [addrReqSubmitting, setAddrReqSubmitting] = useState(false);
+  const [addrReqMsg, setAddrReqMsg] = useState(null);
+
+  const handleOpenAddrReqModal = async (order) => {
+    setAddrReqOrder(order);
+    setAddrReqMsg(null);
+    const da = order.delivery_address || {};
+    setAddrReqForm({
+      line: da.line || "",
+      pincode: da.pincode || "",
+      district_name: da.district_name || "",
+      state_name: da.state_name || "",
+      contact_name: da.contact_name || "",
+      contact_phone: da.contact_phone || "",
+      reason: "",
+    });
+    setAddrReqList([]);
+    try {
+      const res = await axiosInstance.get(`/india/v1/shop/orders/${order._id}/address-change-requests`);
+      setAddrReqList(res.data?.data || []);
+    } catch (_) { }
+  };
+
+  const handleSubmitAddrReq = async (e) => {
+    e.preventDefault();
+    if (!addrReqOrder || !addrReqForm.reason.trim()) {
+      setAddrReqMsg({ type: "error", text: "Please enter a clear reason for changing delivery address." });
+      return;
+    }
+    setAddrReqSubmitting(true);
+    setAddrReqMsg(null);
+    try {
+      const res = await axiosInstance.post(`/india/v1/shop/orders/${addrReqOrder._id}/address-change-request`, {
+        proposed_address: {
+          line: addrReqForm.line.trim(),
+          pincode: addrReqForm.pincode.trim(),
+          district_name: addrReqForm.district_name.trim(),
+          state_name: addrReqForm.state_name.trim(),
+          contact_name: addrReqForm.contact_name.trim(),
+          contact_phone: addrReqForm.contact_phone.trim(),
+        },
+        reason: addrReqForm.reason.trim(),
+      });
+      setAddrReqMsg({ type: "success", text: res.data?.message || "Address change request submitted for Admin approval." });
+      const histRes = await axiosInstance.get(`/india/v1/shop/orders/${addrReqOrder._id}/address-change-requests`).catch(() => null);
+      if (histRes?.data?.data) setAddrReqList(histRes.data.data);
+    } catch (err) {
+      setAddrReqMsg({ type: "error", text: err.response?.data?.message || "Failed to submit address change request." });
+    } finally {
+      setAddrReqSubmitting(false);
+    }
+  };
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState("");
   const [feedbackSuccess, setFeedbackSuccess] = useState("");
@@ -2123,6 +2189,16 @@ export default function ProjectOrderStatus() {
                               <FaEye /> View Uploaded Receipt
                             </a>
                           )}
+                          {!isDelivered && !isRejected && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAddrReqModal(order)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-bold text-text-primary transition-colors cursor-pointer"
+                              title="Request Formal Address Change (Requires Admin Approval)"
+                            >
+                              <FaMapMarkerAlt size={11} className="text-primary" /> Request Address Change
+                            </button>
+                          )}
                         </div>
 
                         <span className="text-text-muted text-[11px]">
@@ -4066,6 +4142,126 @@ export default function ProjectOrderStatus() {
         ready={!loading && !poLoading}
         delayMs={900}
       />
+
+      {/* Plan B v2: Loose Order Post-Confirmation Address Change Request Modal */}
+      {addrReqOrder && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
+          <div className="bg-surface w-full max-w-lg rounded-2xl border border-border shadow-2xl overflow-hidden my-6">
+            <div className="p-4 sm:p-5 border-b border-border flex items-center justify-between bg-primary/5">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-text-primary flex items-center gap-2">
+                  <FaMapMarkerAlt className="text-primary" /> Request Address Change — {addrReqOrder.order_number}
+                </h3>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Warehouse stays locked to your GST state. Proposed PIN must be serviceable by the locked warehouse.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddrReqOrder(null)}
+                className="p-1.5 rounded-lg hover:bg-surface-hover text-text-muted cursor-pointer"
+              >
+                <FaTimes />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitAddrReq} className="p-4 sm:p-5 space-y-3 text-xs">
+              {addrReqMsg && (
+                <div className={`p-3 rounded-xl font-bold ${addrReqMsg.type === "error" ? "bg-rose-500/10 text-rose-600 border border-rose-500/30" : "bg-emerald-500/10 text-emerald-700 border border-emerald-500/30"}`}>
+                  {addrReqMsg.text}
+                </div>
+              )}
+              <div>
+                <label className="font-bold text-text-primary block mb-1">Proposed Street Address *</label>
+                <input
+                  required
+                  value={addrReqForm.line}
+                  onChange={(e) => setAddrReqForm((p) => ({ ...p, line: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">Delivery PIN Code *</label>
+                  <DistrictPincodeSelect
+                    compact
+                    required
+                    value={addrReqForm.pincode}
+                    onChange={(pin) => setAddrReqForm((p) => ({ ...p, pincode: pin }))}
+                    warehouseId={addrReqOrder.locked_warehouse_id || addrReqOrder.warehouse_id || addrReqOrder.warehouse?._id || null}
+                    orderType="loose"
+                    stateName={addrReqForm.state_name}
+                    districtName={addrReqForm.district_name}
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">District</label>
+                  <input
+                    value={addrReqForm.district_name}
+                    onChange={(e) => setAddrReqForm((p) => ({ ...p, district_name: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">State (GST Locked) 🔒</label>
+                  <input
+                    readOnly
+                    value={addrReqForm.state_name}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface-hover text-text-primary font-bold cursor-not-allowed"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">Contact Name</label>
+                  <input
+                    value={addrReqForm.contact_name}
+                    onChange={(e) => setAddrReqForm((p) => ({ ...p, contact_name: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">Contact Phone</label>
+                  <input
+                    value={addrReqForm.contact_phone}
+                    onChange={(e) => setAddrReqForm((p) => ({ ...p, contact_phone: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="font-bold text-text-primary block mb-1">Reason for Change *</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={addrReqForm.reason}
+                  onChange={(e) => setAddrReqForm((p) => ({ ...p, reason: e.target.value }))}
+                  placeholder="Explain why address change is needed..."
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                />
+              </div>
+              {addrReqList.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-surface-hover border border-border space-y-1 max-h-32 overflow-y-auto">
+                  <div className="font-black text-[11px] text-text-secondary">Submitted Requests ({addrReqList.length})</div>
+                  {addrReqList.map((r) => (
+                    <div key={r._id} className="flex items-center justify-between text-[11px] border-t border-border/50 pt-1">
+                      <span><strong>{r.request_number}</strong> • PIN {r.proposed_address?.pincode || "—"}</span>
+                      <span className="px-2 py-0.5 rounded-full font-bold uppercase text-[10px] bg-amber-500/15 text-amber-700">{r.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setAddrReqOrder(null)} className="px-4 py-2 rounded-xl border border-border font-bold cursor-pointer">
+                  Close
+                </button>
+                <button type="submit" disabled={addrReqSubmitting} className="px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white font-black cursor-pointer disabled:opacity-50">
+                  {addrReqSubmitting ? "Submitting..." : "Submit for Admin Approval"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

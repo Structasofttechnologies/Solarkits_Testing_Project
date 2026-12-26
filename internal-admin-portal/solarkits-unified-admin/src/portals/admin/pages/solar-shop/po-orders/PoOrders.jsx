@@ -120,6 +120,14 @@ export default function PoOrders({ moduleUniqueId }) {
 
   // PO Token Refund Requests State
   const [refundRequests, setRefundRequests] = useState([]);
+
+  // Plan B v2: PO Delivery Amendments & Loose Address Changes State
+  const [amendmentsList, setAmendmentsList] = useState([]);
+  const [addressChangesList, setAddressChangesList] = useState([]);
+  const [amendLoading, setAmendLoading] = useState(false);
+  const [amendFreightDraft, setAmendFreightDraft] = useState({});
+  const [amendNotesDraft, setAmendNotesDraft] = useState({});
+  const [amendReviewingId, setAmendReviewingId] = useState(null);
   const [refundLoading, setRefundLoading] = useState(false);
   const [refundSearch, setRefundSearch] = useState("");
   const [refundStatusFilter, setRefundStatusFilter] = useState("");
@@ -174,6 +182,20 @@ export default function PoOrders({ moduleUniqueId }) {
     }
   }, [moduleUniqueId]);
 
+  const fetchDeliveryAmendments = useCallback(async () => {
+    setAmendLoading(true);
+    try {
+      const [amdRes, addrRes] = await Promise.all([
+        axios.get(`${API_URL}/quote-settings/delivery-amendments?unique_id=${moduleUniqueId || "ADM_PO_ORDERS"}&req_for=view`, { headers: authHeaderObj() }).catch(() => null),
+        axios.get(`${API_URL}/quote-settings/address-change-requests?unique_id=${moduleUniqueId || "ADM_PO_ORDERS"}&req_for=view`, { headers: authHeaderObj() }).catch(() => null),
+      ]);
+      if (amdRes?.data?.success) setAmendmentsList(amdRes.data.data || []);
+      if (addrRes?.data?.success) setAddressChangesList(addrRes.data.data || []);
+    } finally {
+      setAmendLoading(false);
+    }
+  }, [moduleUniqueId]);
+
   // ── Fetch Active Countries ────────────────────────────────────────────────
   const fetchActiveCountries = useCallback(async () => {
     try {
@@ -205,13 +227,15 @@ export default function PoOrders({ moduleUniqueId }) {
       fetchFpoOrders();
       fetchActiveCountries();
       fetchRefundRequests();
+      fetchDeliveryAmendments();
     }
-  }, [token, countryName, fetchFpoOrders, fetchActiveCountries, fetchRefundRequests]);
+  }, [token, countryName, fetchFpoOrders, fetchActiveCountries, fetchRefundRequests, fetchDeliveryAmendments]);
 
   useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
     if (token) {
       fetchFpoOrders();
       fetchRefundRequests();
+      fetchDeliveryAmendments();
     }
   });
 
@@ -521,6 +545,58 @@ export default function PoOrders({ moduleUniqueId }) {
 
   const totalRefundRequestsCount = refundRequests.length;
   const pendingRefundsCount = refundRequests.filter((r) => r.status === "PENDING").length;
+  const pendingAmendmentsCount =
+    amendmentsList.filter((a) => a.status === "pending").length +
+    addressChangesList.filter((r) => r.status === "pending").length;
+
+  const handleReviewPoAmendment = async (amendmentId, decision, taxType) => {
+    setAmendReviewingId(amendmentId);
+    try {
+      const freightRupees = amendFreightDraft[amendmentId];
+      const revised_freight_paise =
+        freightRupees !== undefined && freightRupees !== "" ? Math.round(Number(freightRupees) * 100) : null;
+      const res = await axios.post(
+        `${API_URL}/quote-settings/delivery-amendments/${amendmentId}/review`,
+        {
+          decision,
+          revised_freight_paise,
+          tax_type: taxType,
+          tax_review_status: decision === "approved" ? "verified" : "pending",
+          tax_review_notes: amendNotesDraft[amendmentId] || "",
+          review_remarks: amendNotesDraft[amendmentId] || `Amendment ${decision} by Admin`,
+        },
+        { headers: authHeaderObj() }
+      );
+      if (res.data?.success) {
+        dispatch(setAlert({ type: "success", message: res.data.message || `Amendment ${decision}` }));
+        fetchDeliveryAmendments();
+        fetchFpoOrders();
+      }
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to review amendment" }));
+    } finally {
+      setAmendReviewingId(null);
+    }
+  };
+
+  const handleReviewAddressChange = async (requestId, decision) => {
+    setAmendReviewingId(requestId);
+    try {
+      const res = await axios.post(
+        `${API_URL}/quote-settings/address-change-requests/${requestId}/review`,
+        { decision, review_remarks: amendNotesDraft[requestId] || `Address change ${decision}` },
+        { headers: authHeaderObj() }
+      );
+      if (res.data?.success) {
+        dispatch(setAlert({ type: "success", message: res.data.message || `Request ${decision}` }));
+        fetchDeliveryAmendments();
+      }
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to review address change" }));
+    } finally {
+      setAmendReviewingId(null);
+    }
+  };
   const approvedRefundsCount = refundRequests.filter((r) => ["APPROVED", "PROCESSED"].includes(r.status)).length;
   const totalSettledRefundPaise = refundRequests
     .filter((r) => ["APPROVED", "PROCESSED"].includes(r.status))
@@ -578,6 +654,21 @@ export default function PoOrders({ moduleUniqueId }) {
               {pendingRefundsCount > 0 && (
                 <span className="inline-flex items-center justify-center px-1.5 py-0.2 text-[9px] font-black rounded-full bg-amber-400 text-amber-950 ml-0.5">
                   {pendingRefundsCount} new
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setActiveTab("delivery_amendments")}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer relative ${activeTab === "delivery_amendments"
+                  ? "bg-white text-primary shadow-lg"
+                  : "text-white/80 hover:text-white"
+                }`}
+            >
+              <FaTruckMoving size={13} />
+              <span>Delivery Amendments ({amendmentsList.length + addressChangesList.length})</span>
+              {pendingAmendmentsCount > 0 && (
+                <span className="inline-flex items-center justify-center px-1.5 py-0.2 text-[9px] font-black rounded-full bg-amber-400 text-amber-950 ml-0.5">
+                  {pendingAmendmentsCount} pending
                 </span>
               )}
             </button>
@@ -1300,6 +1391,154 @@ export default function PoOrders({ moduleUniqueId }) {
               );
             }}
           />
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {/* TAB 3: PO DELIVERY AMENDMENTS & LOOSE ADDRESS CHANGE REVIEWS              */}
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {activeTab === "delivery_amendments" && (
+        <div className="space-y-6">
+          <div className="card p-5 border border-border space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-black text-text-primary">
+                  Bulk PO Delivery Amendments (Freight Re-Costing &amp; Tax Review)
+                </h2>
+                <p className="text-xs text-text-secondary">
+                  Review requested changes to locked PO warehouses/addresses. Historical dispatches remain preserved.
+                </p>
+              </div>
+              <Button size="sm" onClick={fetchDeliveryAmendments} disabled={amendLoading}>
+                {amendLoading ? "Refreshing..." : "Refresh"}
+              </Button>
+            </div>
+
+            {amendmentsList.length === 0 ? (
+              <p className="text-xs text-text-muted py-6 text-center">No PO delivery amendment requests found.</p>
+            ) : (
+              <div className="space-y-3">
+                {amendmentsList.map((a) => (
+                  <div key={a._id} className="p-4 rounded-2xl border border-border bg-bg space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-black text-sm text-text-primary">{a.amendment_number}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-700">PO: {a.po_number}</span>
+                        {a.is_cross_state_after && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-600 text-white">
+                            Cross-State ({a.tax_type || "IGST"})
+                          </span>
+                        )}
+                      </div>
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${a.status === "approved" ? "bg-emerald-500/15 text-emerald-700" : a.status === "rejected" ? "bg-rose-500/15 text-rose-700" : "bg-amber-500/15 text-amber-700"}`}>
+                        {a.status}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl bg-surface border border-border">
+                        <div className="text-[10px] font-black uppercase text-text-muted">Original Locked Location</div>
+                        <div className="font-bold text-text-primary mt-0.5">{a.original_location_snapshot?.warehouse_name || "Assigned Hub"}</div>
+                        <div className="text-[11px] text-text-secondary">
+                          {[a.original_location_snapshot?.district_name, a.original_location_snapshot?.state_name, a.original_location_snapshot?.pincode].filter(Boolean).join(", ") || "—"}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-surface border border-amber-300">
+                        <div className="text-[10px] font-black uppercase text-amber-700">Proposed Location</div>
+                        <div className="font-bold text-text-primary mt-0.5">{a.proposed_location?.warehouse_name || "Assigned Hub"}</div>
+                        <div className="text-[11px] text-text-secondary">
+                          {[a.proposed_location?.district_name, a.proposed_location?.state_name, a.proposed_location?.pincode].filter(Boolean).join(", ") || "—"}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-text-secondary">
+                      <strong>Reason:</strong> {a.reason} • <strong>Actor:</strong> {a.acted_by_type || "epc"} ({a.acted_by_name || a.epc_id?.name || "—"})
+                    </div>
+                    {a.status === "pending" && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
+                        <input
+                          type="number"
+                          placeholder={`Revised Freight ₹ (Orig: ₹${Math.round((a.original_freight_paise || 0) / 100)})`}
+                          value={amendFreightDraft[a._id] ?? ""}
+                          onChange={(e) => setAmendFreightDraft((p) => ({ ...p, [a._id]: e.target.value }))}
+                          className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs w-52"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Tax review & approval notes..."
+                          value={amendNotesDraft[a._id] ?? ""}
+                          onChange={(e) => setAmendNotesDraft((p) => ({ ...p, [a._id]: e.target.value }))}
+                          className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs flex-1 min-w-[180px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={amendReviewingId === a._id}
+                          onClick={() => handleReviewPoAmendment(a._id, "approved", a.is_cross_state_after ? "IGST" : "CGST_SGST")}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          Approve Amendment
+                        </button>
+                        <button
+                          type="button"
+                          disabled={amendReviewingId === a._id}
+                          onClick={() => handleReviewPoAmendment(a._id, "rejected", a.tax_type)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="card p-5 border border-border space-y-4">
+            <h2 className="text-base font-black text-text-primary">
+              Loose Order Post-Confirmation Address Change Requests ({addressChangesList.length})
+            </h2>
+            {addressChangesList.length === 0 ? (
+              <p className="text-xs text-text-muted py-4 text-center">No loose address change requests found.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {addressChangesList.map((r) => (
+                  <div key={r._id} className="p-3.5 rounded-xl border border-border bg-bg flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-text-primary">
+                        {r.request_number} • Order: {r.order_number || r.order_id}
+                      </div>
+                      <div className="text-[11px] text-text-secondary">
+                        Proposed PIN: <strong>{r.proposed_address?.pincode || "—"}</strong> • Address: {r.proposed_address?.line || r.proposed_address?.address || "—"}
+                      </div>
+                      <div className="text-[11px] text-text-muted">Reason: {r.reason}</div>
+                    </div>
+                    {r.status === "pending" ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={amendReviewingId === r._id}
+                          onClick={() => handleReviewAddressChange(r._id, "approved")}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={amendReviewingId === r._id}
+                          onClick={() => handleReviewAddressChange(r._id, "rejected")}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-200 text-slate-700">{r.status}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

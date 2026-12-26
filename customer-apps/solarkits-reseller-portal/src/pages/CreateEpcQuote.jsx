@@ -26,6 +26,7 @@ import {
   FiCpu,
   FiList,
   FiGrid,
+  FiLock,
 } from "react-icons/fi";
 import api from "../services/api";
 
@@ -451,6 +452,51 @@ export default function CreateEpcQuote() {
     contact_person: "",
     mobile: "",
   });
+  const [looseEligibility, setLooseEligibility] = useState(null);
+  const [loadingLooseEligibility, setLoadingLooseEligibility] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const epcId = selectedEpc?._id;
+    if (!epcId) {
+      setLooseEligibility(null);
+      return;
+    }
+    setLoadingLooseEligibility(true);
+    const params = { epc_id: epcId };
+    if (deliveryDetails.state_name?.trim()) {
+      params.state_name = deliveryDetails.state_name.trim();
+    }
+    api
+      .get("/india/v1/reseller/delivery-eligibility/loose", { params })
+      .then((res) => {
+        if (!active) return;
+        if (res.data?.status === "success") {
+          const data = res.data.data;
+          setLooseEligibility(data);
+          if (selectedQuoteMode === "loose_quote") {
+            if (Array.isArray(data?.registered_gst_states) && data.registered_gst_states.length > 0 && !deliveryDetails.state_name?.trim()) {
+              setDeliveryDetails((prev) => ({
+                ...prev,
+                state_name: data.registered_gst_states[0],
+              }));
+            }
+            if (data?.locked_warehouse?._id) {
+              setSelectedWarehouseId(String(data.locked_warehouse._id));
+            }
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setLooseEligibility(null);
+      })
+      .finally(() => {
+        if (active) setLoadingLooseEligibility(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedEpc?._id, deliveryDetails.state_name, selectedQuoteMode]);
 
   const [selectedIndustry, setSelectedIndustry] = useState(null);
   const [selectedProject, setSelectedProject] = useState(null);
@@ -711,6 +757,20 @@ export default function CreateEpcQuote() {
       return;
     }
 
+    if (
+      currentStep === 2 &&
+      selectedQuoteMode === "loose_quote" &&
+      deliveryType !== "franchisee_warehouse" &&
+      looseEligibility &&
+      looseEligibility.is_requested_state_allowed === false
+    ) {
+      setError(
+        looseEligibility.reason ||
+          `Loose quotation delivery is locked to EPC GST-registered state(s): ${(looseEligibility.registered_gst_states || []).join(", ") || "None"}.`
+      );
+      return;
+    }
+
     if (currentStep === 3 && selectedKit) {
       fetchWarranties(selectedKit._id);
     }
@@ -726,6 +786,18 @@ export default function CreateEpcQuote() {
   // Submit and Generate Quote
   const handleGenerateQuote = async (isDraft = false) => {
     setError("");
+    if (
+      selectedQuoteMode === "loose_quote" &&
+      deliveryType !== "franchisee_warehouse" &&
+      looseEligibility &&
+      looseEligibility.is_requested_state_allowed === false
+    ) {
+      setError(
+        looseEligibility.reason ||
+          `Loose quotation delivery is locked to EPC GST-registered state(s): ${(looseEligibility.registered_gst_states || []).join(", ") || "None"}.`
+      );
+      return;
+    }
     setGenerating(true);
     try {
       const payload = {
@@ -736,7 +808,7 @@ export default function CreateEpcQuote() {
         industry_type_id: selectedKit?.industry_type_id || undefined,
         project_type_id: selectedKit?.project_type_id || undefined,
         combo_kit_id: selectedKit._id,
-        warehouse_id: selectedWarehouseId || undefined,
+        warehouse_id: (selectedQuoteMode === "loose_quote" && looseEligibility?.locked_warehouse?._id) || selectedWarehouseId || undefined,
         quantity: Number(quantity),
         quote_mode: selectedQuoteMode,
         is_trial_kit: selectedQuoteMode === "trial_quote",
@@ -1583,6 +1655,65 @@ export default function CreateEpcQuote() {
                 </span>
               </div>
 
+              {/* Loose Order GST-State Warehouse Lock Card */}
+              {selectedEpc && selectedQuoteMode === "loose_quote" && deliveryType !== "franchisee_warehouse" && (
+                <div
+                  className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
+                    looseEligibility && looseEligibility.is_requested_state_allowed === false
+                      ? "bg-rose-50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+                      : "bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <FiLock size={14} className="shrink-0" />
+                      <span>Loose Order GST-State Warehouse Lock</span>
+                    </div>
+                    {loadingLooseEligibility && (
+                      <span className="text-[11px] opacity-75">Checking GST eligibility...</span>
+                    )}
+                  </div>
+                  {looseEligibility && (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-semibold">Registered GST States:</span>
+                        {(looseEligibility.registered_gst_states || []).length > 0 ? (
+                          looseEligibility.registered_gst_states.map((st) => (
+                            <span
+                              key={st}
+                              className="px-2 py-0.5 rounded-full bg-white/80 dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 font-bold text-emerald-800 dark:text-emerald-300"
+                            >
+                              {st}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-rose-700 dark:text-rose-300 font-bold">No verified GST state found</span>
+                        )}
+                      </div>
+                      {looseEligibility.locked_warehouse && (
+                        <div className="text-[11px]">
+                          <span className="font-semibold">Assigned Fulfillment Warehouse: </span>
+                          <span className="font-bold">
+                            {looseEligibility.locked_warehouse.name}
+                            {looseEligibility.locked_warehouse.code ? ` (${looseEligibility.locked_warehouse.code})` : ""}
+                          </span>
+                          {looseEligibility.locked_warehouse.state ? ` — ${looseEligibility.locked_warehouse.state}` : ""}
+                        </div>
+                      )}
+                      {looseEligibility.is_requested_state_allowed === false && (
+                        <div className="flex items-start gap-1.5 pt-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                          <FiAlertCircle size={14} className="shrink-0 mt-0.5" />
+                          <span>
+                            {looseEligibility.reason ||
+                              "Selected state is not in EPC GST-registered states. Loose quotes are locked to verified GST state(s) only."}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
               {/* Delivery Address Form */}
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-4">
                 <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -1632,13 +1763,34 @@ export default function CreateEpcQuote() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">State</label>
-                    <input
-                      type="text"
-                      value={deliveryDetails.state_name}
-                      onChange={(e) => setDeliveryDetails({ ...deliveryDetails, state_name: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                    />
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                      State {selectedQuoteMode === "loose_quote" && deliveryType !== "franchisee_warehouse" && looseEligibility?.registered_gst_states?.length > 0 ? "(GST Locked)" : ""}
+                    </label>
+                    {selectedQuoteMode === "loose_quote" && deliveryType !== "franchisee_warehouse" && looseEligibility?.registered_gst_states?.length > 0 ? (
+                      <select
+                        value={deliveryDetails.state_name}
+                        onChange={(e) => setDeliveryDetails({ ...deliveryDetails, state_name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+                      >
+                        {!looseEligibility.registered_gst_states.includes(deliveryDetails.state_name) && (
+                          <option value={deliveryDetails.state_name || ""}>
+                            {deliveryDetails.state_name || "Select GST Registered State"}
+                          </option>
+                        )}
+                        {looseEligibility.registered_gst_states.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={deliveryDetails.state_name}
+                        onChange={(e) => setDeliveryDetails({ ...deliveryDetails, state_name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">District</label>

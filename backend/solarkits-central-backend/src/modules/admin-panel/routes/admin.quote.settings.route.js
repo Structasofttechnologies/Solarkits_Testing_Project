@@ -46,4 +46,13 @@ router.put('/po-quotes/:id/status',          check_auth, check_permissions(PERM_
 router.post('/po-quotes/:id/extend-validity',check_auth, check_permissions(PERM_EDIT), poQuotesH.extend_po_quote_validity);
 router.post('/po-quotes/transactions/:txId/verify', check_auth, check_permissions(PERM_EDIT), poQuotesH.verify_po_token_payment);
 
+/* ── Plan B v2: Warehouse PIN Lookup & Delivery Amendments / Address Reviews ─ */
+const deliveryEligibilityAdminH = require('../../solarshop-india/controller/v1.handlers/delivery.eligibility.handler');
+router.get('/delivery-eligibility/warehouses',        check_auth, check_permissions(PERM_VIEW), deliveryEligibilityAdminH.get_po_warehouses);
+router.get('/delivery-eligibility/pincodes',          check_auth, check_permissions(PERM_VIEW), deliveryEligibilityAdminH.get_warehouse_pincodes);
+router.get('/delivery-amendments',                    check_auth, check_permissions(PERM_VIEW), deliveryEligibilityAdminH.admin_list_po_amendments);
+router.post('/delivery-amendments/:amendmentId/review', check_auth, check_permissions(PERM_EDIT), deliveryEligibilityAdminH.admin_review_po_amendment);
+router.get('/address-change-requests',                check_auth, check_permissions(PERM_VIEW), deliveryEligibilityAdminH.admin_list_address_changes);
+router.post('/address-change-requests/:requestId/review', check_auth, check_permissions(PERM_EDIT), deliveryEligibilityAdminH.admin_review_address_change);
+
 module.exports = router;

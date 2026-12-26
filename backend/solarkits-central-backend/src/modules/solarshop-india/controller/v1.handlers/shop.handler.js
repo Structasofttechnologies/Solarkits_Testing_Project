@@ -3318,13 +3318,34 @@ const confirm_order = async (req, res) => {
     }
 
     const gstCheck = await checkGstVerificationForOrder(customer_id, items);
-    if (!gstCheck.allowed) {
+    if (gstCheck && !gstCheck.allowed) {
       return res.status(400).json({
         success: false,
         gst_required: true,
         state_id: gstCheck.state_id,
         message: gstCheck.message
       });
+    }
+
+    // Plan B v2: Enforce GST-state warehouse & PIN lock when any loose order item is confirmed online
+    const isLooseOnlineOrder = items.some((it) => it && (it.order_type === 'loose_order' || it.order_type === 'loose' || it.is_loose_order || it.productTier === 'loose')) &&
+      !items.some((it) => it && (it.order_type === 'po_order' || it.order_type === 'po' || it.order_type === 'bulk_po'));
+    if (isLooseOnlineOrder && req.body?.delivery_address) {
+      try {
+        const { validateLooseOrderEligibility } = require('../../../admin-panel/services/deliveryEligibility.service');
+        await validateLooseOrderEligibility({
+          epc_id: customer_id,
+          delivery_address: req.body.delivery_address,
+          warehouse_id: req.body.warehouse_id || null,
+          items,
+        });
+      } catch (eligErr) {
+        return res.status(eligErr.statusCode || 403).json({
+          success: false,
+          code: eligErr.code || 'LOOSE_ELIGIBILITY_FAILED',
+          message: eligErr.message,
+        });
+      }
     }
 
     const activeResvs = await InventoryReservation.find({
@@ -3840,13 +3861,34 @@ const create_request_order = async (req, res) => {
     }
 
     const gstCheck = await checkGstVerificationForOrder(customer_id, items);
-    if (!gstCheck.allowed) {
+    if (gstCheck && !gstCheck.allowed) {
       return res.status(400).json({
         success: false,
         gst_required: true,
         state_id: gstCheck.state_id,
         message: gstCheck.message
       });
+    }
+
+    // Plan B v2: Enforce GST-state warehouse & PIN lock when any loose order item is confirmed online
+    const isLooseOnlineOrder = items.some((it) => it && (it.order_type === 'loose_order' || it.order_type === 'loose' || it.is_loose_order || it.productTier === 'loose')) &&
+      !items.some((it) => it && (it.order_type === 'po_order' || it.order_type === 'po' || it.order_type === 'bulk_po'));
+    if (isLooseOnlineOrder && req.body?.delivery_address) {
+      try {
+        const { validateLooseOrderEligibility } = require('../../../admin-panel/services/deliveryEligibility.service');
+        await validateLooseOrderEligibility({
+          epc_id: customer_id,
+          delivery_address: req.body.delivery_address,
+          warehouse_id: req.body.warehouse_id || null,
+          items,
+        });
+      } catch (eligErr) {
+        return res.status(eligErr.statusCode || 403).json({
+          success: false,
+          code: eligErr.code || 'LOOSE_ELIGIBILITY_FAILED',
+          message: eligErr.message,
+        });
+      }
     }
 
     const reqItems = [];
@@ -5274,6 +5316,9 @@ const create_epc_offline_checkout = async (req, res) => {
     }
 
     let fulfillment_mode = body.fulfillment_mode || 'direct_site';
+    if (body.warehouse_id && !offline_payment_data.warehouse_id) {
+      offline_payment_data.warehouse_id = body.warehouse_id;
+    }
     let order_load_metrics = body.order_load_metrics;
     if (typeof order_load_metrics === 'string') {
       try { order_load_metrics = JSON.parse(order_load_metrics); } catch (e) { }
@@ -5852,7 +5897,22 @@ const update_order_address = async (req, res) => {
 
     const order = await PurchaseOrder.findOne({ _id: id, customer_id });
     if (!order) {
-      return res.status(444).json({ success: false, message: "Order not found." });
+      const epcOrd = await EpcOrder.findOne({ _id: id, epc_id: customer_id });
+      if (epcOrd) {
+        return res.status(400).json({
+          success: false,
+          code: 'AMENDMENT_REQUIRED',
+          message: 'Direct address changes are locked after order placement. Please submit a formal Address Change Request for Admin approval.',
+        });
+      }
+      return res.status(404).json({ success: false, message: "Order not found." });
+    }
+    if (['confirmed', 'processing', 'dispatched', 'delivered'].includes(String(order.order_status || order.status || '').toLowerCase())) {
+      return res.status(400).json({
+        success: false,
+        code: 'AMENDMENT_REQUIRED',
+        message: 'Confirmed orders cannot overwrite delivery address directly. Please submit a formal Address Change Request.',
+      });
     }
 
     // Validate that the delivery address's district matches the order's ordering district boundary!
@@ -7736,14 +7796,31 @@ const reorder_against_epc_po = async (req, res) => {
       }));
     }
 
-    // ── Validate Delivery PIN Code against Admin-configured district pincodes ──
-    if (delivery_address?.pincode) {
+    // ── Plan B v2: Enforce Permanent PO Warehouse Lock & Serviceable PINs ──
+    const { enforcePoWarehouseOnReorderOrDispatch } = require('../../../admin-panel/services/poWarehouseLock.service');
+    let poLockResult = null;
+    try {
+      poLockResult = await enforcePoWarehouseOnReorderOrDispatch({
+        parentPoDoc: parentPo,
+        requested_warehouse_id: req.body.warehouse_id || delivery_address?.warehouse_id || null,
+        delivery_address: delivery_address || {},
+      });
+    } catch (lockErr) {
+      return res.status(lockErr.statusCode || 400).json({
+        success: false,
+        code: lockErr.code || 'PO_WAREHOUSE_LOCKED',
+        message: lockErr.message,
+      });
+    }
+
+    // ── Validate Delivery PIN Code against Admin-configured district pincodes (legacy fallback when no locked warehouse) ──
+    if (delivery_address?.pincode && !poLockResult?.locked_warehouse_id) {
       const { validateCheckoutDistrictPincode } = require('../../../admin-panel/services/epc.offline.checkout.service');
       try {
         await validateCheckoutDistrictPincode({
           ...delivery_address,
-          district_id: delivery_address.district_id || parentPo.district_id || null,
-          state_id: delivery_address.state_id || parentPo.state_id || null,
+          district_id: delivery_address.district_id || parentPo.delivery_location?.district_id || parentPo.district_id || null,
+          state_id: delivery_address.state_id || poLockResult?.locked_state_id || parentPo.state_id || null,
         });
       } catch (pinErr) {
         return res.status(400).json({ success: false, status: 'error', message: pinErr.message });
@@ -7752,7 +7829,7 @@ const reorder_against_epc_po = async (req, res) => {
 
     // ── Check if delivery state allows online orders ──
     let onlineAllowedForState = false;
-    const stateIdToCheck = delivery_address?.state_id || parentPo.state_id;
+    const stateIdToCheck = delivery_address?.state_id || poLockResult?.locked_state_id || parentPo.state_id;
     if (stateIdToCheck) {
       try {
         const rCfg = await RegionPaymentConfig.findOne({ state_id: stateIdToCheck, is_active: { $ne: false } }).lean();
@@ -7784,6 +7861,19 @@ const reorder_against_epc_po = async (req, res) => {
       payment_method: finalIsOnlineOrder ? 'icici_ecollection' : (payment_method || (offline_payment ? 'offline_bank_transfer' : 'bank_transfer')),
       pay_full_amount: Boolean(pay_full_amount),
       offline_payment: offline_payment || null,
+      warehouse_id: poLockResult?.locked_warehouse_id || parentPo.locked_warehouse_id || parentPo.warehouse_id || null,
+      warehouse_code: poLockResult?.locked_warehouse_code || parentPo.locked_warehouse_code || parentPo.warehouse_code || null,
+      locked_warehouse_id: poLockResult?.locked_warehouse_id || parentPo.locked_warehouse_id || null,
+      locked_warehouse_code: poLockResult?.locked_warehouse_code || parentPo.locked_warehouse_code || null,
+      locked_warehouse_name: poLockResult?.locked_warehouse_name || parentPo.locked_warehouse_name || null,
+      delivery_location: poLockResult?.delivery_location || parentPo.delivery_location || null,
+      epc_profile_gst_state_snapshot: parentPo.epc_profile_gst_state_snapshot || null,
+      is_cross_state_delivery: Boolean(parentPo.is_cross_state_delivery),
+      delivery_lock: parentPo.delivery_lock || null,
+      acted_by_type: req.bde ? 'bde' : 'epc',
+      acted_by_id: req.bde_id || accountId,
+      acted_by_name: req.user?.name || req.user?.company_name || 'Solar EPC Partner',
+      on_behalf_of_epc_id: accountId,
       actor_id: accountId,
       req,
     });
