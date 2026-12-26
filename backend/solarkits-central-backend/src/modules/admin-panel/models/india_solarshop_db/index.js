@@ -296,4 +296,8 @@ module.exports = {
   EpcPoQuoteRequest: require('./epc_po_quote_requests.schema'),
   EpcPoTokenTransaction: require('./epc_po_token_transactions.schema'),
   EpcPoQuoteAuditLog: require('./epc_po_quote_audit_logs.schema'),
+
+  // --- Plan B v2: Delivery Amendments & Address Change Requests ---
+  OrderAddressChangeRequest: require('./order_address_change_requests.schema'),
+  PoDeliveryAmendment: require('./po_delivery_amendments.schema'),
 };

@@ -15,6 +15,8 @@ export default function DistrictPincodeSelect({
   districtName = "",
   stateId = null,
   stateName = "",
+  warehouseId = null,
+  orderType = null,
   onPincodesLoaded,
   error = null,
   disabled = false,
@@ -38,10 +40,11 @@ export default function DistrictPincodeSelect({
   const cleanDistrictName = (districtName || "").trim();
   const cleanStateId = stateId ? String(stateId).trim() : "";
   const cleanStateName = (stateName || "").trim();
+  const cleanWarehouseId = warehouseId ? String(warehouseId).trim() : "";
 
-  // Fetch district pincodes from Admin-backed GeoLevel2 endpoint
+  // Fetch pincodes: strictly scoped to locked Warehouse when warehouseId is supplied (with fallback to district-pincodes)
   useEffect(() => {
-    if (!cleanDistrictId && !cleanDistrictName) {
+    if (!cleanWarehouseId && !cleanDistrictId && !cleanDistrictName) {
       setPincodes([]);
       setResolvedDistrictName("");
       onPincodesLoadedRef.current?.({
@@ -54,8 +57,8 @@ export default function DistrictPincodeSelect({
     }
 
     let cancelled = false;
-    // Immediate fetch when districtId is known; slight debounce when resolving by typed name
-    const delayMs = cleanDistrictId ? 0 : 300;
+    // Immediate fetch when warehouseId or districtId is known; slight debounce when resolving by typed name
+    const delayMs = cleanWarehouseId || cleanDistrictId ? 0 : 300;
 
     const timer = setTimeout(async () => {
       setLoading(true);
@@ -67,6 +70,60 @@ export default function DistrictPincodeSelect({
       });
 
       try {
+        if (cleanWarehouseId) {
+          const whParams = { warehouse_id: cleanWarehouseId };
+          if (cleanStateId) whParams.state_id = cleanStateId;
+          if (cleanDistrictId) whParams.district_id = cleanDistrictId;
+          if (orderType) whParams.order_type = orderType;
+
+          const whRes = await axios.get(`${API_URL}/india/v1/shop/delivery-eligibility/pincodes`, {
+            params: whParams,
+            withCredentials: true,
+          }).catch(() => null);
+
+          if (!cancelled && whRes?.data?.data?.has_strict_pincodes) {
+            const whPins = (whRes.data.data.pincodes || []).map((p) => ({
+              pincode: p.pincode,
+              locality: p.district_name || p.state_name || whRes.data.data.warehouse?.warehouse_name || "",
+              district_name: p.district_name || "",
+              state_name: p.state_name || "",
+            }));
+            const whMeta = {
+              id: cleanDistrictId || null,
+              name: cleanDistrictName || whRes.data.data.warehouse?.warehouse_name || "",
+              state_id: cleanStateId || whRes.data.data.warehouse?.state_id || null,
+              state_name: cleanStateName || "",
+              warehouse_locked: true,
+              warehouse_name: whRes.data.data.warehouse?.warehouse_name || "",
+            };
+            setPincodes(whPins);
+            setResolvedDistrictName(whMeta.warehouse_name || cleanDistrictName);
+            onPincodesLoadedRef.current?.({
+              pincodes: whPins,
+              district: whMeta,
+              hasConfiguredPincodes: whPins.length > 0,
+              warehouseLocked: true,
+              loading: false,
+            });
+            setLoading(false);
+            return;
+          }
+        }
+
+        if (!cleanDistrictId && !cleanDistrictName) {
+          if (!cancelled) {
+            setPincodes([]);
+            setResolvedDistrictName("");
+            onPincodesLoadedRef.current?.({
+              pincodes: [],
+              district: null,
+              hasConfiguredPincodes: false,
+              loading: false,
+            });
+          }
+          return;
+        }
+
         const params = {};
         if (cleanDistrictId) params.district_id = cleanDistrictId;
         if (cleanDistrictName) params.district_name = cleanDistrictName;
@@ -118,7 +175,7 @@ export default function DistrictPincodeSelect({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cleanDistrictId, cleanDistrictName, cleanStateId, cleanStateName]);
+  }, [cleanDistrictId, cleanDistrictName, cleanStateId, cleanStateName, cleanWarehouseId, orderType]);
 
   // Close dropdown on outside click or Escape key
   useEffect(() => {

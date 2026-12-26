@@ -12,6 +12,9 @@ const schema = new mongoose.Schema({
   allow_loose_batteries:   { type: Boolean, default: true },
   allow_loose_bos:         { type: Boolean, default: true },
   loose_markup_percentage: { type: Number, default: 5 },
+  enforce_gst_state_lock:     { type: Boolean, default: true },
+  lock_warehouse_to_gst_state:{ type: Boolean, default: true },
+  filter_pincodes_to_warehouse:{ type: Boolean, default: true },
   custom_notes:            { type: String, default: '' },
   is_active:               { type: Boolean, default: true },
   deleted_at:              { type: Date, default: null }

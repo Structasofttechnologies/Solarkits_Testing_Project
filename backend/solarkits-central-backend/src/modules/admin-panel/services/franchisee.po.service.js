@@ -131,6 +131,19 @@ async function createPoDraft({
   payment_method = null,
   pay_full_amount = false,
   offline_payment = null,
+  warehouse_id = null,
+  warehouse_code = null,
+  locked_warehouse_id = null,
+  locked_warehouse_code = null,
+  locked_warehouse_name = null,
+  delivery_location = null,
+  epc_profile_gst_state_snapshot = null,
+  is_cross_state_delivery = null,
+  delivery_lock = null,
+  acted_by_type = null,
+  acted_by_id = null,
+  acted_by_name = null,
+  on_behalf_of_epc_id = null,
   actor_id,
   req,
 }) {
@@ -814,6 +827,21 @@ async function createPoDraft({
 
     // ── Price Lock — EPC PO Drawdown (locked to parent PO's unit price) ──
     price_lock: priceLockData,
+
+    // ── Plan B v2: Inherit or store immutable PO Warehouse Lock ──
+    warehouse_id: warehouse_id || parentPoDoc?.locked_warehouse_id || parentPoDoc?.warehouse_id || null,
+    warehouse_code: warehouse_code || parentPoDoc?.locked_warehouse_code || parentPoDoc?.warehouse_code || null,
+    locked_warehouse_id: locked_warehouse_id || parentPoDoc?.locked_warehouse_id || parentPoDoc?.warehouse_id || null,
+    locked_warehouse_code: locked_warehouse_code || parentPoDoc?.locked_warehouse_code || parentPoDoc?.warehouse_code || null,
+    locked_warehouse_name: locked_warehouse_name || parentPoDoc?.locked_warehouse_name || parentPoDoc?.delivery_location?.warehouse_name || null,
+    delivery_location: delivery_location || parentPoDoc?.delivery_location || null,
+    epc_profile_gst_state_snapshot: epc_profile_gst_state_snapshot || parentPoDoc?.epc_profile_gst_state_snapshot || null,
+    is_cross_state_delivery: is_cross_state_delivery != null ? Boolean(is_cross_state_delivery) : Boolean(parentPoDoc?.is_cross_state_delivery),
+    delivery_lock: delivery_lock || parentPoDoc?.delivery_lock || null,
+    acted_by_type: acted_by_type || (created_by_role === 'BDE' ? 'bde' : created_by_role === 'FRANCHISEE' ? 'reseller' : 'epc'),
+    acted_by_id: acted_by_id || actor_id || null,
+    acted_by_name: acted_by_name || creator_name || null,
+    on_behalf_of_epc_id: on_behalf_of_epc_id || epc_id || null,
 
     // ── PO Origin Tag — for Accounts and Warehouse display ──────────────
     po_origin: poOriginData,
