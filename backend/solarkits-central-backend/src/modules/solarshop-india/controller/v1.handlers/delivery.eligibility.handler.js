@@ -5,6 +5,8 @@ const poLockSvc = require('../../../admin-panel/services/poWarehouseLock.service
 const {
   OrderAddressChangeRequest,
   PoDeliveryAmendment,
+  FpoOrder,
+  EpcOrder,
 } = require('../../../admin-panel/models/india_solarshop_db');
 
 function resolveActor(req) {
@@ -193,11 +195,130 @@ exports.admin_list_po_amendments = async (req, res) => {
     if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
     if (req.query.fpo_order_id) filter.fpo_order_id = req.query.fpo_order_id;
     const items = await PoDeliveryAmendment.find(filter)
-      .populate('epc_id', 'name company_name email whatsapp gstin state_name')
+      .populate('epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name address pincode')
+      .populate('on_behalf_of_epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name')
+      .populate('fpo_order_id', 'po_number status created_at total_booked_quantity fulfilled_quantity remaining_quantity grand_total_paise customer_details created_by_role creator_name items.item_name items.quantity')
       .sort({ created_at: -1 })
       .limit(100)
       .lean();
-    return res.json({ success: true, status: 'success', data: items });
+
+    const poIds = [...new Set(items.map((i) => String(i.fpo_order_id?._id || i.fpo_order_id || '')).filter(Boolean))];
+    const epcIds = [...new Set(items.map((i) => String(i.epc_id?._id || i.epc_id || '')).filter(Boolean))];
+
+    const [childFpos, epcDirectOrders, epcParentFpos] = await Promise.all([
+      poIds.length > 0 && FpoOrder
+        ? FpoOrder.find({ parent_po_id: { $in: poIds }, deleted_at: null })
+            .select('parent_po_id po_number status total_quantity items.item_name items.quantity grand_total_paise delivery_location.warehouse_name delivery_location.state_name delivery_location.district_name delivery_address.district_name delivery_address.state_name created_at')
+            .sort({ created_at: -1 })
+            .lean()
+        : [],
+      epcIds.length > 0 && EpcOrder
+        ? EpcOrder.find({ epc_id: { $in: epcIds } })
+            .select('epc_id order_number order_type order_status grand_total_paise items.item_name items.quantity delivery_address.district_name delivery_address.state_name created_at')
+            .sort({ created_at: -1 })
+            .limit(100)
+            .lean()
+        : [],
+      epcIds.length > 0 && FpoOrder
+        ? FpoOrder.find({ epc_id: { $in: epcIds }, parent_po_id: null, deleted_at: null })
+            .select('epc_id po_number status total_booked_quantity fulfilled_quantity remaining_quantity total_quantity grand_total_paise items.item_name items.quantity delivery_location.district_name delivery_location.state_name delivery_address.district_name delivery_address.state_name created_at')
+            .sort({ created_at: -1 })
+            .limit(100)
+            .lean()
+        : [],
+    ]);
+
+    const childByPo = new Map();
+    childFpos.forEach((c) => {
+      const pid = String(c.parent_po_id || '');
+      if (!childByPo.has(pid)) childByPo.set(pid, []);
+      childByPo.get(pid).push({
+        number: c.po_number,
+        type_label: 'PO Drawdown',
+        status: c.status,
+        qty: c.total_quantity || (c.items || []).reduce((s, it) => s + (it.quantity || 0), 0),
+        amount_inr: Math.round((c.grand_total_paise || 0) / 100),
+        location: [
+          c.delivery_location?.district_name || c.delivery_address?.district_name,
+          c.delivery_location?.state_name || c.delivery_address?.state_name,
+        ].filter(Boolean).join(', '),
+        warehouse: c.delivery_location?.warehouse_name || null,
+        item_name: c.items?.[0]?.item_name || 'Solar Kit',
+        created_at: c.created_at,
+      });
+    });
+
+    const ordersByEpc = new Map();
+    const pushEpcOrder = (epcIdStr, entry) => {
+      if (!epcIdStr) return;
+      if (!ordersByEpc.has(epcIdStr)) ordersByEpc.set(epcIdStr, []);
+      ordersByEpc.get(epcIdStr).push(entry);
+    };
+
+    epcDirectOrders.forEach((o) => {
+      pushEpcOrder(String(o.epc_id || ''), {
+        number: o.order_number,
+        type_label: o.order_type === 'loose_order' ? 'Loose Order' : o.order_type === 'trial_order' ? 'Trial Order' : 'Direct Order',
+        status: (o.order_status || 'pending').toUpperCase(),
+        qty: (o.items || []).reduce((s, it) => s + (it.quantity || 0), 0),
+        amount_inr: Math.round((o.grand_total_paise || 0) / 100),
+        location: [o.delivery_address?.district_name, o.delivery_address?.state_name].filter(Boolean).join(', '),
+        item_name: o.items?.[0]?.item_name || 'Solar Kit',
+        created_at: o.created_at,
+      });
+    });
+
+    epcParentFpos.forEach((p) => {
+      pushEpcOrder(String(p.epc_id || ''), {
+        number: p.po_number,
+        type_label: 'Master PO',
+        status: p.status,
+        qty: p.total_booked_quantity || p.total_quantity || (p.items || []).reduce((s, it) => s + (it.quantity || 0), 0),
+        amount_inr: Math.round((p.grand_total_paise || 0) / 100),
+        location: [
+          p.delivery_location?.district_name || p.delivery_address?.district_name,
+          p.delivery_location?.state_name || p.delivery_address?.state_name,
+        ].filter(Boolean).join(', '),
+        item_name: p.items?.[0]?.item_name || 'Solar Kit',
+        created_at: p.created_at,
+      });
+    });
+
+    const enriched = items.map((a) => {
+      const poObj = typeof a.fpo_order_id === 'object' && a.fpo_order_id ? a.fpo_order_id : null;
+      const poIdStr = String(poObj?._id || a.fpo_order_id || '');
+      const epcIdStr = String(a.epc_id?._id || a.epc_id || '');
+      const drawdowns = childByPo.get(poIdStr) || [];
+      const epcHist = (ordersByEpc.get(epcIdStr) || []).filter((h) => h.number !== a.po_number);
+      const seen = new Set();
+      const previous_orders = [...drawdowns, ...epcHist]
+        .filter((entry) => {
+          if (!entry.number || seen.has(entry.number)) return false;
+          seen.add(entry.number);
+          return true;
+        })
+        .sort((x, y) => new Date(y.created_at || 0) - new Date(x.created_at || 0))
+        .slice(0, 8);
+
+      return {
+        ...a,
+        po_summary: poObj
+          ? {
+              po_number: poObj.po_number,
+              status: poObj.status,
+              total_booked_quantity: poObj.total_booked_quantity || 0,
+              fulfilled_quantity: poObj.fulfilled_quantity || 0,
+              remaining_quantity: poObj.remaining_quantity ?? poObj.total_booked_quantity ?? 0,
+              grand_total_inr: Math.round((poObj.grand_total_paise || 0) / 100),
+              item_name: poObj.items?.[0]?.item_name || 'Solar Kit',
+              created_at: poObj.created_at,
+            }
+          : null,
+        previous_orders,
+      };
+    });
+
+    return res.json({ success: true, status: 'success', data: enriched });
   } catch (err) {
     return handleErr(res, err);
   }

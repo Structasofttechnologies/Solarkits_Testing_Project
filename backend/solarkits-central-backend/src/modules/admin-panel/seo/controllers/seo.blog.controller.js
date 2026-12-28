@@ -6,6 +6,57 @@ const {
   renderBlogNotFoundHtml,
 } = require('../utils/seoBlogRenderer.util');
 
+exports.getAdminCategories = async (req, res) => {
+  try {
+    const categories = await blogService.listBlogCategories();
+    res.json({ status: 'success', data: { categories } });
+  } catch (err) {
+    res.status(500).json({ status: 'error', message: err.message });
+  }
+};
+
+exports.createCategory = async (req, res) => {
+  try {
+    const result = await blogService.createBlogCategory(req.body, req.user?._id || null);
+    res.status(result.alreadyExists ? 200 : 201).json({
+      status: 'success',
+      message: result.alreadyExists
+        ? `Category "${result.category.name}" already exists.`
+        : `Category "${result.category.name}" added successfully.`,
+      data: result,
+    });
+  } catch (err) {
+    res.status(400).json({ status: 'error', message: err.message });
+  }
+};
+
+exports.updateCategory = async (req, res) => {
+  try {
+    const category = await blogService.updateBlogCategory(req.params.id, req.body);
+    res.json({ status: 'success', message: `Category "${category.name}" updated.`, data: { category } });
+  } catch (err) {
+    res.status(400).json({ status: 'error', message: err.message });
+  }
+};
+
+exports.reorderCategories = async (req, res) => {
+  try {
+    const categories = await blogService.reorderBlogCategories(req.body?.orderedIds || []);
+    res.json({ status: 'success', message: 'Category order updated.', data: { categories } });
+  } catch (err) {
+    res.status(400).json({ status: 'error', message: err.message });
+  }
+};
+
+exports.deleteCategory = async (req, res) => {
+  try {
+    const data = await blogService.deleteBlogCategory(req.params.id);
+    res.json({ status: 'success', data });
+  } catch (err) {
+    res.status(400).json({ status: 'error', message: err.message });
+  }
+};
+
 exports.getAdminBlogs = async (req, res) => {
   try {
     const data = await blogService.listAdminBlogs(req.query);

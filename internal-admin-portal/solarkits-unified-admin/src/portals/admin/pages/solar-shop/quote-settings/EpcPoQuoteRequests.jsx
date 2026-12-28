@@ -495,9 +495,10 @@ export default function EpcPoQuoteRequests() {
                           Submitted by BDE: {row.acted_by_name || row.bde_id?.name || row.bde_id?.full_name || "BDE"}
                         </span>
                       )}
-                      {(row.delivery_location?.warehouse_name || row.delivery_location?.state_name) && (
+                      {(row.delivery_location?.state_name || row.project_location?.state_name || row.delivery_location?.district_name) && (
                         <div className="text-[10px] text-text-secondary mt-0.5">
-                          Target WH: <strong>{row.delivery_location?.warehouse_name || "Auto"}</strong> ({row.delivery_location?.state_name || row.project_location?.state_name || "—"})
+                          Delivery: <strong>{[row.delivery_location?.district_name || row.project_location?.district_name, row.delivery_location?.state_name || row.project_location?.state_name].filter(Boolean).join(", ") || "—"}</strong>
+                          {(row.delivery_location?.pincode || row.project_location?.pincode) ? ` (${row.delivery_location?.pincode || row.project_location?.pincode})` : ""}
                         </div>
                       )}
                     </td>
@@ -711,19 +712,15 @@ export default function EpcPoQuoteRequests() {
                           </div>
                           <div className="p-2.5 rounded-lg bg-surface border border-border">
                             <span className="text-[10px] uppercase font-bold text-text-muted block">
-                              (b) Requested Delivery Warehouse &amp; State
+                              (b) Requested Delivery Site &amp; Location
                             </span>
                             <strong className="text-text-primary block mt-0.5">
-                              {selected.delivery_location?.warehouse_name || "Auto-Resolved State Hub"}
-                              {selected.delivery_location?.warehouse_code ? ` (${selected.delivery_location.warehouse_code})` : ""}
-                            </strong>
-                            <span className="text-[11px] text-text-secondary block">
                               {[
                                 selected.delivery_location?.district_name || selected.project_location?.district_name,
                                 selected.delivery_location?.state_name || selected.project_location?.state_name,
                                 selected.delivery_location?.pincode || selected.project_location?.pincode,
                               ].filter(Boolean).join(", ") || "—"}
-                            </span>
+                            </strong>
                             {selected.delivery_location?.address && (
                               <span className="text-[10px] text-text-muted block mt-0.5">
                                 {selected.delivery_location.address} ({selected.delivery_location.site_type || "project_site"})
@@ -872,8 +869,7 @@ export default function EpcPoQuoteRequests() {
                       <div className="space-y-0.5">
                         <div>
                           <strong>Requested Delivery:</strong>{" "}
-                          {selected.delivery_location?.warehouse_name || "Assigned Hub"} —{" "}
-                          <strong>{selected.delivery_location?.state_name || selected.project_location?.state_name || "—"}</strong>{" "}
+                          <strong>{[selected.delivery_location?.district_name || selected.project_location?.district_name, selected.delivery_location?.state_name || selected.project_location?.state_name].filter(Boolean).join(", ") || "—"}</strong>{" "}
                           {selected.delivery_location?.pincode ? `(PIN ${selected.delivery_location.pincode})` : ""}
                         </div>
                         <div className="text-[11px] text-text-secondary">

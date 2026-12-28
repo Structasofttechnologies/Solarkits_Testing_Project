@@ -109,8 +109,24 @@ async function resolveAndBuildQuoteDeliveryContext({
     }
   }
 
-  let distName = mergedInput.district_name || null;
-  const distId = mergedInput.district_id || whDoc?.level_2 || null;
+  let distName = mergedInput.district_name ? String(mergedInput.district_name).trim() : null;
+  let distId = mergedInput.district_id && mongoose.Types.ObjectId.isValid(mergedInput.district_id)
+    ? mergedInput.district_id
+    : (!distName ? (whDoc?.level_2 || null) : null);
+  if (!distId && distName) {
+    const distFilter = {
+      name: { $regex: new RegExp(`^${String(distName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+    };
+    if (resolvedGeo.state_id && mongoose.Types.ObjectId.isValid(resolvedGeo.state_id)) {
+      distFilter.level_1 = resolvedGeo.state_id;
+    }
+    const distDoc = await GeoLevel2.findOne(distFilter).select('_id name').lean().catch(() => null);
+    if (distDoc?._id) {
+      distId = String(distDoc._id);
+      distName = distDoc.name || distName;
+    }
+  }
   if (!distName && distId && mongoose.Types.ObjectId.isValid(distId)) {
     const distDoc = await GeoLevel2.findById(distId).select('name').lean().catch(() => null);
     if (distDoc?.name) distName = distDoc.name;
@@ -121,8 +137,8 @@ async function resolveAndBuildQuoteDeliveryContext({
     throw Object.assign(new Error('Please enter a valid 6-digit delivery PIN code.'), { statusCode: 400 });
   }
 
-  // Enforce warehouse serviceable PIN codes when warehouse has explicit serviceable PIN entries
-  if (whDoc?._id && cleanPin) {
+  // Enforce warehouse serviceable PIN codes ONLY when a specific warehouse_id was explicitly chosen
+  if (whIdCandidate && whDoc?._id && cleanPin) {
     const pinData = await getWarehouseServiceablePincodes(whDoc._id, {
       state_id: resolvedGeo.state_id,
       order_type: 'po',
@@ -431,7 +447,7 @@ async function submitPoDeliveryAmendment({ fpoId, proposed_location = {}, reason
 
   const targetContext = await resolveAndBuildQuoteDeliveryContext({
     epc_id: poDoc.epc_id || actor.id,
-    requested_warehouse_id: proposed_location.warehouse_id || poDoc.locked_warehouse_id,
+    requested_warehouse_id: proposed_location.warehouse_id || null,
     delivery_location: {
       ...proposed_location,
       supporting_doc_url: supporting_doc_url || proposed_location.supporting_doc_url || null,
@@ -549,6 +565,8 @@ async function reviewPoDeliveryAmendment({
           locked_warehouse_code: loc.warehouse_code || null,
           locked_warehouse_name: loc.warehouse_name || null,
           delivery_location: loc,
+          destination_address: loc.address || null,
+          destination_pincode: loc.pincode || null,
           is_cross_state_delivery: Boolean(doc.is_cross_state_after),
           amendment_reason: doc.reason,
           delivery_address: {

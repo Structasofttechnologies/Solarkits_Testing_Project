@@ -52,6 +52,11 @@ router.get('/integrations/logs', IntegrationController.getSyncLogs);
 router.get('/pagespeed', PageSpeedController.getPageSpeed);
 
 // 6. SEO Blogs Management
+router.get('/blogs/categories', BlogController.getAdminCategories);
+router.post('/blogs/categories', BlogController.createCategory);
+router.put('/blogs/categories/reorder', BlogController.reorderCategories);
+router.put('/blogs/categories/:id', BlogController.updateCategory);
+router.delete('/blogs/categories/:id', BlogController.deleteCategory);
 router.get('/blogs', BlogController.getAdminBlogs);
 router.post('/blogs/audit', BlogController.auditBlogDraft);
 router.post('/blogs/upload-image', blogImageUpload, BlogController.uploadBlogImage);

@@ -33,8 +33,11 @@ export default function PoQuoteRequestModal({
   const [selectedTenderOption, setSelectedTenderOption] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [createdRequest, setCreatedRequest] = useState(null);
-  const [poWarehouses, setPoWarehouses] = useState([]);
   const [epcGstSnapshot, setEpcGstSnapshot] = useState(null);
+  const [allStates, setAllStates] = useState([]);
+  const [statesLoading, setStatesLoading] = useState(false);
+  const [stateDistricts, setStateDistricts] = useState([]);
+  const [districtsLoading, setDistrictsLoading] = useState(false);
 
   const [form, setForm] = useState({
     expected_quantity: initialQuantity || 100,
@@ -46,6 +49,7 @@ export default function PoQuoteRequestModal({
     warehouse_id: "",
     state_id: "",
     state_name: "",
+    district_id: "",
     district_name: "",
     city: "",
     pincode: "",
@@ -79,6 +83,7 @@ export default function PoQuoteRequestModal({
       warehouse_id: "",
       state_id: selectedState?.id || selectedState?._id || "",
       state_name: selectedState?.name || user?.state_name || "",
+      district_id: selectedDistrict?.id || selectedDistrict?._id || "",
       district_name: selectedDistrict?.name || user?.district_name || "",
       city: "",
       pincode: user?.pincode || "",
@@ -97,11 +102,79 @@ export default function PoQuoteRequestModal({
       .get("/india/v1/shop/delivery-eligibility/warehouses", { params: { order_type: "po" } })
       .then((res) => {
         const d = res.data?.data || {};
-        setPoWarehouses(Array.isArray(d.warehouses) ? d.warehouses : []);
         setEpcGstSnapshot(d.epc_gst_snapshot || null);
       })
       .catch(() => { });
+    setStatesLoading(true);
+    axiosInstance
+      .get("/india/v1/geo/states?scope=all")
+      .then((res) => {
+        const list = res.data?.states || res.data?.data || [];
+        const sorted = Array.isArray(list)
+          ? [...list].sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")))
+          : [];
+        setAllStates(sorted);
+      })
+      .catch(() => setAllStates([]))
+      .finally(() => setStatesLoading(false));
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || form.state_id || !form.state_name || allStates.length === 0) return;
+    const match = allStates.find(
+      (s) => String(s.name || "").trim().toLowerCase() === String(form.state_name || "").trim().toLowerCase()
+    );
+    if (match) {
+      setForm((prev) => ({ ...prev, state_id: String(match._id || match.id), state_name: match.name }));
+    }
+  }, [isOpen, form.state_id, form.state_name, allStates]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const stId = form.state_id;
+    if (!stId) {
+      setStateDistricts([]);
+      return;
+    }
+    let cancelled = false;
+    setDistrictsLoading(true);
+    axiosInstance
+      .get("/india/v1/geo/districts", { params: { state_id: stId, scope: "all" } })
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.data?.districts || res.data?.data || [];
+        const sorted = Array.isArray(list)
+          ? [...list].sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")))
+          : [];
+        setStateDistricts(sorted);
+        setForm((prev) => {
+          if (!prev.district_name || sorted.length === 0) return prev;
+          const matched = sorted.find(
+            (d) =>
+              String(d._id || d.id) === String(prev.district_id || "") ||
+              String(d.name || "").trim().toLowerCase() === String(prev.district_name || "").trim().toLowerCase()
+          );
+          if (matched) {
+            return {
+              ...prev,
+              district_id: String(matched._id || matched.id),
+              district_name: matched.name,
+              city: matched.name,
+            };
+          }
+          return prev;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setStateDistricts([]);
+      })
+      .finally(() => {
+        if (!cancelled) setDistrictsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, form.state_id]);
 
   const fetchModalReferenceData = useCallback((silent = false) => {
     if (!isOpen || !kit) return;
@@ -185,9 +258,8 @@ export default function PoQuoteRequestModal({
     }
   };
 
-  const selectedWhObj = poWarehouses.find((w) => String(w._id || w.id) === String(form.warehouse_id)) || null;
-  const effectiveTargetStateName = form.state_name || selectedWhObj?.state_name || selectedState?.name || user?.state_name || "";
-  const effectiveTargetStateId = form.state_id || selectedWhObj?.state_id || selectedState?.id || selectedState?._id || "";
+  const effectiveTargetStateName = form.state_name || selectedState?.name || user?.state_name || "";
+  const effectiveTargetStateId = form.state_id || selectedState?.id || selectedState?._id || "";
   const isCrossStatePreview = Boolean(
     effectiveTargetStateName &&
     epcGstSnapshot &&
@@ -202,17 +274,6 @@ export default function PoQuoteRequestModal({
         epcGstSnapshot.primary_state_name.trim().toLowerCase() !== effectiveTargetStateName.trim().toLowerCase()))
   );
 
-  const handleWarehouseSelect = (whId) => {
-    const wh = poWarehouses.find((w) => String(w._id || w.id) === String(whId));
-    setForm((prev) => ({
-      ...prev,
-      warehouse_id: whId,
-      state_id: wh?.state_id || prev.state_id,
-      state_name: wh?.state_name || prev.state_name,
-      pincode: "",
-    }));
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     const finalProjectName = form.project_name.trim();
@@ -220,45 +281,66 @@ export default function PoQuoteRequestModal({
       toast.error("Please select or enter Project / Tender Name");
       return;
     }
-    if (!form.warehouse_id && poWarehouses.length > 0) {
-      toast.error("Please select target delivery warehouse for this PO quote");
+    if (!form.required_delivery_timeline.trim()) {
+      toast.error("Please select expected order placement timeline");
+      return;
+    }
+    if (!form.site_type) {
+      toast.error("Please select Delivery Site Type");
+      return;
+    }
+    if (!form.state_name.trim()) {
+      toast.error("Please select Target State");
+      return;
+    }
+    if (!form.district_name.trim()) {
+      toast.error("Please select District / City");
+      return;
+    }
+    if (!form.pincode.trim() || !/^[1-9][0-9]{5}$/.test(form.pincode.trim())) {
+      toast.error("Please select or enter a valid 6-digit Delivery PIN Code");
+      return;
+    }
+    if (!form.contact_person.trim() || !form.contact_phone.trim()) {
+      toast.error("Please enter Site Contact Person Name and Phone");
+      return;
+    }
+    if (!form.address.trim()) {
+      toast.error("Please enter Full Site / Depot Address");
       return;
     }
     setSubmitting(true);
     try {
-      const targetStateId = form.state_id || selectedWhObj?.state_id || selectedState?.id || selectedState?._id || null;
-      const targetStateName = form.state_name || selectedWhObj?.state_name || selectedState?.name || user?.state_name || "";
+      const targetStateId = form.state_id || selectedState?.id || selectedState?._id || null;
+      const targetStateName = form.state_name.trim() || selectedState?.name || user?.state_name || "";
       const res = await axiosInstance.post("/india/v1/shop/po-quotes/request", {
         combo_kit_id: kitId,
         expected_quantity: Number(form.expected_quantity),
         project_name: finalProjectName,
-        warehouse_id: form.warehouse_id || null,
         delivery_location: {
-          warehouse_id: form.warehouse_id || null,
-          warehouse_name: selectedWhObj?.warehouse_name || null,
-          warehouse_code: selectedWhObj?.warehouse_code || null,
           state_id: targetStateId,
           state_name: targetStateName,
+          district_id: form.district_id || (!isCrossStatePreview ? (selectedDistrict?.id || selectedDistrict?._id || null) : null),
           district_name: form.district_name.trim() || selectedDistrict?.name || user?.district_name || "",
-          city: form.city.trim() || null,
-          pincode: form.pincode.trim() || null,
-          address: form.address.trim() || null,
+          city: form.city.trim() || form.district_name.trim() || null,
+          pincode: form.pincode.trim(),
+          address: form.address.trim(),
           site_type: form.site_type || "project_site",
-          contact_person: form.contact_person.trim() || user?.name || "",
-          contact_phone: form.contact_phone.trim() || user?.whatsapp || "",
+          contact_person: form.contact_person.trim(),
+          contact_phone: form.contact_phone.trim(),
           map_link: form.map_link.trim() || null,
           delivery_instructions: form.delivery_instructions.trim() || null,
         },
         project_location: {
           state_id: targetStateId,
           state_name: targetStateName,
-          district_id: !isCrossStatePreview ? (selectedDistrict?.id || selectedDistrict?._id || null) : null,
+          district_id: form.district_id || (!isCrossStatePreview ? (selectedDistrict?.id || selectedDistrict?._id || null) : null),
           district_name: form.district_name.trim() || selectedDistrict?.name || user?.district_name || "",
-          city: form.city.trim() || null,
-          pincode: form.pincode.trim() || null,
+          city: form.city.trim() || form.district_name.trim() || null,
+          pincode: form.pincode.trim(),
         },
         tender_reference: form.tender_reference.trim() || null,
-        required_delivery_timeline: form.required_delivery_timeline.trim() || null,
+        required_delivery_timeline: form.required_delivery_timeline.trim(),
         additional_requirements: form.additional_requirements.trim() || null,
         wants_trial_kit: Boolean(canOrderTrialNow && form.wants_trial_kit),
       });
@@ -451,7 +533,9 @@ export default function PoQuoteRequestModal({
           {step === 2 && (
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{t("pq_expected_qty_label")}</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                  {t("pq_expected_qty_label")} <span className="text-red-500">*</span>
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -463,7 +547,9 @@ export default function PoQuoteRequestModal({
               </div>
 
               <div className="space-y-2">
-                <label className="font-bold text-slate-700 dark:text-slate-300 block">{t("pq_project_tender_label")}</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block">
+                  {t("pq_project_tender_label")} <span className="text-red-500">*</span>
+                </label>
                 <select
                   required={selectedTenderOption !== "__OTHER__"}
                   value={selectedTenderOption}
@@ -520,9 +606,10 @@ export default function PoQuoteRequestModal({
 
               <div>
                 <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                  {t("pq_order_timeline_label")}
+                  {t("pq_order_timeline_label")} <span className="text-red-500">*</span>
                 </label>
                 <select
+                  required
                   value={form.required_delivery_timeline}
                   onChange={(e) => setForm({ ...form, required_delivery_timeline: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -535,7 +622,9 @@ export default function PoQuoteRequestModal({
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{t("pq_additional_req_label")}</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                  {t("pq_additional_req_label")} / Order Description (Optional)
+                </label>
                 <textarea
                   rows={2}
                   placeholder={t("pq_additional_req_placeholder")}
@@ -545,56 +634,41 @@ export default function PoQuoteRequestModal({
                 />
               </div>
 
-              {/* Plan B v2: Quote-Time Target Delivery Warehouse & Cross-State Location */}
+              {/* Delivery Location Lock Notice & Site Details */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2">
-                  <div>
-                    <div className="font-black text-slate-800 dark:text-white flex items-center gap-1.5">
-                      <FiLock size={12} className="text-amber-600" /> Target Delivery Warehouse & Site Details *
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Locked permanently on PO initiation. Cross-state delivery (different from GST state) is allowed here.
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {epcGstSnapshot?.primary_state_name && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
-                        Profile GST State: {epcGstSnapshot.primary_state_name}
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/70 flex items-start gap-2">
+                  <FiLock size={14} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-black text-amber-900 dark:text-amber-200">
+                        Important: Delivery Location Lock for Entire PO Order *
                       </span>
-                    )}
-                    {isCrossStatePreview && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white">
-                        CROSS-STATE DELIVERY
-                      </span>
-                    )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {epcGstSnapshot?.primary_state_name && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                            Profile GST State: {epcGstSnapshot.primary_state_name}
+                          </span>
+                        )}
+                        {isCrossStatePreview && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white">
+                            CROSS-STATE DELIVERY
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 mt-0.5 leading-snug">
+                      Yeh delivery location (State, District, PIN Code aur Site Address) PO start hone ke baad poore PO order aur iske saare future reorders ke liye permanently lock ho jayegi. Baad me location change karne ke liye Admin Delivery Amendment approval zaroori hoga.
+                    </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                      Serving Delivery Warehouse {poWarehouses.length > 0 ? "*" : ""}
+                      Delivery Site Type <span className="text-red-500">*</span>
                     </label>
                     <select
-                      required={poWarehouses.length > 0}
-                      value={form.warehouse_id}
-                      onChange={(e) => handleWarehouseSelect(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    >
-                      <option value="">Select target delivery warehouse...</option>
-                      {poWarehouses.map((w) => (
-                        <option key={w._id || w.id} value={w._id || w.id}>
-                          {w.warehouse_name || w.warehouse_code} ({w.warehouse_code}){w.state_name ? ` — ${w.state_name}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                      Delivery Site Type
-                    </label>
-                    <select
+                      required
                       value={form.site_type}
                       onChange={(e) => setForm({ ...form, site_type: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -606,49 +680,122 @@ export default function PoQuoteRequestModal({
                   </div>
 
                   <div>
-                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Target State</label>
-                    <input
-                      value={form.state_name}
-                      onChange={(e) => setForm({ ...form, state_name: e.target.value })}
-                      placeholder="e.g. Uttar Pradesh / Gujarat"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    />
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                      Target State <span className="text-red-500">*</span>
+                    </label>
+                    {allStates.length > 0 || statesLoading ? (
+                      <select
+                        required
+                        value={form.state_id}
+                        onChange={(e) => {
+                          const st = allStates.find((s) => String(s._id || s.id) === e.target.value);
+                          setForm((prev) => ({
+                            ...prev,
+                            state_id: e.target.value,
+                            state_name: st?.name || "",
+                            district_id: "",
+                            district_name: "",
+                            city: "",
+                            pincode: "",
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      >
+                        <option value="">
+                          {statesLoading ? "Loading states..." : "Select Target State..."}
+                        </option>
+                        {allStates.map((st) => (
+                          <option key={st._id || st.id} value={st._id || st.id}>
+                            {st.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        required
+                        value={form.state_name}
+                        onChange={(e) => setForm({ ...form, state_name: e.target.value, state_id: "", district_id: "", district_name: "", pincode: "" })}
+                        placeholder="e.g. Uttar Pradesh / Gujarat"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                    )}
                   </div>
 
                   <div>
-                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">District / City</label>
-                    <input
-                      value={form.district_name}
-                      onChange={(e) => setForm({ ...form, district_name: e.target.value, city: e.target.value })}
-                      placeholder="e.g. Lucknow / Ahmedabad"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    />
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                      District / City <span className="text-red-500">*</span>
+                    </label>
+                    {!form.state_id || districtsLoading || stateDistricts.length > 0 ? (
+                      <select
+                        required
+                        disabled={!form.state_id || districtsLoading}
+                        value={form.district_id}
+                        onChange={(e) => {
+                          const dist = stateDistricts.find((d) => String(d._id || d.id) === e.target.value);
+                          setForm((prev) => ({
+                            ...prev,
+                            district_id: e.target.value,
+                            district_name: dist?.name || "",
+                            city: dist?.name || "",
+                            pincode: "",
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
+                      >
+                        <option value="">
+                          {!form.state_id
+                            ? "Select state first..."
+                            : districtsLoading
+                              ? "Loading districts..."
+                              : "Select District / City..."}
+                        </option>
+                        {stateDistricts.map((d) => (
+                          <option key={d._id || d.id} value={d._id || d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        required
+                        value={form.district_name}
+                        onChange={(e) => setForm({ ...form, district_id: "", district_name: e.target.value, city: e.target.value, pincode: "" })}
+                        placeholder="e.g. Lucknow / Ahmedabad"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                    )}
                   </div>
 
                   <div>
-                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Delivery PIN Code</label>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                      Delivery PIN Code <span className="text-red-500">*</span>
+                    </label>
                     <DistrictPincodeSelect
                       compact
+                      required
                       value={form.pincode}
                       onChange={(pin) => setForm({ ...form, pincode: pin })}
-                      warehouseId={form.warehouse_id || null}
-                      orderType="po"
                       stateId={effectiveTargetStateId || null}
                       stateName={effectiveTargetStateName}
+                      districtId={form.district_id || null}
                       districtName={form.district_name}
                     />
                   </div>
 
                   <div>
-                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Site Contact Person & Phone</label>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                      Site Contact Person &amp; Phone <span className="text-red-500">*</span>
+                    </label>
                     <div className="grid grid-cols-2 gap-1.5">
                       <input
+                        required
                         placeholder="Contact name"
                         value={form.contact_person}
                         onChange={(e) => setForm({ ...form, contact_person: e.target.value })}
                         className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                       />
                       <input
+                        required
                         placeholder="10-digit phone"
                         value={form.contact_phone}
                         onChange={(e) => setForm({ ...form, contact_phone: e.target.value })}
@@ -659,8 +806,11 @@ export default function PoQuoteRequestModal({
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Full Site / Depot Address</label>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    Full Site / Depot Address <span className="text-red-500">*</span>
+                  </label>
                   <input
+                    required
                     placeholder="Plot / Industrial Area / Village / Landmark"
                     value={form.address}
                     onChange={(e) => setForm({ ...form, address: e.target.value })}

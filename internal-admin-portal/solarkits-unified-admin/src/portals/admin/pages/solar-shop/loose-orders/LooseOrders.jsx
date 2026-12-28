@@ -342,8 +342,9 @@ export default function LooseOrders({ moduleUniqueId = "ADM_LOOSE_ORDERS" }) {
         const num = (o.order_number || "").toLowerCase();
         const partner = (o.reseller?.business_name || o.reseller?.name || "").toLowerCase();
         const buyer = (o.buyer?.name || "").toLowerCase();
+        const loc = [o.buyer?.district_name || o.delivery_address?.district_name, o.buyer?.state_name || o.delivery_address?.state_name].filter(Boolean).join(", ").toLowerCase();
         const kitName = (o.items?.[0]?.item_name || "").toLowerCase();
-        return num.includes(q) || partner.includes(q) || buyer.includes(q) || kitName.includes(q);
+        return num.includes(q) || partner.includes(q) || buyer.includes(q) || loc.includes(q) || kitName.includes(q);
       }
       return true;
     });
@@ -603,8 +604,8 @@ export default function LooseOrders({ moduleUniqueId = "ADM_LOOSE_ORDERS" }) {
   // Table Headers for Loose Orders
   const looseOrderHeaders = [
     { key: "order_number", label: "Order Number / Type" },
-    { key: "franchisee", label: "Franchisee Partner" },
-    { key: "buyer", label: "Buyer / Destination" },
+    { key: "franchisee", label: "Partner / Initiated By" },
+    { key: "buyer", label: "EPC / Buyer & Location" },
     { key: "items", label: "Kit / Loose Qty" },
     { key: "amount", label: "Total Amount (INR)" },
     { key: "payment", label: "Payment Status" },
@@ -833,24 +834,51 @@ export default function LooseOrders({ moduleUniqueId = "ADM_LOOSE_ORDERS" }) {
                       </div>
                     </td>
 
-                    {/* Franchisee Partner */}
+                    {/* Partner / Initiated By */}
                     <td className="p-4">
                       {row.reseller ? (
                         <div>
-                          <div className="font-bold text-text-primary text-xs">{row.reseller.business_name}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-text-primary text-xs">{row.reseller.business_name}</span>
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-purple-50 text-purple-700 border border-purple-200">
+                              {row.created_by_role === "BDE" ? "BDE" : "Franchisee"}
+                            </span>
+                          </div>
                           <div className="text-[11px] text-text-muted mt-0.5">{row.reseller.mobile || row.reseller.email}</div>
                         </div>
                       ) : (
-                        <span className="text-xs text-text-muted italic">Central Direct Dispatch</span>
+                        <div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-text-primary text-xs">{row.buyer?.name || "Solar EPC"}</span>
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-cyan-50 text-cyan-700 border border-cyan-200">
+                              Direct EPC
+                            </span>
+                          </div>
+                          {[row.buyer?.district_name || row.delivery_address?.district_name, row.buyer?.state_name || row.delivery_address?.state_name].filter(Boolean).length > 0 && (
+                            <div className="text-[11px] font-semibold text-primary mt-0.5">
+                              {[row.buyer?.district_name || row.delivery_address?.district_name, row.buyer?.state_name || row.delivery_address?.state_name].filter(Boolean).join(", ")}
+                            </div>
+                          )}
+                          {row.buyer?.mobile && row.buyer.mobile !== "N/A" && (
+                            <div className="text-[10px] text-text-muted mt-0.5">{row.buyer.mobile}</div>
+                          )}
+                        </div>
                       )}
                     </td>
 
-                    {/* Buyer / Destination */}
+                    {/* EPC / Buyer & Location */}
                     <td className="p-4">
                       <div>
                         <div className="font-bold text-text-primary text-xs">{row.buyer?.name || "Hub Stock"}</div>
+                        {[row.buyer?.district_name || row.delivery_address?.district_name, row.buyer?.state_name || row.delivery_address?.state_name].filter(Boolean).length > 0 && (
+                          <div className="text-[11px] font-semibold text-primary mt-0.5">
+                            {[row.buyer?.district_name || row.delivery_address?.district_name, row.buyer?.state_name || row.delivery_address?.state_name].filter(Boolean).join(", ")}
+                          </div>
+                        )}
                         <div className="text-[11px] text-text-muted mt-0.5">
-                          {row.destination_type === "hub_stock" ? "Regional Franchise Warehouse Hub" : (row.buyer?.gstin ? `GST: ${row.buyer.gstin}` : "EPC Buyer Partner")}
+                          {row.destination_type === "hub_stock"
+                            ? "Regional Franchise Warehouse Hub"
+                            : (row.buyer?.gstin && row.buyer.gstin !== "N/A" ? `GST: ${row.buyer.gstin}` : "EPC Buyer Partner")}
                         </div>
                       </div>
                     </td>
@@ -1239,11 +1267,11 @@ export default function LooseOrders({ moduleUniqueId = "ADM_LOOSE_ORDERS" }) {
 
                   {/* Two Column Summary Grid */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* Franchisee Partner Info */}
+                    {/* Partner / Initiated By Info */}
                     <div className="card p-4 border border-border bg-surface-hover/20 space-y-2">
                       <div className="flex items-center gap-2 text-xs font-bold text-text-muted uppercase tracking-wider">
                         <FaBuilding className="text-purple-600" />
-                        <span>Franchisee Partner</span>
+                        <span>{selectedOrder.reseller ? "Franchisee Partner" : "Direct EPC (Initiated By)"}</span>
                       </div>
                       {selectedOrder.reseller ? (
                         <div>
@@ -1252,7 +1280,16 @@ export default function LooseOrders({ moduleUniqueId = "ADM_LOOSE_ORDERS" }) {
                           <div className="text-xs text-text-secondary">Email: {selectedOrder.reseller.email || "N/A"}</div>
                         </div>
                       ) : (
-                        <div className="text-xs text-text-muted italic">Central Direct Order (No franchisee linked)</div>
+                        <div>
+                          <div className="font-black text-sm text-text-primary">{selectedOrder.buyer?.name || "Solar EPC"}</div>
+                          {[selectedOrder.buyer?.district_name || selectedOrder.delivery_address?.district_name, selectedOrder.buyer?.state_name || selectedOrder.delivery_address?.state_name].filter(Boolean).length > 0 && (
+                            <div className="text-xs font-semibold text-primary mt-1">
+                              {[selectedOrder.buyer?.district_name || selectedOrder.delivery_address?.district_name, selectedOrder.buyer?.state_name || selectedOrder.delivery_address?.state_name].filter(Boolean).join(", ")}
+                            </div>
+                          )}
+                          <div className="text-xs text-text-secondary mt-0.5">Mobile: {selectedOrder.buyer?.mobile || "N/A"}</div>
+                          <div className="text-xs text-text-secondary">GSTIN: {selectedOrder.buyer?.gstin || "N/A"}</div>
+                        </div>
                       )}
                     </div>
 

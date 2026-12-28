@@ -1,5 +1,5 @@
 const NodeCache = require('node-cache');
-const { SeoBlogPost, SeoPage, SeoWebsite } = require('../models');
+const { SeoBlogPost, SeoBlogCategory, SeoPage, SeoWebsite } = require('../models');
 const {
   slugifyTitle,
   computeBlogSeoAudit,
@@ -7,10 +7,230 @@ const {
 
 const blogCache = new NodeCache({ stdTTL: 60, checkperiod: 120 });
 
+const DEFAULT_BLOG_CATEGORIES = [
+  'Solar Guides',
+  'PM Surya Ghar',
+  'EPC Procurement',
+  'Government Tenders',
+  'Product Deep Dives',
+  'Case Studies',
+];
+
 const SITE_BASE_URL = (process.env.MAIN_SITE_URL || 'https://solarkits.in').replace(/\/+$/, '');
 
 function invalidateBlogCache() {
   blogCache.flushAll();
+}
+
+function escapeRegex(s = '') {
+  return String(s).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const ALLOWED_CATEGORY_COLORS = new Set([
+  'blue',
+  'rose',
+  'amber',
+  'orange',
+  'emerald',
+  'violet',
+  'cyan',
+  'slate',
+]);
+
+function normalizeCategoryColor(c) {
+  const clean = String(c || '').trim().toLowerCase();
+  if (ALLOWED_CATEGORY_COLORS.has(clean)) return clean;
+  if (/^#[0-9a-f]{3,6}$/i.test(clean)) return clean;
+  return 'blue';
+}
+
+async function ensureCategoryRecord(
+  name,
+  { isDefault = false, sortOrder = 100, description = '', color = 'blue', badgeLabel = '', userId = null } = {}
+) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return null;
+  const slug = slugifyTitle(cleanName);
+  if (!slug) return null;
+
+  const existing = await SeoBlogCategory.findOne({
+    $or: [{ slug }, { name: { $regex: new RegExp(`^${escapeRegex(cleanName)}$`, 'i') } }],
+  });
+  if (existing) {
+    if (!existing.isActive) {
+      existing.isActive = true;
+      await existing.save();
+    }
+    return { category: existing.toObject(), alreadyExists: true };
+  }
+
+  const created = await SeoBlogCategory.create({
+    name: cleanName,
+    slug,
+    description: String(description || '').trim(),
+    color: normalizeCategoryColor(color),
+    badgeLabel: String(badgeLabel || '').trim().slice(0, 24),
+    isDefault: Boolean(isDefault),
+    isActive: true,
+    sortOrder,
+    createdBy: userId || null,
+  });
+  return { category: created.toObject(), alreadyExists: false };
+}
+
+async function ensureBlogCategoriesSynced() {
+  const existingCount = await SeoBlogCategory.countDocuments({});
+  if (existingCount === 0) {
+    for (let i = 0; i < DEFAULT_BLOG_CATEGORIES.length; i += 1) {
+      await ensureCategoryRecord(DEFAULT_BLOG_CATEGORIES[i], { isDefault: true, sortOrder: i + 1 }).catch(() => {});
+    }
+  }
+  const postCategories = await SeoBlogPost.distinct('category');
+  for (const cat of postCategories) {
+    if (cat && String(cat).trim()) {
+      await ensureCategoryRecord(cat, {
+        isDefault: DEFAULT_BLOG_CATEGORIES.some((d) => d.toLowerCase() === String(cat).trim().toLowerCase()),
+        sortOrder: 50,
+      }).catch(() => {});
+    }
+  }
+}
+
+async function listBlogCategories() {
+  await ensureBlogCategoriesSynced();
+  const [cats, countsAgg] = await Promise.all([
+    SeoBlogCategory.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).lean(),
+    SeoBlogPost.aggregate([
+      {
+        $group: {
+          _id: '$category',
+          postCount: { $sum: 1 },
+          publishedCount: { $sum: { $cond: [{ $eq: ['$status', 'published'] }, 1, 0] } },
+        },
+      },
+    ]),
+  ]);
+
+  const countMap = new Map();
+  countsAgg.forEach((row) => {
+    const k = String(row._id || '').trim().toLowerCase();
+    if (k) {
+      countMap.set(k, {
+        postCount: row.postCount || 0,
+        publishedCount: row.publishedCount || 0,
+      });
+    }
+  });
+
+  return cats.map((c) => {
+    const stats = countMap.get(String(c.name || '').trim().toLowerCase()) || { postCount: 0, publishedCount: 0 };
+    return {
+      ...c,
+      postCount: stats.postCount,
+      publishedCount: stats.publishedCount,
+    };
+  });
+}
+
+async function createBlogCategory(payload = {}, userId = null) {
+  const cleanName = String(payload.name || '').trim();
+  if (!cleanName) throw new Error('Category name is required.');
+  if (cleanName.length > 80) throw new Error('Category name must be 80 characters or less.');
+  await ensureBlogCategoriesSynced();
+  const maxDoc = await SeoBlogCategory.findOne({}).sort({ sortOrder: -1 }).select('sortOrder').lean();
+  const nextOrder = Number.isFinite(maxDoc?.sortOrder) ? maxDoc.sortOrder + 1 : 100;
+  const res = await ensureCategoryRecord(cleanName, {
+    isDefault: false,
+    sortOrder: payload.sortOrder != null ? Number(payload.sortOrder) : nextOrder,
+    description: payload.description || '',
+    color: payload.color || 'blue',
+    badgeLabel: payload.badgeLabel || '',
+    userId,
+  });
+  if (!res) throw new Error('Enter a valid category name containing letters or numbers.');
+  invalidateBlogCache();
+  return res;
+}
+
+async function updateBlogCategory(id, payload = {}) {
+  const cat = await SeoBlogCategory.findById(id);
+  if (!cat) throw new Error('Category not found.');
+
+  const oldName = cat.name;
+  if (payload.name !== undefined) {
+    const cleanName = String(payload.name || '').trim();
+    if (!cleanName) throw new Error('Category name cannot be empty.');
+    if (cleanName.length > 80) throw new Error('Category name must be 80 characters or less.');
+    const nextSlug = slugifyTitle(cleanName);
+    if (!nextSlug) throw new Error('Enter a valid category name containing letters or numbers.');
+    const conflict = await SeoBlogCategory.findOne({
+      _id: { $ne: cat._id },
+      $or: [{ slug: nextSlug }, { name: { $regex: new RegExp(`^${escapeRegex(cleanName)}$`, 'i') } }],
+    }).lean();
+    if (conflict) {
+      throw new Error(`Another category named "${conflict.name}" already exists.`);
+    }
+    cat.name = cleanName;
+    cat.slug = nextSlug;
+  }
+
+  if (payload.description !== undefined) {
+    cat.description = String(payload.description || '').trim().slice(0, 300);
+  }
+  if (payload.color !== undefined) {
+    cat.color = normalizeCategoryColor(payload.color);
+  }
+  if (payload.badgeLabel !== undefined) {
+    cat.badgeLabel = String(payload.badgeLabel || '').trim().slice(0, 24);
+  }
+  if (payload.sortOrder !== undefined && Number.isFinite(Number(payload.sortOrder))) {
+    cat.sortOrder = Number(payload.sortOrder);
+  }
+
+  await cat.save();
+
+  if (oldName !== cat.name) {
+    await SeoBlogPost.updateMany(
+      { category: { $regex: new RegExp(`^${escapeRegex(oldName)}$`, 'i') } },
+      { $set: { category: cat.name } }
+    );
+  }
+
+  invalidateBlogCache();
+  return cat.toObject();
+}
+
+async function reorderBlogCategories(orderedIds = []) {
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    throw new Error('orderedIds array is required.');
+  }
+  const ops = orderedIds
+    .filter((id) => id && String(id).trim())
+    .map((id, idx) => ({
+      updateOne: {
+        filter: { _id: id },
+        update: { $set: { sortOrder: idx + 1 } },
+      },
+    }));
+  if (ops.length > 0) {
+    await SeoBlogCategory.bulkWrite(ops);
+  }
+  invalidateBlogCache();
+  return listBlogCategories();
+}
+
+async function deleteBlogCategory(id) {
+  const cat = await SeoBlogCategory.findById(id);
+  if (!cat) throw new Error('Category not found.');
+  const inUseCount = await SeoBlogPost.countDocuments({
+    category: { $regex: new RegExp(`^${escapeRegex(cat.name)}$`, 'i') },
+  });
+  if (inUseCount > 0) {
+    throw new Error(`Cannot delete "${cat.name}" because ${inUseCount} blog post(s) use this category.`);
+  }
+  await SeoBlogCategory.deleteOne({ _id: cat._id });
+  invalidateBlogCache();
+  return { deleted: true, id };
 }
 
 async function resolveMainWebsite() {
@@ -238,6 +458,7 @@ async function createOrUpdateBlog(id, payload = {}, userId = null) {
   if (saved.status === 'published') {
     await syncBlogToSeoPage(saved, userId);
   }
+  await ensureCategoryRecord(saved.category, { sortOrder: 100, userId }).catch(() => {});
 
   invalidateBlogCache();
   return { post: saved.toObject(), audit };
@@ -269,7 +490,7 @@ async function listPublicBlogs({ category, search, page = 1, limit = 12 } = {}) 
     filter.$or = [{ title: rx }, { excerpt: rx }, { primaryKeyword: rx }, { tags: rx }];
   }
 
-  const [items, total, categories] = await Promise.all([
+  const [items, total, rawCategories, dbCats] = await Promise.all([
     SeoBlogPost.find(filter)
       .select('title slug excerpt coverImage category tags authorName publishedAt readTimeMinutes wordCount')
       .sort({ publishedAt: -1, createdAt: -1 })
@@ -278,11 +499,40 @@ async function listPublicBlogs({ category, search, page = 1, limit = 12 } = {}) 
       .lean(),
     SeoBlogPost.countDocuments(filter),
     SeoBlogPost.distinct('category', { status: 'published' }),
+    SeoBlogCategory.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).lean(),
   ]);
+
+  const catMetaByName = new Map();
+  const categoryMeta = {};
+  dbCats.forEach((c, idx) => {
+    const key = String(c.name || '').trim().toLowerCase();
+    if (key) {
+      const info = {
+        name: c.name,
+        color: c.color || 'blue',
+        badgeLabel: c.badgeLabel || '',
+        sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : idx + 1,
+      };
+      catMetaByName.set(key, info);
+      categoryMeta[c.name] = info;
+    }
+  });
+
+  const orderedCategories = rawCategories
+    .filter(Boolean)
+    .sort((a, b) => {
+      const ma = catMetaByName.get(String(a).trim().toLowerCase());
+      const mb = catMetaByName.get(String(b).trim().toLowerCase());
+      const oa = ma ? ma.sortOrder : 9999;
+      const ob = mb ? mb.sortOrder : 9999;
+      if (oa !== ob) return oa - ob;
+      return String(a).localeCompare(String(b));
+    });
 
   const result = {
     items,
-    categories: categories.filter(Boolean).sort(),
+    categories: orderedCategories,
+    categoryMeta,
     pagination: { total, page: pageNum, limit: limitNum, pages: Math.max(1, Math.ceil(total / limitNum)) },
   };
   blogCache.set(cacheKey, result);
@@ -374,6 +624,11 @@ ${urls
 module.exports = {
   invalidateBlogCache,
   promoteDueScheduledBlogs,
+  listBlogCategories,
+  createBlogCategory,
+  updateBlogCategory,
+  reorderBlogCategories,
+  deleteBlogCategory,
   listAdminBlogs,
   getAdminBlogById,
   createOrUpdateBlog,

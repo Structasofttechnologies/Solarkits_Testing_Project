@@ -563,6 +563,23 @@ async function createEpcOfflineOrder({
 
   // 1.5 Resolve fulfillment warehouse & cluster BEFORE pricing so tier pricing matches storefront warehouse/cluster
   const { resolveFulfillmentWarehouse, normalizeOrderType } = require('./warehouse.bifurcation.service');
+  const distinctOrderCategories = Array.from(
+    new Set(
+      (Array.isArray(items) ? items : [])
+        .filter(Boolean)
+        .map((it) => {
+          if (it.is_trial_kit || it.isTrialKit || it.order_type === 'trial_order') return 'trial_order';
+          if (it.order_type === 'po_order' || it.order_type === 'po' || it.order_type === 'bulk_po') return 'po_order';
+          return 'loose_order';
+        })
+    )
+  );
+  if (distinctOrderCategories.length > 1) {
+    throw Object.assign(
+      new Error('Loose Order, Bulk Order, and Trial Kit items cannot be mixed in the same checkout. Please place them as separate orders.'),
+      { statusCode: 400, code: 'MIXED_ORDER_TYPES_NOT_ALLOWED' }
+    );
+  }
   const resolveRequestedOrderType = (itemList = []) => {
     if (!Array.isArray(itemList) || itemList.length === 0) return 'po_order';
     if (itemList.some(it => it && (it.is_trial_kit || it.isTrialKit || it.order_type === 'trial_order'))) {
@@ -579,14 +596,13 @@ async function createEpcOfflineOrder({
   };
   const preDetectedOrderType = normalizeOrderType(resolveRequestedOrderType(items), items);
 
-  // Plan B v2: Strict GST-State Warehouse & Serviceable PIN Lock for Loose Quantity Orders
+  // Own-state GST check for Loose Quantity Orders (no company warehouse lock)
   let looseEligibility = null;
   if (preDetectedOrderType === 'loose_order' && epc_id) {
     const { validateLooseOrderEligibility } = require('./deliveryEligibility.service');
     looseEligibility = await validateLooseOrderEligibility({
       epc_id,
       delivery_address,
-      warehouse_id: offline_payment_data?.warehouse_id || req?.body?.warehouse_id || null,
       items,
     });
   }
@@ -597,7 +613,7 @@ async function createEpcOfflineOrder({
     order_type: preDetectedOrderType,
     items
   }).catch(() => ({ assigned_warehouse_id: null }));
-  const preWarehouseId = looseEligibility?.locked_warehouse?._id || preBifurcation?.assigned_warehouse_id || null;
+  const preWarehouseId = preBifurcation?.assigned_warehouse_id || null;
   const preClusterId = offline_payment_data?.cluster_id || null;
 
   // 2. Server-side price calculation
@@ -843,9 +859,9 @@ async function createEpcOfflineOrder({
     items: processedItems
   });
 
-  const assignedWarehouseId = looseEligibility?.locked_warehouse?._id || bifurcation.assigned_warehouse_id;
-  const lockedWarehouseName = looseEligibility?.locked_warehouse?.warehouse_name || bifurcation.warehouse?.warehouse_name || bifurcation.warehouse?.name || null;
-  const lockedWarehouseCode = looseEligibility?.locked_warehouse?.warehouse_code || bifurcation.assigned_warehouse_code || null;
+  const assignedWarehouseId = bifurcation.assigned_warehouse_id;
+  const lockedWarehouseName = bifurcation.warehouse?.warehouse_name || bifurcation.warehouse?.name || null;
+  const lockedWarehouseCode = bifurcation.assigned_warehouse_code || null;
 
   // 3.5 Resolve product payment milestone configuration
   const isTrialOrder = detectedOrderType === 'trial_order' || Boolean(processedItems.some(it => it.is_trial_kit));
@@ -959,18 +975,23 @@ async function createEpcOfflineOrder({
       is_trial_order: detectedOrderType === 'trial_order' || Boolean(processedItems.some(it => it.is_trial_kit)),
       epc_id,
       warehouse_id: assignedWarehouseId,
-      locked_warehouse_id: assignedWarehouseId || null,
-      locked_warehouse_code: lockedWarehouseCode || null,
-      locked_warehouse_name: lockedWarehouseName || null,
+      locked_warehouse_id: preDetectedOrderType === 'loose_order' ? null : (assignedWarehouseId || null),
+      locked_warehouse_code: preDetectedOrderType === 'loose_order' ? null : (lockedWarehouseCode || null),
+      locked_warehouse_name: preDetectedOrderType === 'loose_order' ? null : (lockedWarehouseName || null),
       epc_profile_gst_state_snapshot: looseEligibility?.epc_profile_gst_state_snapshot || null,
-      delivery_lock: {
-        is_locked: Boolean(assignedWarehouseId),
-        locked_at: assignedWarehouseId ? new Date() : null,
-        locked_by: actor_id || epc_id || null,
-        lock_reason: preDetectedOrderType === 'loose_order'
-          ? 'Locked to EPC registered GST-state warehouse at Loose checkout'
-          : 'Warehouse resolved at checkout',
-      },
+      delivery_lock: preDetectedOrderType === 'loose_order'
+        ? {
+            is_locked: false,
+            locked_at: null,
+            locked_by: null,
+            lock_reason: 'Normal store checkout (loose quantity own-state procurement — unlocked)',
+          }
+        : {
+            is_locked: Boolean(assignedWarehouseId),
+            locked_at: assignedWarehouseId ? new Date() : null,
+            locked_by: actor_id || epc_id || null,
+            lock_reason: 'Warehouse resolved at checkout',
+          },
       acted_by_type: req?.bde ? 'bde' : req?.reseller ? 'reseller' : 'epc',
       acted_by_id: actor_id || epc_id || null,
       acted_by_name: epc?.company_name || epc?.name || null,

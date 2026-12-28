@@ -438,18 +438,67 @@ async function getWarehouseServiceablePincodes(warehouseId, { state_id = null, d
   };
 }
 
+async function getEpcOwnProfileWarehouses(account, { state_id = null, state_name = null } = {}) {
+  const rawDb = mongoose.connection.db;
+  if (!account || !rawDb) return [];
+  const rootAccountId = account.parent_account_id ? account.parent_account_id : account._id;
+  const whOr = [{ account_id: rootAccountId }];
+  if (account.company_id) whOr.push({ company_id: account.company_id });
+
+  const docs = await rawDb
+    .collection('epc_warehouses')
+    .find({
+      deleted_at: null,
+      status: { $ne: 'inactive' },
+      $or: whOr,
+    })
+    .sort({ is_default: -1, created_at: -1 })
+    .toArray()
+    .catch(() => []);
+
+  const targetStateId = state_id ? String(state_id) : null;
+  const targetStateLower = state_name ? String(state_name).trim().toLowerCase() : null;
+
+  return docs
+    .filter((w) => {
+      if (!targetStateId && !targetStateLower) return true;
+      const wStId = w.state_id ? String(w.state_id) : null;
+      const wStName = w.state_name ? String(w.state_name).trim().toLowerCase() : null;
+      if (targetStateId && wStId && wStId === targetStateId) return true;
+      if (targetStateLower && wStName && wStName === targetStateLower) return true;
+      return false;
+    })
+    .map((w) => ({
+      _id: String(w._id),
+      id: String(w._id),
+      warehouse_id: String(w._id),
+      warehouse_name: w.warehouse_name || 'EPC Warehouse',
+      state_id: w.state_id ? String(w.state_id) : null,
+      state_name: w.state_name || '',
+      district_id: w.district_id ? String(w.district_id) : null,
+      district_name: w.district_name || '',
+      city: w.city || '',
+      pincode: w.pincode || '',
+      full_address: w.full_address || '',
+      gstin: w.gstin || '',
+      gst_verification_status: w.gst_verification_status || 'pending',
+      contact_person: w.contact_person || '',
+      mobile: w.mobile || '',
+      email: w.email || '',
+      is_default: Boolean(w.is_default),
+      status: w.status || 'active',
+    }));
+}
+
 /**
- * Shared validation for Loose Quantity Orders:
+ * Validation for Loose Quantity Orders (normal store own-state procurement):
  * 1. EPC profile must exist, be approved/active
  * 2. Delivery state must match one of the EPC's registered verified GST states
- * 3. Warehouse must be active & authorized for that GST state & loose order type (no warehouse switching)
- * 4. Delivery PIN code must belong to that warehouse's active serviceable PIN codes
+ * (No company warehouse lock or strict warehouse-PIN lock applies to loose qty orders.)
  */
 async function validateLooseOrderEligibility({
   epc_id,
   delivery_address = {},
-  warehouse_id = null,
-  items = [],
 } = {}) {
   const gstInfo = await getEpcVerifiedGstStates(epc_id);
   const account = gstInfo.account;
@@ -495,79 +544,16 @@ async function validateLooseOrderEligibility({
     const allowedList = gstInfo.registered_states.map((s) => s.state_name).filter(Boolean).join(', ');
     throw Object.assign(
       new Error(
-        `Loose Quantity orders are restricted to your registered GST state(s) (${allowedList || 'None'}). To order in ${targetGeo.state_name || 'another state'}, please onboard that state + GSTIN in your EPC Profile first, or request a Bulk PO Quote.`
+        `Loose Quantity orders are available for your registered GST state(s) (${allowedList || 'None'}). To order in ${targetGeo.state_name || 'another state'}, please onboard that state + GSTIN in your EPC Profile first, or request a Bulk PO Quote.`
       ),
       { statusCode: 403, code: 'LOOSE_GST_STATE_MISMATCH' }
     );
   }
 
-  const stateWarehouses = await getActiveCompanyWarehouses({
+  const epcWarehouses = await getEpcOwnProfileWarehouses(account, {
     state_id: matchedGstState.state_id || targetGeo.state_id,
     state_name: matchedGstState.state_name || targetGeo.state_name,
-    order_type: 'loose',
   });
-
-  let lockedWarehouse = null;
-  if (stateWarehouses.length > 0) {
-    if (warehouse_id && mongoose.Types.ObjectId.isValid(warehouse_id)) {
-      lockedWarehouse = stateWarehouses.find((w) => String(w._id) === String(warehouse_id));
-      if (!lockedWarehouse) {
-        throw Object.assign(
-          new Error('Selected delivery warehouse is not authorized for your registered GST state. Loose orders cannot switch warehouses.'),
-          { statusCode: 403, code: 'LOOSE_WAREHOUSE_LOCKED' }
-        );
-      }
-    } else {
-      lockedWarehouse =
-        stateWarehouses.find((w) => String(w.warehouse_type || '').toLowerCase() === 'master') || stateWarehouses[0];
-    }
-  }
-
-  let pincodeInfo = { pincodes: [], has_strict_pincodes: false };
-  if (lockedWarehouse) {
-    pincodeInfo = await getWarehouseServiceablePincodes(lockedWarehouse._id, {
-      state_id: matchedGstState.state_id || targetGeo.state_id,
-      order_type: 'loose',
-    });
-
-    const cleanPin = String(delivery_address?.pincode || '').trim();
-    if (cleanPin && pincodeInfo.has_strict_pincodes) {
-      const allowedPinSet = new Set(pincodeInfo.pincodes.map((p) => p.pincode));
-      if (!allowedPinSet.has(cleanPin)) {
-        throw Object.assign(
-          new Error(
-            `PIN code ${cleanPin} is not in the serviceable PIN list of locked warehouse "${lockedWarehouse.warehouse_name}" (${lockedWarehouse.warehouse_code}).`
-          ),
-          { statusCode: 400, code: 'PINCODE_NOT_SERVICEABLE_BY_WAREHOUSE' }
-        );
-      }
-    }
-  }
-
-  // Optional warehouse-level kit availability check if kits explicitly restrict warehouses
-  if (lockedWarehouse && Array.isArray(items) && items.length > 0) {
-    const kitIds = items
-      .map((it) => it.kit_id || it.combo_kit_id || (!it.product_id ? it.id || it._id : null))
-      .filter((id) => id && mongoose.Types.ObjectId.isValid(id));
-    if (kitIds.length > 0) {
-      const kits = await WarehouseComboKit.find({ _id: { $in: kitIds }, deleted_at: null })
-        .select('name warehouse_id')
-        .lean()
-        .catch(() => []);
-      for (const k of kits) {
-        if (k.warehouse_id && String(k.warehouse_id) !== String(lockedWarehouse._id)) {
-          // Only block when kit explicitly pins a different company warehouse that isn't shared master
-          const kitWh = await CompanyWarehouse.findById(k.warehouse_id).select('level_1 warehouse_name').lean().catch(() => null);
-          if (kitWh?.level_1 && matchedGstState.state_id && String(kitWh.level_1) !== String(matchedGstState.state_id)) {
-            throw Object.assign(
-              new Error(`Kit "${k.name}" is allocated to ${kitWh.warehouse_name} and is not configured for ${matchedGstState.state_name} loose delivery.`),
-              { statusCode: 400, code: 'KIT_NOT_AVAILABLE_IN_WAREHOUSE' }
-            );
-          }
-        }
-      }
-    }
-  }
 
   return {
     epc_profile_gst_state_snapshot: {
@@ -581,14 +567,15 @@ async function validateLooseOrderEligibility({
       })),
     },
     matched_gst_state: matchedGstState,
-    locked_warehouse: lockedWarehouse,
-    eligible_warehouses: stateWarehouses,
-    serviceable_pincodes: pincodeInfo.pincodes,
+    locked_warehouse: null,
+    epc_warehouses: epcWarehouses,
+    eligible_warehouses: [],
+    serviceable_pincodes: [],
   };
 }
 
 /**
- * UI payload helper: returns EPC's GST states, locked warehouse(s) for active state, and warehouse PINs.
+ * UI payload helper: returns EPC's GST states and EPC's own profile warehouses (no company warehouse lock).
  */
 async function getLooseCheckoutEligibilityPayload({ epc_id, state_id = null, state_name = null } = {}) {
   const gstInfo = await getEpcVerifiedGstStates(epc_id);
@@ -618,23 +605,13 @@ async function getLooseCheckoutEligibilityPayload({ epc_id, state_id = null, sta
         );
 
   const activeGstState = isRequestedStateAllowed ? selectedGstState : null;
-  const warehouses = activeGstState
-    ? await getActiveCompanyWarehouses({
+  const allEpcWarehouses = await getEpcOwnProfileWarehouses(gstInfo.account);
+  const stateEpcWarehouses = activeGstState
+    ? await getEpcOwnProfileWarehouses(gstInfo.account, {
         state_id: activeGstState.state_id,
         state_name: activeGstState.state_name,
-        order_type: 'loose',
       })
-    : [];
-
-  const lockedWarehouse =
-    warehouses.find((w) => String(w.warehouse_type || '').toLowerCase() === 'master') || warehouses[0] || null;
-
-  const pincodeData = lockedWarehouse
-    ? await getWarehouseServiceablePincodes(lockedWarehouse._id, {
-        state_id: activeGstState?.state_id,
-        order_type: 'loose',
-      })
-    : { pincodes: [], has_strict_pincodes: false };
+    : allEpcWarehouses;
 
   return {
     registered_gst_states: gstInfo.registered_states,
@@ -644,11 +621,14 @@ async function getLooseCheckoutEligibilityPayload({ epc_id, state_id = null, sta
     is_requested_state_allowed: isRequestedStateAllowed,
     requested_state_name: requestedGeo.state_name || null,
     active_gst_state: activeGstState,
-    locked_warehouse: lockedWarehouse,
-    warehouses,
-    serviceable_pincodes: pincodeData.pincodes,
-    has_strict_pincodes: pincodeData.has_strict_pincodes,
-    can_change_warehouse: false,
+    epc_warehouses: stateEpcWarehouses,
+    all_epc_warehouses: allEpcWarehouses,
+    has_epc_warehouse: stateEpcWarehouses.length > 0,
+    locked_warehouse: null,
+    warehouses: [],
+    serviceable_pincodes: [],
+    has_strict_pincodes: false,
+    can_change_warehouse: true,
   };
 }
 
