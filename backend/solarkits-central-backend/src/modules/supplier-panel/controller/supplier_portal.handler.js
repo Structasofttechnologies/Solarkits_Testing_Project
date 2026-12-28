@@ -1,3 +1,4 @@
+const bcrypt = require('bcrypt');
 const Supplier = require('../models/supplier.schema');
 const PurchaseOrder = require('../models/PurchaseOrder.schema');
 const CompanyWarehouse = require('../models/CompanyWarehouse.schema');
@@ -21,10 +22,30 @@ const { syncMissingPosForSupplier } = require('../services/piToPoSync.service');
 const sanitizeRateForSupplier = (card) => {
     const c = { ...card };
     delete c.benchmark_rate;
+    delete c.target_rate;
+    delete c.market_reference_rate;
+    delete c.last_purchase_rate;
+    delete c.savings_vs_last_po;
     delete c.variance_amount;
     delete c.variance_percent;
     delete c.is_above_benchmark;
+    if (Array.isArray(c.negotiation_notes)) {
+        c.negotiation_notes = c.negotiation_notes.filter((n) => n?.visibility !== 'admin_only');
+    }
     return c;
+};
+
+const normalizeSlabsForSupplier = (rawSlabs) => {
+    if (!Array.isArray(rawSlabs)) return [];
+    return rawSlabs
+        .map((s) => ({
+            min_qty: Math.round(Number(s?.min_qty)),
+            max_qty: s?.max_qty === '' || s?.max_qty === null || s?.max_qty === undefined ? null : Math.round(Number(s.max_qty)),
+            asking_rate: Number(s?.asking_rate),
+            agreed_rate: null
+        }))
+        .filter((s) => Number.isFinite(s.min_qty) && s.min_qty >= 1 && Number.isFinite(s.asking_rate) && s.asking_rate >= 0 && (s.max_qty === null || s.max_qty >= s.min_qty))
+        .sort((a, b) => a.min_qty - b.min_qty);
 };
 
 /**
@@ -156,7 +177,8 @@ const submitRate = async (req, res) => {
             product_name = null, sku_id = null, sku_code = null,
             combo_kit_id = null, kit_name = null, template_id = null, subtype_id = null, product_id = null,
             industry_type_id = null, category_id = null, subcategory_id = null, system_type_id = null,
-            rate_mode = 'fixed', gst_percent = null, freight_charge = 0, delivery_conditions = null,
+            rate_mode = 'fixed', quantity_slabs = [], gst_percent = null, freight_charge = 0, other_charges = 0,
+            delivery_conditions = null, valid_from = null, valid_to = null,
             supply_capacity = 0, moq = 0, lead_time_days = 0
         } = req.body || {};
 
@@ -187,6 +209,7 @@ const submitRate = async (req, res) => {
         const benchmarkRate = await resolveLiveBenchmarkRate({ skuId: cleanSkuId });
         const variance = computeBenchmarkVariance(Number(asking_rate), benchmarkRate);
 
+        const cleanSlabs = normalizeSlabsForSupplier(quantity_slabs);
         const baseFields = {
             supplier_id: supplierId,
             warehouse_id,
@@ -208,11 +231,15 @@ const submitRate = async (req, res) => {
             supply_capacity: Number(supply_capacity || 0),
             moq: Number(moq || 0),
             lead_time_days: Number(lead_time_days || 0),
-            rate_mode,
+            rate_mode: rate_mode || (cleanSlabs.length ? 'quantity_slab' : 'fixed'),
+            quantity_slabs: cleanSlabs,
             asking_rate: Number(asking_rate),
             gst_percent: gst_percent !== null && gst_percent !== '' ? Number(gst_percent) : null,
             freight_charge: Number(freight_charge || 0),
+            other_charges: Number(other_charges || 0),
             delivery_conditions,
+            valid_from: valid_from || null,
+            valid_to: valid_to || null,
             ...variance,
             submitted_by_type: 'supplier',
             submitted_by_id: supplierId,
@@ -302,7 +329,7 @@ const getPaymentTerms = async (req, res) => {
  */
 const getStaff = async (req, res) => {
     try {
-        const staff = await SupplierStaff.find({ supplier_id: req.supplier.id }).sort({ created_at: -1 }).lean();
+        const staff = await SupplierStaff.find({ supplier_id: req.supplier.id }).select('-passcode').sort({ created_at: -1 }).lean();
         const whIds = [...new Set(staff.map(s => s.warehouse_id?.toString()).filter(Boolean))];
         const whMap = await buildWarehouseMap(whIds);
         return res.json({
@@ -323,9 +350,16 @@ const getStaff = async (req, res) => {
  */
 const addStaff = async (req, res) => {
     try {
-        const { name, phone, email = null, role, warehouse_id = null, notes = null } = req.body || {};
+        const { name, phone, email = null, role, warehouse_id = null, notes = null, passcode = null, can_login = true } = req.body || {};
         if (!name || !phone || !role) {
             return res.status(400).json({ success: false, message: 'name, phone and role are required' });
+        }
+        let hashedPasscode = null;
+        if (passcode !== null && passcode !== undefined && String(passcode).trim() !== '') {
+            if (String(passcode).trim().length < 4) {
+                return res.status(400).json({ success: false, message: 'Passcode must be at least 4 characters.' });
+            }
+            hashedPasscode = await bcrypt.hash(String(passcode).trim(), 10);
         }
         const doc = await SupplierStaff.create({
             supplier_id: req.supplier.id,
@@ -334,6 +368,8 @@ const addStaff = async (req, res) => {
             phone: String(phone).trim(),
             email: email ? String(email).trim().toLowerCase() : null,
             role,
+            passcode: hashedPasscode,
+            can_login: can_login !== false,
             notes
         });
         await emitNotification({
@@ -344,7 +380,9 @@ const addStaff = async (req, res) => {
             message: `${req.supplier.company_name} added "${name}" (${role}) with phone ${phone}.`,
             meta: { staff_id: doc._id, role, warehouse_id: warehouse_id || null }
         });
-        return res.json({ success: true, data: doc });
+        const safe = doc.toObject();
+        delete safe.passcode;
+        return res.json({ success: true, data: { ...safe, has_passcode: Boolean(hashedPasscode) } });
     } catch (err) {
         if (err?.code === 11000) {
             return res.status(409).json({ success: false, message: 'Staff with this mobile number already exists.' });
@@ -359,7 +397,7 @@ const addStaff = async (req, res) => {
  */
 const updateStaff = async (req, res) => {
     try {
-        const { name, phone, email, role, warehouse_id, is_active, notes } = req.body || {};
+        const { name, phone, email, role, warehouse_id, is_active, notes, passcode, can_login } = req.body || {};
         const doc = await SupplierStaff.findOne({ _id: req.params.id, supplier_id: req.supplier.id });
         if (!doc) return res.status(404).json({ success: false, message: 'Staff member not found' });
 
@@ -369,7 +407,15 @@ const updateStaff = async (req, res) => {
         if (role !== undefined && String(role).trim()) doc.role = String(role).trim();
         if (warehouse_id !== undefined) doc.warehouse_id = warehouse_id || null;
         if (typeof is_active === 'boolean') doc.is_active = is_active;
+        if (typeof can_login === 'boolean') doc.can_login = can_login;
         if (notes !== undefined) doc.notes = notes ? String(notes).trim() : null;
+        if (passcode !== undefined && passcode !== null && String(passcode).trim() !== '') {
+            if (String(passcode).trim().length < 4) {
+                return res.status(400).json({ success: false, message: 'Passcode must be at least 4 characters.' });
+            }
+            doc.passcode = await bcrypt.hash(String(passcode).trim(), 10);
+            doc.token_version = Number(doc.token_version || 0) + 1; // force re-login on reset
+        }
 
         await doc.save();
         await emitNotification({
@@ -380,7 +426,9 @@ const updateStaff = async (req, res) => {
             message: `${req.supplier.company_name} updated staff member "${doc.name}" (${doc.role}).`,
             meta: { staff_id: doc._id, role: doc.role, warehouse_id: doc.warehouse_id || null }
         });
-        return res.json({ success: true, data: doc });
+        const safe = doc.toObject();
+        delete safe.passcode;
+        return res.json({ success: true, data: { ...safe, has_passcode: Boolean(doc.passcode) } });
     } catch (err) {
         if (err?.code === 11000) {
             return res.status(409).json({ success: false, message: 'Staff with this mobile number already exists.' });
@@ -606,13 +654,17 @@ const submitSupplierInvoice = async (req, res) => {
         const freight = Number(b.freight_charges || 0);
         const total = Math.round((taxable + gstAmt + freight) * 100) / 100;
 
+        const documentUrl = req.file ? `/uploads/supplier_invoices/${req.file.filename}` : (b.document_url || null);
         const doc = await SupplierInvoice.create({
             supplier_id: req.supplier.id,
+            warehouse_id: b.warehouse_id || req.supplier.scoped_warehouse_id || null,
             po_id: b.po_id || null,
             po_number: b.po_number,
             invoice_number: b.invoice_number,
             invoice_date: b.invoice_date || new Date(),
             product_details: b.product_details || null,
+            inverter_type: b.inverter_type || null,
+            capacity_kw: b.capacity_kw ? Number(b.capacity_kw) : null,
             qty_supplied: qty,
             rate_per_unit: rate,
             discount: disc,
@@ -622,7 +674,8 @@ const submitSupplierInvoice = async (req, res) => {
             freight_charges: freight,
             total_invoice_value: total,
             eway_bill_no: b.eway_bill_no || null,
-            transporter_details: b.transporter_details || null
+            transporter_details: b.transporter_details || null,
+            document_url: documentUrl
         });
         await emitNotification({
             recipient_type: 'admin',
@@ -965,11 +1018,137 @@ const bulkImportSkuRates = async (req, res) => {
     }
 };
 
+const negotiateRateFromSupplier = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { message, proposed_rate = null } = req.body || {};
+        if (!message || !String(message).trim()) {
+            return res.status(400).json({ success: false, message: 'Message is required.' });
+        }
+        const card = await SupplierRateCard.findOne({ _id: id, supplier_id: req.supplier.id, is_active: true });
+        if (!card) return res.status(404).json({ success: false, message: 'Rate card not found.' });
+        const actorName = req.supplier.staff_name || req.supplier.company_name;
+        const actorRole = req.supplier.staff_role === 'director' ? 'director' : 'supplier';
+        card.negotiation_notes.push({
+            sender_role: actorRole,
+            sender_name: actorName,
+            proposed_rate: proposed_rate !== null && proposed_rate !== '' ? Number(proposed_rate) : null,
+            message: String(message).trim(),
+            visibility: 'shared'
+        });
+        if (proposed_rate !== null && proposed_rate !== '' && Number(proposed_rate) > 0) {
+            const oldRate = card.asking_rate;
+            card.asking_rate = Number(proposed_rate);
+            const bench = await resolveLiveBenchmarkRate({ skuId: card.sku_id });
+            Object.assign(card, computeBenchmarkVariance(card.asking_rate, bench));
+            card.approval_status = 'pending_approval';
+            card.approval_history.push({
+                action: 'revised',
+                actor_type: actorRole,
+                actor_id: req.supplier.staff_id || req.supplier.id,
+                actor_name: actorName,
+                old_rate: oldRate,
+                new_rate: Number(proposed_rate),
+                remarks: String(message).trim()
+            });
+        }
+        await card.save();
+        await emitNotification({
+            recipient_type: 'admin',
+            supplier_id: req.supplier.id,
+            event_key: 'rate_negotiation',
+            title: `Rate Reply — ${req.supplier.company_name}`,
+            message: `${actorName} replied on ${card.sku_code || card.product_type}${proposed_rate ? ` (proposed ₹${Number(proposed_rate).toLocaleString('en-IN')})` : ''}.`,
+            meta: { rate_card_id: card._id }
+        });
+        return res.json({ success: true, data: sanitizeRateForSupplier(card.toObject()) });
+    } catch (err) {
+        console.error('[supplier_portal] negotiateRateFromSupplier:', err);
+        return res.status(500).json({ success: false, message: 'Failed to send reply' });
+    }
+};
+
+const getSupplierApprovals = async (req, res) => {
+    try {
+        const CommercialApproval = require('../models/management/commercial_approval.schema');
+        const rows = await CommercialApproval.find({ supplier_id: req.supplier.id }).sort({ created_at: -1 }).limit(150).lean();
+        return res.json({ success: true, data: rows });
+    } catch (err) {
+        console.error('[supplier_portal] getSupplierApprovals:', err);
+        return res.status(500).json({ success: false, message: 'Failed to load commercial approvals' });
+    }
+};
+
+const reviewSupplierApproval = async (req, res) => {
+    try {
+        const CommercialApproval = require('../models/management/commercial_approval.schema');
+        const { id } = req.params;
+        const { status, remarks = null } = req.body || {};
+        if (!['approved', 'rejected', 'returned'].includes(status)) {
+            return res.status(400).json({ success: false, message: 'status must be approved, rejected, or returned' });
+        }
+        const doc = await CommercialApproval.findOne({ _id: id, supplier_id: req.supplier.id });
+        if (!doc) return res.status(404).json({ success: false, message: 'Approval proposal not found' });
+
+        const actorName = req.supplier.staff_name || req.supplier.company_name;
+        const actorRole = req.supplier.staff_role || 'director';
+        doc.status = status;
+        doc.reviewed_by = req.supplier.staff_id || req.supplier.id;
+        doc.reviewed_by_name = actorName;
+        doc.reviewed_at = new Date();
+        doc.review_remarks = remarks;
+        doc.history.push({
+            action: status,
+            actor_id: req.supplier.staff_id || req.supplier.id,
+            actor_name: actorName,
+            actor_role: actorRole,
+            old_value: doc.old_value,
+            new_value: doc.new_value,
+            remarks
+        });
+        await doc.save();
+
+        // Auto-activate linked rate card if Director approves/returns/rejects a rate proposal
+        if (doc.reference_id && ['rate', 'special_pricing', 'bulk_rate'].includes(doc.action_type)) {
+            const card = await SupplierRateCard.findOne({ _id: doc.reference_id, supplier_id: req.supplier.id });
+            if (card) {
+                card.approval_status = status === 'approved' ? 'approved' : status === 'returned' ? 'returned' : 'rejected';
+                card.approval_history.push({
+                    action: status,
+                    actor_type: 'director',
+                    actor_id: req.supplier.staff_id || req.supplier.id,
+                    actor_name: actorName,
+                    old_rate: card.asking_rate,
+                    new_rate: card.agreed_rate ?? card.asking_rate,
+                    remarks: remarks || `Director ${status}`
+                });
+                await card.save();
+            }
+        }
+
+        await emitNotification({
+            recipient_type: 'admin',
+            supplier_id: req.supplier.id,
+            event_key: 'director_approval_reviewed',
+            title: `Director ${status.toUpperCase()}: ${doc.title}`,
+            message: `${actorName} (${req.supplier.company_name}) marked "${doc.title}" as ${status}${remarks ? `: ${remarks}` : '.'}`,
+            meta: { approval_id: doc._id, status, action_type: doc.action_type }
+        });
+        return res.json({ success: true, data: doc });
+    } catch (err) {
+        console.error('[supplier_portal] reviewSupplierApproval:', err);
+        return res.status(500).json({ success: false, message: 'Failed to review approval' });
+    }
+};
+
 module.exports = {
     getDashboard,
     getOrders,
     getRates,
     submitRate,
+    negotiateRateFromSupplier,
+    getSupplierApprovals,
+    reviewSupplierApproval,
     downloadSkuRateTemplateCsv,
     bulkImportSkuRates,
     getPaymentTerms,

@@ -290,12 +290,23 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
     combo_kit_id: "",
     template_id: "",
     sku_id: "",
+    rate_mode: "fixed",
     asking_rate: "",
     supply_capacity: "",
     moq: "",
-    freight_charge: "0"
+    gst_percent: "18",
+    freight_charge: "0",
+    other_charges: "0",
+    valid_from: "",
+    valid_to: "",
+    delivery_conditions: ""
   });
+  const [slabs, setSlabs] = useState([{ min_qty: "1", max_qty: "50", asking_rate: "" }]);
   const [submitting, setSubmitting] = useState(false);
+  const [replyCard, setReplyCard] = useState(null);
+  const [replyMsg, setReplyMsg] = useState("");
+  const [replyRate, setReplyRate] = useState("");
+  const [replyBusy, setReplyBusy] = useState(false);
 
   // Bulk CSV state
   const [downloading, setDownloading] = useState(false);
@@ -332,6 +343,13 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
     }
     setSubmitting(true);
     try {
+      const cleanSlabs = form.rate_mode === "quantity_slab"
+        ? slabs.filter((s) => Number(s.min_qty) >= 1 && Number(s.asking_rate) > 0).map((s) => ({
+            min_qty: Number(s.min_qty),
+            max_qty: s.max_qty === "" ? null : Number(s.max_qty),
+            asking_rate: Number(s.asking_rate)
+          }))
+        : [];
       await axios.post(`${portalApi}/rates`, {
         warehouse_id: form.warehouse_id,
         combo_kit_id: form.combo_kit_id || sk.kit_ids?.[0] || null,
@@ -344,13 +362,21 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
         project_type: kit?.name || sk.kit_names?.[0] || "Standard",
         product_type: sk.template_name || "Product",
         product_name: sk.product_name || sk.sku_code,
+        rate_mode: form.rate_mode,
+        quantity_slabs: cleanSlabs,
         asking_rate: Number(form.asking_rate),
         supply_capacity: Number(form.supply_capacity || 0),
         moq: Number(form.moq || 0),
-        freight_charge: Number(form.freight_charge || 0)
+        gst_percent: form.gst_percent === "" ? null : Number(form.gst_percent),
+        freight_charge: Number(form.freight_charge || 0),
+        other_charges: Number(form.other_charges || 0),
+        valid_from: form.valid_from || null,
+        valid_to: form.valid_to || null,
+        delivery_conditions: form.delivery_conditions || null
       }, { headers: authHeaders() });
       notify(`Rate submitted for SKU ${sk.sku_code}`);
       setForm((p) => ({ ...p, sku_id: "", asking_rate: "" }));
+      setSlabs([{ min_qty: "1", max_qty: "50", asking_rate: "" }]);
       onReload?.();
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to submit rate", "error");
@@ -515,7 +541,15 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
             {availSkus.map((sk) => <option key={sk._id} value={String(sk._id)}>{sk.sku_code} — {sk.product_name || ""}</option>)}
           </select>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Rate Mode</label>
+            <select value={form.rate_mode} onChange={(e) => setForm({ ...form, rate_mode: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold">
+              <option value="fixed">Fixed Unit Rate</option>
+              <option value="quantity_slab">Quantity Slab</option>
+              <option value="order_time">Order-Time OEM Rate</option>
+            </select>
+          </div>
           <div>
             <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Unit Rate (₹) *</label>
             <input required type="number" step="0.01" min="0.01" value={form.asking_rate} onChange={(e) => setForm({ ...form, asking_rate: e.target.value })} placeholder="e.g. 10000" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold" />
@@ -529,6 +563,44 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
             <input type="number" min="0" value={form.moq} onChange={(e) => setForm({ ...form, moq: e.target.value })} placeholder="e.g. 200" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl" />
           </div>
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">GST %</label>
+            <input type="number" step="0.1" min="0" max="100" value={form.gst_percent} onChange={(e) => setForm({ ...form, gst_percent: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Freight (₹)</label>
+            <input type="number" step="0.01" min="0" value={form.freight_charge} onChange={(e) => setForm({ ...form, freight_charge: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Valid From</label>
+            <input type="date" value={form.valid_from} onChange={(e) => setForm({ ...form, valid_from: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Valid To</label>
+            <input type="date" value={form.valid_to} onChange={(e) => setForm({ ...form, valid_to: e.target.value })} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Delivery Conditions</label>
+            <input value={form.delivery_conditions} onChange={(e) => setForm({ ...form, delivery_conditions: e.target.value })} placeholder="Ex-works / FOR WH" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl" />
+          </div>
+        </div>
+        {form.rate_mode === "quantity_slab" && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-bold text-slate-700">Quantity Slab Pricing (e.g. 1–50, 51–100, 101+)</p>
+              <button type="button" onClick={() => setSlabs((p) => [...p, { min_qty: "", max_qty: "", asking_rate: "" }])} className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[10px] cursor-pointer">+ Add Slab</button>
+            </div>
+            {slabs.map((s, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                <input type="number" min="1" placeholder="Min Qty" value={s.min_qty} onChange={(e) => setSlabs((p) => p.map((x, i) => (i === idx ? { ...x, min_qty: e.target.value } : x)))} className="col-span-3 px-2.5 py-1.5 bg-white border rounded-lg" />
+                <input type="number" min="1" placeholder="Max (blank=above)" value={s.max_qty} onChange={(e) => setSlabs((p) => p.map((x, i) => (i === idx ? { ...x, max_qty: e.target.value } : x)))} className="col-span-4 px-2.5 py-1.5 bg-white border rounded-lg" />
+                <input type="number" step="0.01" min="0.01" placeholder="Rate (₹)" value={s.asking_rate} onChange={(e) => setSlabs((p) => p.map((x, i) => (i === idx ? { ...x, asking_rate: e.target.value } : x)))} className="col-span-4 px-2.5 py-1.5 bg-white border rounded-lg font-semibold" />
+                <button type="button" onClick={() => setSlabs((p) => (p.length > 1 ? p.filter((_, i) => i !== idx) : p))} className="col-span-1 text-rose-600 font-bold cursor-pointer">×</button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <p className="text-[11px] text-slate-500">
             {allSkus.length === 0 ? "Tip: Ask Admin to assign Kits & SKUs first in Onboarding." : `${availSkus.length} assigned SKU(s) available for current filter.`}
@@ -552,17 +624,24 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
                 <th className="px-4 py-3 text-right">Submitted Rate</th>
                 <th className="px-4 py-3 text-right">Agreed Rate</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Remarks / Reply</th>
               </tr>
             </thead>
             <tbody>
               {rates.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">No SKU rates submitted yet.</td></tr>
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">No SKU rates submitted yet.</td></tr>
               ) : rates.map((r) => (
                 <tr key={r._id} className="border-t border-slate-100 hover:bg-slate-50/70">
                   <td className="px-4 py-3 font-semibold text-slate-700">{r.warehouse_name || "—"}</td>
                   <td className="px-4 py-3">
                     <p className="font-bold text-slate-900">{r.product_name || r.product_type}</p>
-                    <p className="text-[10px] text-slate-500">{r.kit_name || r.project_type}</p>
+                    <p className="text-[10px] text-slate-500">
+                      {r.kit_name || r.project_type}
+                      {r.rate_mode === "quantity_slab" && Array.isArray(r.quantity_slabs) && r.quantity_slabs.length > 0 && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">{r.quantity_slabs.length} slabs</span>
+                      )}
+                      {r.rate_mode === "order_time" && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-bold">Order-Time</span>}
+                    </p>
                   </td>
                   <td className="px-4 py-3 font-mono font-bold text-slate-800">{r.sku_code || "—"}</td>
                   <td className="px-4 py-3 text-right">{r.supply_capacity || r.capacity_kw || "—"}</td>
@@ -572,8 +651,18 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                       r.approval_status === "approved" ? "bg-emerald-100 text-emerald-700"
                         : r.approval_status === "rejected" ? "bg-rose-100 text-rose-700"
+                        : r.approval_status === "returned" ? "bg-orange-100 text-orange-800"
                         : "bg-amber-100 text-amber-800"
                     }`}>{r.approval_status}</span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => { setReplyCard(r); setReplyMsg(""); setReplyRate(""); }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-indigo-700 text-[10px] font-bold cursor-pointer"
+                    >
+                      {r.approval_status === "returned" ? "Revise / Reply" : "History / Reply"}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -581,6 +670,79 @@ export function RatesPanel({ myProducts, profile, rates, portalApi, authHeaders,
           </table>
         </div>
       </div>
+
+      {/* Supplier Rate Negotiation / History Modal (Sanitized — NO Benchmark/Margin) */}
+      {replyCard && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Rate History &amp; Reply</h3>
+                <p className="text-[11px] text-slate-500">{replyCard.sku_code || replyCard.product_name} · {replyCard.warehouse_name}</p>
+              </div>
+              <button type="button" onClick={() => setReplyCard(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+            {Array.isArray(replyCard.quantity_slabs) && replyCard.quantity_slabs.length > 0 && (
+              <div className="bg-slate-50 border rounded-xl p-2.5 text-[11px]">
+                <p className="font-bold text-slate-700 mb-1">Quantity Slabs</p>
+                {replyCard.quantity_slabs.map((s, idx) => (
+                  <p key={idx}>{s.min_qty} – {s.max_qty ?? "above"} units: <strong>{fmtINR(s.asking_rate)}</strong>{s.agreed_rate ? ` (Agreed: ${fmtINR(s.agreed_rate)})` : ""}</p>
+                ))}
+              </div>
+            )}
+            <div className="max-h-44 overflow-y-auto space-y-2 border rounded-xl p-3 bg-slate-50 text-[11px]">
+              {(replyCard.negotiation_notes || []).length === 0 && (replyCard.approval_history || []).length === 0 ? (
+                <p className="text-slate-400">No messages or remarks yet.</p>
+              ) : (
+                <>
+                  {(replyCard.approval_history || []).map((h, i) => (
+                    <div key={`h-${i}`} className="bg-white border border-slate-200 rounded-lg p-2">
+                      <span className="font-bold uppercase text-[10px] text-indigo-700">{h.action}</span> · {h.actor_name || h.actor_type}
+                      {h.new_rate ? ` · ₹${Number(h.new_rate).toLocaleString("en-IN")}` : ""}
+                      {h.remarks && <p className="text-slate-600 mt-0.5">{h.remarks}</p>}
+                    </div>
+                  ))}
+                  {(replyCard.negotiation_notes || []).map((n, i) => (
+                    <div key={`n-${i}`} className={`border rounded-lg p-2 ${n.sender_role === "supplier" ? "bg-indigo-50 border-indigo-200" : "bg-amber-50 border-amber-200"}`}>
+                      <span className="font-bold text-[10px] uppercase">{n.sender_role}</span> · {n.sender_name || ""}
+                      {n.proposed_rate ? ` · Counter: ₹${Number(n.proposed_rate).toLocaleString("en-IN")}` : ""}
+                      <p className="text-slate-700 mt-0.5">{n.message}</p>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!replyMsg.trim()) return;
+                setReplyBusy(true);
+                try {
+                  await axios.post(`${portalApi}/rates/${replyCard._id}/negotiate`, {
+                    message: replyMsg.trim(),
+                    proposed_rate: replyRate === "" ? null : Number(replyRate)
+                  }, { headers: authHeaders() });
+                  notify("Reply sent to SOLARKITS Admin");
+                  setReplyCard(null);
+                  onReload?.();
+                } catch (err) {
+                  notify(err?.response?.data?.message || "Failed to send reply", "error");
+                } finally {
+                  setReplyBusy(false);
+                }
+              }}
+              className="space-y-2.5 text-xs"
+            >
+              <input type="number" step="0.01" min="0.01" placeholder="Revised Unit Rate ₹ (Optional)" value={replyRate} onChange={(e) => setReplyRate(e.target.value)} className="w-full px-3 py-2 border rounded-xl" />
+              <textarea required rows={2} placeholder="Message / remarks for Admin..." value={replyMsg} onChange={(e) => setReplyMsg(e.target.value)} className="w-full px-3 py-2 border rounded-xl" />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setReplyCard(null)} className="px-4 py-2 border rounded-xl font-bold cursor-pointer">Close</button>
+                <button type="submit" disabled={replyBusy} className="px-4 py-2 rounded-xl bg-[#1e3a8a] text-white font-bold cursor-pointer disabled:opacity-60">{replyBusy ? "Sending..." : "Send Reply"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

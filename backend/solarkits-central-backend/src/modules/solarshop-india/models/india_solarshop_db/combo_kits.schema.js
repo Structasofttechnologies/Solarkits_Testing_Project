@@ -48,6 +48,20 @@ const schema = new mongoose.Schema({
   base_price_cached:    { type: Number, default: 0 },
   selling_price_cached: { type: Number, default: 0 },
   max_margin:           { type: Number, default: 0, min: 0 },
+  supplier_type: {
+    type: String,
+    enum: ['oem_partner', 'brand_authorized', 'solarkits_own_kit', 'multi_brand', 'kit_assembly', 'component_supplier', 'other'],
+    default: 'multi_brand'
+  },
+  datasheet_version: { type: Number, default: 1 },
+  brand_version_history: [{
+    version:             { type: Number, default: 1 },
+    supplier_type:       { type: String, default: null },
+    changed_by_name:     { type: String, default: null },
+    changed_at:          { type: Date, default: Date.now },
+    note:                { type: String, default: null },
+    components_snapshot: { type: mongoose.Schema.Types.Mixed, default: null }
+  }],
   is_custom:          { type: Boolean, default: false },
   is_active:          { type: Boolean, default: true },
   deleted_at:         { type: Date, default: null },

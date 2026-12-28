@@ -34,6 +34,10 @@ router.post('/tat/run-check',                         ext.executeTatCheckNow);
 // Stage 3: Live Admin Reports
 router.get('/reports/:reportKey',                     ext.getReport);
 
+// Unified Overall Settings (Section 12)
+router.get('/overall-settings',                       ext.getOverallSettings);
+router.put('/overall-settings',                       ext.saveOverallSettings);
+
 // Plan A v4: Admin Dashboard, Onboarding (no self-apply), Product-Filtered Suppliers & Kit Blended Profit %
 const v4 = require('../controller/plan_v4.handler');
 router.get('/v4/dashboard',                           v4.getSupplierDashboardAnalytics);
@@ -55,5 +59,14 @@ router.patch('/oem-agreements/:id/review',            oemAgr.reviewOemAgreement)
 // Dynamic Warehouse -> Active Kits -> Industry/Project Hierarchy -> Kit Products -> Exact SKUs Cascade
 const cascade = require('../controller/catalogCascade.handler');
 router.get('/catalog/cascade',                        cascade.getCatalogCascade);
+
+// Batch B: Multi-Brand Kit Supplier Type, Brand History, Dynamic Datasheet PDF & Order Production Allocation
+const alloc = require('../controller/orderAllocation.handler');
+router.get('/kits/multi-brand-config',                alloc.listMultiBrandKits);
+router.patch('/kits/:kitId/supplier-config',          alloc.updateKitSupplierConfig);
+router.get('/kits/:kitId/datasheet-pdf',              alloc.generateKitDatasheetPdf);
+router.get('/allocations/eligible-orders',            alloc.listEligibleOrdersAndAllocations);
+router.post('/allocations/suggest',                   alloc.suggestSuppliersForOrder);
+router.post('/allocations/confirm',                   alloc.confirmOrderAllocation);
 
 module.exports = router;

@@ -1,0 +1,4 @@
+company_name,contact_person,mobile_number,email,remarks
+QA NoGeo Alpha,Nitin Verma,9999000301,qa.nogeo1@solarkitsqa.in,Test Case 1C - no geo columns; pick Cluster first to auto-fill State
+QA NoGeo Beta,Pooja Nair,9999000302,qa.nogeo2@solarkitsqa.in,Test Case 1C - no geo columns; verify fallback cluster assigned
+QA NoGeo Gamma,Vikram Rao,9999000303,qa.nogeo3@solarkitsqa.in,Test Case 1C - no geo columns; verify fallback state assigned

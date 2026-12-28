@@ -218,6 +218,7 @@ exports.submit_website_lead = async (req, res) => {
       lead_status: 'New',
       lead_source: 'portal',
       source: resolvedSource,
+      source_panel: 'website',
       website_key: siteInfo.website_key,
       site_domain: siteInfo.site_domain,
       visitor_session_id: tracking?.visitor_session_id || null,
@@ -460,7 +461,14 @@ exports.list_website_leads = async (req, res) => {
       limit = 20,
     } = req.query;
 
-    const query = { deleted_at: null };
+    // Exclude EPC Marketing panel CSV bulk uploads (keep Website EPC Leads focused on website inquiries)
+    const WEBSITE_BASE_FILTER = {
+      deleted_at: null,
+      source_panel: { $ne: 'epc_marketing' },
+      lead_source: { $ne: 'audience_dynamic_import' },
+      lead_id: { $not: /^IMP-/i },
+    };
+    const query = { ...WEBSITE_BASE_FILTER };
 
     // Search filter
     if (search && search.trim()) {
@@ -541,29 +549,29 @@ exports.list_website_leads = async (req, res) => {
         .limit(limitNum)
         .lean(),
       WebsiteEpcLead.countDocuments(query),
-      WebsiteEpcLead.countDocuments({ deleted_at: null }),
+      WebsiteEpcLead.countDocuments(WEBSITE_BASE_FILTER),
       WebsiteEpcLead.countDocuments({
-        deleted_at: null,
+        ...WEBSITE_BASE_FILTER,
         $or: [
           { assigned_bde_id: null, current_bde_id: null },
           { status: 'new' },
         ],
       }),
       WebsiteEpcLead.countDocuments({
-        deleted_at: null,
+        ...WEBSITE_BASE_FILTER,
         $or: [{ assigned_bde_id: { $ne: null } }, { current_bde_id: { $ne: null } }],
       }),
       WebsiteEpcLead.countDocuments({
-        deleted_at: null,
+        ...WEBSITE_BASE_FILTER,
         $or: [
           { status: { $in: ['onboarded', 'converted'] } },
           { lead_status: { $in: ['Onboarded', 'Assigned to Franchisee', 'Converted'] } },
         ],
       }),
-      WebsiteEpcLead.distinct('state_name', { deleted_at: null, state_name: { $nin: [null, ''] } }),
-      WebsiteEpcLead.distinct('cluster_name', { deleted_at: null, cluster_name: { $nin: [null, ''] } }),
+      WebsiteEpcLead.distinct('state_name', { ...WEBSITE_BASE_FILTER, state_name: { $nin: [null, ''] } }),
+      WebsiteEpcLead.distinct('cluster_name', { ...WEBSITE_BASE_FILTER, cluster_name: { $nin: [null, ''] } }),
       WebsiteEpcLead.aggregate([
-        { $match: { deleted_at: null } },
+        { $match: WEBSITE_BASE_FILTER },
         {
           $group: {
             _id: {

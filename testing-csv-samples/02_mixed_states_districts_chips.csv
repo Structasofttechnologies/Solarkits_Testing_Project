@@ -1,0 +1,6 @@
+company_name,contact_person,mobile_number,email,state_name,district_name,cluster_name,remarks
+QA Mixed GJ 1,Hetal Mehta,9999000201,qa.mixed.gj1@solarkitsqa.in,Gujarat,Rajkot,,Test Case 1B - mixed states chip test
+QA Mixed GJ 2,Rohan Jadeja,9999000202,qa.mixed.gj2@solarkitsqa.in,Gujarat,Rajkot,,Test Case 1B - mixed states chip test
+QA Mixed MH 1,Sagar Deshmukh,9999000203,qa.mixed.mh1@solarkitsqa.in,Maharashtra,Pune,,Test Case 1B - mixed states chip test
+QA Mixed MH 2,Priya Kulkarni,9999000204,qa.mixed.mh2@solarkitsqa.in,Maharashtra,Pune,,Test Case 1B - mixed states chip test
+QA Mixed RJ 1,Ankit Sharma,9999000205,qa.mixed.rj1@solarkitsqa.in,Rajasthan,Jaipur,,Test Case 1B - mixed states chip test

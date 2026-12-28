@@ -647,9 +647,24 @@ supplierRouter.use('/admin', require('./modules/supplier-panel/routes/admin.rout
 supplierRouter.use('/admin/mgmt', require('./modules/supplier-panel/routes/supplier_mgmt.route'));
 supplierRouter.use('/admin/mgmt', require('./modules/supplier-panel/routes/plan_a_ext.route'));
 // Public QR Scan lookup & front-end service ticket submission (Plan A — Section 9C)
+const rateLimit = require('express-rate-limit');
+const qrLookupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many QR lookup requests. Please try again in a few minutes.' }
+});
+const qrTicketLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many service ticket submissions from this network. Please try again later.' }
+});
 const planAExtCtrl = require('./modules/supplier-panel/controller/plan_a_ext.handler');
-supplierRouter.get('/public/qr/:qrCode', planAExtCtrl.publicLookupQr);
-supplierRouter.post('/public/qr/:qrCode/ticket', planAExtCtrl.publicRaiseQrTicket);
+supplierRouter.get('/public/qr/:qrCode', qrLookupLimiter, planAExtCtrl.publicLookupQr);
+supplierRouter.post('/public/qr/:qrCode/ticket', qrTicketLimiter, planAExtCtrl.publicRaiseQrTicket);
 app.use('/supplier-api', supplierRouter);
 
 
@@ -670,6 +685,25 @@ try {
   initOfferNotificationScheduler();
 } catch (offerSchedErr) {
   console.warn('⚠️ Offer notification scheduler notice:', offerSchedErr.message);
+}
+
+// Automated Supplier / OEM TAT Check Cron (every 2 hours, dynamically gated by Overall Settings)
+try {
+  const cron = require('node-cron');
+  const { runTatChecks } = require('./modules/supplier-panel/services/tatAlertRunner.service');
+  const SupplierOverallSettings = require('./modules/supplier-panel/models/management/supplier_overall_settings.schema');
+  cron.schedule('0 */2 * * *', async () => {
+    try {
+      const cfg = await SupplierOverallSettings.findOne({ config_key: 'GLOBAL' }).lean();
+      if (cfg && cfg.tat_cron_enabled === false) return;
+      const result = await runTatChecks();
+      console.log(`[TAT Cron] checked_pos=${result.checked_pos} checked_tickets=${result.checked_tickets} alerts=${result.alerts_emitted}`);
+    } catch (e) {
+      console.warn('[TAT Cron] notice:', e?.message || e);
+    }
+  });
+} catch (tatCronErr) {
+  console.warn('⚠️ Supplier TAT cron notice:', tatCronErr.message);
 }
 
 // Global Error Handler (catches JSON parse errors, CORS, and unhandled exceptions)

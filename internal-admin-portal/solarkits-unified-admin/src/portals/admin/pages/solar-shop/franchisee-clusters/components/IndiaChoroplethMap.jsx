@@ -61,6 +61,31 @@ const clean = (s) =>
 
 // GeoJSON district name -> DB GeoLevel2 cleaned name aliases
 const GEOJSON_DISTRICT_ALIASES = {
+  ahmadabad: 'ahmedabad',
+  amd: 'ahmedabad',
+  arvalli: 'aravalli',
+  baroda: 'vadodara',
+  broach: 'bharuch',
+  dohad: 'dahod',
+  thedangs: 'dang',
+  dangs: 'dang',
+  panchmahals: 'panchmahal',
+  kutch: 'kachchh',
+  mahesana: 'mehsana',
+  chhotaudepur: 'chhotaudaipur',
+  bangalore: 'bengaluru',
+  bengaluru: 'bengaluruurban',
+  gurgaon: 'gurugram',
+  mysore: 'mysuru',
+  belgaum: 'belagavi',
+  gulbarga: 'kalaburagi',
+  shimoga: 'shivamogga',
+  allahabad: 'prayagraj',
+  faizabad: 'ayodhya',
+  calicut: 'kozhikode',
+  trivandrum: 'thiruvananthapuram',
+  pondicherry: 'puducherry',
+  tuticorin: 'thoothukudi',
   thoothukkudi: 'thoothukudi',
   subarnapur: 'sonepur',
   uttarbastarkanker: 'kanker',
@@ -77,6 +102,13 @@ const GEOJSON_DISTRICT_ALIASES = {
   punch: 'poonch',
   shopiyan: 'shopian',
   delhi: 'newdelhi',
+};
+
+const canonicalDistrict = (s) => {
+  const c = clean(
+    String(s || '').replace(/\b(district|dist|city|urban|rural|division|taluka|tehsil)\b/gi, ' ')
+  );
+  return GEOJSON_DISTRICT_ALIASES[c] || c;
 };
 
 // ── Vibrant High-Contrast Cluster Territory Color Palette ───────────────────
@@ -206,30 +238,60 @@ export default function IndiaChoroplethMap({
     return { projection: proj, pathGenerator: pathGen };
   }, [geoData]);
 
-  // Index districts data by cleaned name and state
+  // Index districts data by cleaned + aliased name and state (merging counts instead of overwriting with 0)
   const districtLookup = useMemo(() => {
     const map = new Map();
+    const upsertEntry = (key, incoming) => {
+      if (!key) return;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, incoming);
+        return;
+      }
+      const existingCnt = Number(existing.epc_count ?? 0);
+      const incomingCnt = Number(incoming.epc_count ?? 0);
+      const bestCnt = Math.max(existingCnt, incomingCnt);
+      map.set(key, {
+        ...existing,
+        ...incoming,
+        cluster_id: existing.cluster_id || incoming.cluster_id,
+        cluster_name: existing.cluster_name || incoming.cluster_name,
+        cluster_code: existing.cluster_code || incoming.cluster_code,
+        cluster_color: existing.cluster_color || incoming.cluster_color,
+        epc_count: existing.epc_count !== undefined || incoming.epc_count !== undefined ? bestCnt : undefined,
+      });
+    };
+
     for (const d of districtsData) {
       const dClean = clean(d.district_name);
+      const dCanon = canonicalDistrict(d.district_name);
       const sClean = clean(d.state_name);
-      map.set(`${sClean}__${dClean}`, d);
+      upsertEntry(`${sClean}__${dClean}`, d);
+      if (dCanon && dCanon !== dClean) {
+        upsertEntry(`${sClean}__${dCanon}`, d);
+      }
       // Secondary fallback key by district alone
       if (!map.has(dClean)) {
         map.set(dClean, d);
+      } else if (Number(d.epc_count || 0) > Number(map.get(dClean)?.epc_count || 0)) {
+        map.set(dClean, d);
+      }
+      if (dCanon && dCanon !== dClean && !map.has(dCanon)) {
+        map.set(dCanon, d);
       }
       // Handle Mumbai city/suburban variants
       if (dClean.includes('mumbai')) {
-        map.set(`${sClean}__mumbai`, d);
-        map.set('mumbai', d);
-        map.set(`${sClean}__mumbaicity`, d);
-        map.set('mumbaicity', d);
-        map.set(`${sClean}__mumbaisuburban`, d);
-        map.set('mumbaisuburban', d);
+        upsertEntry(`${sClean}__mumbai`, d);
+        if (!map.has('mumbai')) map.set('mumbai', d);
+        upsertEntry(`${sClean}__mumbaicity`, d);
+        if (!map.has('mumbaicity')) map.set('mumbaicity', d);
+        upsertEntry(`${sClean}__mumbaisuburban`, d);
+        if (!map.has('mumbaisuburban')) map.set('mumbaisuburban', d);
       }
       // Handle Banaskantha / Vav-Tharad
       if (dClean.includes('banaskantha')) {
-        map.set(`${sClean}__vavtharad`, d);
-        map.set('vavtharad', d);
+        upsertEntry(`${sClean}__vavtharad`, d);
+        if (!map.has('vavtharad')) map.set('vavtharad', d);
       }
     }
     return map;
@@ -289,13 +351,16 @@ export default function IndiaChoroplethMap({
       const dName = feature.properties.district || '';
       const sName = feature.properties.st_nm || '';
       const dClean = clean(dName);
+      const dCanon = canonicalDistrict(dName);
       const sClean = clean(sName);
       const alias = GEOJSON_DISTRICT_ALIASES[dClean];
 
       return (
         districtLookup.get(`${sClean}__${dClean}`) ||
+        (dCanon && districtLookup.get(`${sClean}__${dCanon}`)) ||
         (alias && districtLookup.get(`${sClean}__${alias}`)) ||
         districtLookup.get(dClean) ||
+        (dCanon && districtLookup.get(dCanon)) ||
         (alias && districtLookup.get(alias)) ||
         null
       );

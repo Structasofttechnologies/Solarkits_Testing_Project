@@ -4,6 +4,12 @@ import logoImg from "./assets/logo.png";
 import { MyProductsPanel, RatesPanel } from "./components/MyProductsAndRates";
 import ProfileFactoryPanel from "./components/ProfileFactoryPanel";
 import {
+  ServiceTicketsPanel,
+  ReplacementStockPanel,
+  InvoicesBillingPanel,
+  DirectorApprovalsPanel
+} from "./components/PortalOpsPanels";
+import {
   LayoutDashboard,
   CheckSquare,
   IndianRupee,
@@ -22,22 +28,34 @@ import {
   Truck,
   ChevronDown,
   X,
-  Award
+  Award,
+  Wrench,
+  Boxes,
+  FileText,
+  ClipboardCheck
 } from "lucide-react";
 
-const BASE_API = (import.meta.env.VITE_SUPPLIER_API_URL || "http://localhost:5000/supplier-api").replace(/\/+$/, "");
+const BASE_API = (
+  import.meta.env.VITE_SUPPLIER_API_URL ||
+  import.meta.env.VITE_API_URL ||
+  "http://localhost:5000/supplier-api"
+).replace(/\/+$/, "");
 const ROOT_API = BASE_API.replace(/\/supplier-api\/?$/, "");
 const AUTH_API = `${BASE_API}/auth`;
 const PORTAL_API = `${BASE_API}/supplier/portal`;
 const TOKEN_KEY = "solarkits_supplier_token";
 
-// Strictly operational tabs in Sidebar — Profile, Factories, Staff, Warehouses, OEM Agreements & Notifications live in top-right header ONLY (exact EPC Portal structure!)
+// Operational tabs in Sidebar — gated dynamically by ROLE_PERMISSIONS from /portal/permissions
 const SIDEBAR_TABS = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "my_products", label: "My Products", icon: CheckSquare },
-  { id: "rates", label: "Rates & Capacity", icon: IndianRupee },
-  { id: "orders", label: "Supply Orders", icon: Package },
-  { id: "payments", label: "Payment Terms", icon: CreditCard }
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, perm: null },
+  { id: "my_products", label: "My Products", icon: CheckSquare, perm: "rates" },
+  { id: "rates", label: "Rates & Capacity", icon: IndianRupee, perm: "rates" },
+  { id: "orders", label: "Supply Orders", icon: Package, perm: "orders" },
+  { id: "invoices", label: "Billing & Invoices", icon: FileText, perm: "billing" },
+  { id: "service_tickets", label: "Service Tickets", icon: Wrench, perm: "service" },
+  { id: "replacement_stock", label: "Replacement Stock", icon: Boxes, perm: "service" },
+  { id: "approvals", label: "Director Approvals", icon: ClipboardCheck, perm: "approvals" },
+  { id: "payments", label: "Payment Terms", icon: CreditCard, perm: "payments" }
 ];
 
 const EMPTY_MY_PRODUCTS = {
@@ -83,6 +101,11 @@ export default function App() {
   const [staff, setStaff] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [roleInfo, setRoleInfo] = useState({ role: "supplier_admin", permissions: null });
+  const [serviceTickets, setServiceTickets] = useState([]);
+  const [replacementStock, setReplacementStock] = useState([]);
+  const [invoices, setInvoices] = useState([]);
+  const [approvals, setApprovals] = useState([]);
 
   const inFlightRef = useRef(false);
   const sseTimerRef = useRef(null);
@@ -151,6 +174,14 @@ export default function App() {
         safeGet(`${PORTAL_API}/rates`, (r) => setRates(r.data?.data || [])),
         safeGet(`${PORTAL_API}/payment-terms`, (r) => setPaymentTerms(r.data?.data || null)),
         safeGet(`${PORTAL_API}/staff`, (r) => setStaff(r.data?.data || [])),
+        safeGet(`${PORTAL_API}/permissions`, (r) => setRoleInfo({
+          role: r.data?.role || "supplier_admin",
+          permissions: r.data?.permissions || null
+        })),
+        safeGet(`${PORTAL_API}/service-tickets`, (r) => setServiceTickets(r.data?.data || [])),
+        safeGet(`${PORTAL_API}/replacement-stock`, (r) => setReplacementStock(r.data?.data || [])),
+        safeGet(`${PORTAL_API}/invoices`, (r) => setInvoices(r.data?.data || [])),
+        safeGet(`${PORTAL_API}/approvals`, (r) => setApprovals(r.data?.data || [])),
         safeGet(`${PORTAL_API}/notifications`, (r) => {
           setNotifications(r.data?.data || []);
           setUnreadCount(r.data?.unread || 0);
@@ -185,15 +216,16 @@ export default function App() {
     setAuthError("");
     setAuthBusy(true);
     try {
-      const res = await axios.post(`${AUTH_API}/login`, {
-        email: loginForm.identifier.trim(),
-        passcode: loginForm.passcode.trim()
-      });
+      const idVal = loginForm.identifier.trim();
+      const payload = idVal.includes("@")
+        ? { email: idVal, passcode: loginForm.passcode.trim() }
+        : { phone: idVal, passcode: loginForm.passcode.trim() };
+      const res = await axios.post(`${AUTH_API}/login`, payload);
       const jwt = res.data?.access_token || res.data?.token || res.data?.data?.access_token || res.data?.data?.token;
       if (!jwt) throw new Error("Token not received from server");
       localStorage.setItem(TOKEN_KEY, jwt);
       setToken(jwt);
-      notify("Instant PIN login successful.");
+      notify(res.data?.supplier?.staff_role ? `Signed in as ${res.data.supplier.staff_name || ""} (${res.data.supplier.staff_role.replace(/_/g, " ")})` : "Instant PIN login successful.");
     } catch (err) {
       setAuthError(err?.response?.data?.message || err?.message || "Invalid email or passcode");
     } finally {
@@ -268,8 +300,8 @@ export default function App() {
           )}
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Registered Email *</label>
-              <input required type="email" placeholder="name@company.com" className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:border-[#1e3a8a] outline-none" value={loginForm.identifier} onChange={(e) => setLoginForm({ ...loginForm, identifier: e.target.value })} />
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Registered Email or Staff Mobile *</label>
+              <input required type="text" placeholder="name@company.com or 9876543210" className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:bg-white focus:border-[#1e3a8a] outline-none" value={loginForm.identifier} onChange={(e) => setLoginForm({ ...loginForm, identifier: e.target.value })} />
             </div>
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">4-Digit PIN *</label>
@@ -313,7 +345,14 @@ export default function App() {
     setNotifMenuOpen(false);
   };
 
-  const pageTitle = activeTab === "profile" ? "Profile" : (SIDEBAR_TABS.find((t) => t.id === activeTab)?.label || "Dashboard");
+  const perms = roleInfo.permissions;
+  const visibleTabs = SIDEBAR_TABS.filter((t) => {
+    if (!t.perm || !perms) return true;
+    const v = perms[t.perm];
+    return v !== false && v !== "none";
+  });
+
+  const pageTitle = activeTab === "profile" ? "Profile" : (visibleTabs.find((t) => t.id === activeTab)?.label || SIDEBAR_TABS.find((t) => t.id === activeTab)?.label || "Dashboard");
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -337,11 +376,14 @@ export default function App() {
           <img src={logoImg} alt="SOLARKITS" className="h-9 object-contain" />
         </div>
         <nav className="flex-1 p-3 space-y-1">
-          {SIDEBAR_TABS.map(({ id, label, icon: Icon }) => {
+          {visibleTabs.map(({ id, label, icon: Icon }) => {
             const isActive = activeTab === id;
             const badge = id === "my_products" ? selectedSkuCount
               : id === "rates" ? rates.length
               : id === "orders" ? orders.length
+              : id === "invoices" ? invoices.length
+              : id === "service_tickets" ? serviceTickets.filter((t) => !["resolved", "closed"].includes(t.ticket_status)).length
+              : id === "approvals" ? approvals.filter((a) => a.status === "pending").length
               : null;
             return (
               <button
@@ -368,7 +410,14 @@ export default function App() {
         {/* Clean Top Header Bar with Bell Dropdown + 2-Item Profile Dropdown (exact EPC Screenshot 3!) */}
         <header className="bg-white border-b border-slate-200 px-6 py-2.5 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="min-w-0">
-            <h1 className="text-base font-black text-slate-900 truncate">{pageTitle}</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-base font-black text-slate-900 truncate">{pageTitle}</h1>
+              {roleInfo.role && (
+                <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-bold uppercase whitespace-nowrap">
+                  {roleInfo.role.replace(/_/g, " ")}
+                </span>
+              )}
+            </div>
             <p className="text-[11px] text-slate-500 truncate">{profile?.company_name || "SOLARKITS"} · Real-time synced</p>
           </div>
 
@@ -581,6 +630,48 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+          )}
+
+          {/* TAB: BILLING & INVOICES */}
+          {activeTab === "invoices" && (
+            <InvoicesBillingPanel
+              invoices={invoices}
+              orders={orders}
+              portalApi={PORTAL_API}
+              rootApi={ROOT_API}
+              authHeaders={authHeaders}
+              canManage={roleInfo.role === "supplier_admin" || perms?.billing === "manage"}
+              notify={notify}
+              onReload={loadAll}
+            />
+          )}
+
+          {/* TAB: SERVICE TICKETS */}
+          {activeTab === "service_tickets" && (
+            <ServiceTicketsPanel
+              tickets={serviceTickets}
+              portalApi={PORTAL_API}
+              authHeaders={authHeaders}
+              canManage={roleInfo.role === "supplier_admin" || perms?.service === "manage"}
+              notify={notify}
+              onReload={loadAll}
+            />
+          )}
+
+          {/* TAB: OEM REPLACEMENT STOCK */}
+          {activeTab === "replacement_stock" && (
+            <ReplacementStockPanel stocks={replacementStock} />
+          )}
+
+          {/* TAB: DIRECTOR COMMERCIAL APPROVALS */}
+          {activeTab === "approvals" && (
+            <DirectorApprovalsPanel
+              approvals={approvals}
+              portalApi={PORTAL_API}
+              authHeaders={authHeaders}
+              notify={notify}
+              onReload={loadAll}
+            />
           )}
 
           {/* TAB 5: PAYMENT TERMS */}

@@ -792,6 +792,57 @@ const login = async (req, res) => {
             matchingSuppliers = await Supplier.find({ phone: phone.trim(), phone_code: String(phone_code).trim(), is_deleted: { $ne: true } });
         }
 
+        if (matchingSuppliers.length === 0 && !supplier_id) {
+            // Fallback: check sub-user (supplier_staff) login by email or phone
+            const SupplierStaff = require('../models/management/supplier_staff.schema');
+            const staffQuery = { is_active: true, can_login: { $ne: false } };
+            if (email) staffQuery.email = email.trim().toLowerCase();
+            else if (phone) {
+                const digits = String(phone).replace(/\D/g, '').slice(-10);
+                staffQuery.phone = new RegExp(`${digits}$`);
+            }
+            const staffMatches = await SupplierStaff.find(staffQuery);
+            for (const st of staffMatches) {
+                if (!st.passcode) continue;
+                const ok = await bcrypt.compare(passcode, st.passcode);
+                if (!ok) continue;
+                const parentSupplier = await Supplier.findOne({ _id: st.supplier_id, is_deleted: { $ne: true }, is_active: true });
+                if (!parentSupplier) continue;
+                st.failed_login_attempts = 0;
+                st.last_failed_login_at = null;
+                st.last_login_at = new Date();
+                st.token_version = Number(st.token_version || 0) + 1;
+                await st.save();
+
+                const staffClaims = {
+                    supplier: {
+                        id: parentSupplier._id.toString(),
+                        staff_id: st._id.toString(),
+                        staff_role: st.role,
+                        staff_name: st.name,
+                        warehouse_id: st.warehouse_id ? st.warehouse_id.toString() : null,
+                        token_version: st.token_version,
+                        token_type: 'access',
+                        is_supplier: true
+                    }
+                };
+                const access_token = jwt.sign_supplier_token(staffClaims, ACCESS_EXP());
+                return res.status(200).json({
+                    status: 'success',
+                    message: 'Staff login successful.',
+                    token: access_token,
+                    supplier: {
+                        ...build_supplier_payload(parentSupplier),
+                        staff_id: st._id.toString(),
+                        staff_name: st.name,
+                        staff_role: st.role,
+                        scoped_warehouse_id: st.warehouse_id ? st.warehouse_id.toString() : null
+                    }
+                });
+            }
+            return res.status(404).json({ status: 'error', message: 'No account found with these credentials.' });
+        }
+
         if (matchingSuppliers.length === 0) {
             return res.status(404).json({ status: 'error', message: 'No account found with these credentials.' });
         }

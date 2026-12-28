@@ -135,6 +135,12 @@ const schema = new mongoose.Schema({
     default: 'portal',
     index: true,
   },
+  source_panel: {
+    type: String,
+    default: null,
+    trim: true,
+    index: true,
+  },
   assigned_bde_id: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'bde_profiles',

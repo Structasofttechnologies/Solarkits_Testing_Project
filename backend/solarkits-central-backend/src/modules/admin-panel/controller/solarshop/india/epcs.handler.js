@@ -469,7 +469,7 @@ const update_epc_request_status = async (req, res) => {
             try {
                 const approvedAccount = await EpcAccount.findById(request.account_id);
                 const verifiedGstin = request.gstin || approvedAccount?.gstin || '';
-                if (verifiedGstin || approvedAccount?.is_gstin_active) {
+                if (allowGstVerify || approvedAccount?.is_gstin_active) {
                     await promoteMatchingSegmentLeads({
                         email: approvedAccount?.email || request.email,
                         phone: approvedAccount?.whatsapp || request.whatsapp,
@@ -485,6 +485,11 @@ const update_epc_request_status = async (req, res) => {
             } catch (promoErr) {
                 console.warn('[update_epc_request_status] Segment promotion notice:', promoErr.message);
             }
+
+            try {
+                const { syncLiveConversions } = require('../../../lead-marketing/services/leadAttribution.service');
+                syncLiveConversions({ force: true }).catch(() => {});
+            } catch (_) {}
 
             // Send login credentials via Email (SMTP) & WhatsApp (Meta Cloud API) and report real delivery outcome
             let credentialDelivery = null;
@@ -645,6 +650,10 @@ async function promoteToVerifiedEpc({ account, companyId, stateId, gstNumber, le
         } catch (promoErr) {
             console.warn('[promoteToVerifiedEpc] Segment promotion notice:', promoErr.message);
         }
+        try {
+            const { syncLiveConversions } = require('../../../lead-marketing/services/leadAttribution.service');
+            syncLiveConversions({ force: true }).catch(() => {});
+        } catch (_) {}
     }
 }
 

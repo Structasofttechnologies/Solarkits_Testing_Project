@@ -120,7 +120,7 @@ const phase4bEn = {
   su_mkt_pref_title: 'Marketing Communication Preferences (Optional)',
   su_mkt_pref_sub: 'Choose how SOLARKITS may contact you about kit discounts, special offers, new launch alerts, and promotional campaigns.',
   su_mkt_agree_pre: 'I agree to receive ',
-  su_mkt_agree_bold: 'promotional solar kit offers, special wholesale discounts, warehouse launch alerts, and marketing campaigns',
+  su_mkt_agree_bold: 'promotional solar kit offers, special wholesale discounts, SolarKits launch alerts, and marketing campaigns',
   su_mkt_agree_post: ' via WhatsApp & Email.',
   su_policy_pre: 'I have read and agree to the ',
   su_policy_link: 'SolarKits User Policy & Terms of Service',

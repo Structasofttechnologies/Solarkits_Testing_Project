@@ -95,7 +95,7 @@ const syncLiveConversions = async ({ force = false } = {}) => {
 
     const [leads, epcAccounts, orders, quotes, resellers, signedAgreements, existingConversions] = await Promise.all([
       LeadMaster.find({ deleted_at: null }).lean(),
-      EpcAccount ? EpcAccount.find({ deleted_at: null }).select('_id email whatsapp gstin status gst_verification_status is_gstin_active created_at gstin_verified_at').lean().catch(() => []) : [],
+      EpcAccount ? EpcAccount.find({ deleted_at: null }).select('_id email whatsapp registered_whatsapp gstin status gst_verification_status is_gstin_active created_at gstin_verified_at').lean().catch(() => []) : [],
       EpcOrder ? EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } }).select('_id order_number order_type order_request_id epc_id grand_total_paise order_status delivery_address customer_phone items created_at').sort({ created_at: 1 }).lean().catch(() => []) : [],
       EpcQuote ? EpcQuote.find({}).select('_id quote_number epc_id customer_phone customer_email status created_at').lean().catch(() => []) : [],
       Reseller ? Reseller.find({ is_deleted: { $ne: true } }).select('_id business_name email mobile gst_number is_active reseller_lifecycle_status created_at').lean().catch(() => []) : [],
@@ -118,9 +118,11 @@ const syncLiveConversions = async ({ force = false } = {}) => {
     epcById.set(String(e._id), e);
     const em = normalizeEmail(e.email);
     const ph = normalizePhone10(e.whatsapp);
+    const regPh = normalizePhone10(e.registered_whatsapp);
     const gst = String(e.gstin || '').trim().toUpperCase();
     if (em) epcByEmail.set(em, e);
     if (ph) epcByPhone.set(ph, e);
+    if (regPh && !epcByPhone.has(regPh)) epcByPhone.set(regPh, e);
     if (gst.length >= 10) epcByGstin.set(gst, e);
   }
 
@@ -193,43 +195,43 @@ const syncLiveConversions = async ({ force = false } = {}) => {
     if (matchedReseller && !lead.linked_reseller_id) leadUpdate.linked_reseller_id = matchedReseller._id;
 
     // 1. EPC Signup / Verification Conversion (tracked strictly as epc_registered)
+    //    - Signed up / logged in (no approved GSTIN) -> is_registered: true, gst_verified: false (Registered EPC)
+    //    - GSTIN submitted & admin/auto approved -> is_registered: true, gst_verified: true (Verified EPC)
     if (matchedEpc) {
       const isVerified =
-        ['verified_automatic', 'verified_admin'].includes(matchedEpc.gst_verification_status) ||
-        matchedEpc.is_gstin_active === true ||
-        matchedEpc.status === 'approved';
-      if (isVerified) {
-        const eventDt = matchedEpc.gstin_verified_at || matchedEpc.created_at || new Date();
-        const convKey1 = `epc_registered:${String(matchedEpc._id)}`;
-        if (!existingConversionKeys.has(convKey1)) {
-          existingConversionKeys.add(convKey1);
-          const touch = await resolveTouchAttribution(lead._id, eventDt, windowDays);
-          await LeadConversion.create({
-            lead_id: lead._id,
-            lead_code: lead.lead_id,
-            primary_segment_key: lead.primary_segment_key,
-            conversion_type: 'epc_registered',
-            source_entity_model: 'epc_accounts',
-            source_entity_id: matchedEpc._id,
-            first_touch_campaign_id: touch.firstTouchId,
-            last_touch_campaign_id: touch.lastTouchId,
-            touch_history_campaign_ids: touch.touchHistoryIds,
-            assigned_bde_id: lead.assigned_bde_id || null,
-            country_name: lead.country_name || 'India',
-            state_name: lead.state_name || '',
-            district_name: lead.district_name || '',
-            cluster_name: lead.cluster_name || '',
-            converted_at: eventDt
-          });
-          newConversionsCount += 1;
-        }
-        leadUpdate['milestones.epc_registered'] = {
-          is_registered: true,
-          epc_account_id: matchedEpc._id,
-          gst_verified: true,
-          registered_at: eventDt
-        };
+        ['verified_automatic', 'verified_admin'].includes(matchedEpc.gst_verification_status) &&
+        matchedEpc.is_gstin_active === true &&
+        Boolean(String(matchedEpc.gstin || '').trim());
+      const eventDt = (isVerified && matchedEpc.gstin_verified_at) || matchedEpc.created_at || new Date();
+      const convKey1 = `epc_registered:${String(matchedEpc._id)}`;
+      if (!existingConversionKeys.has(convKey1)) {
+        existingConversionKeys.add(convKey1);
+        const touch = await resolveTouchAttribution(lead._id, eventDt, windowDays);
+        await LeadConversion.create({
+          lead_id: lead._id,
+          lead_code: lead.lead_id,
+          primary_segment_key: lead.primary_segment_key,
+          conversion_type: 'epc_registered',
+          source_entity_model: 'epc_accounts',
+          source_entity_id: matchedEpc._id,
+          first_touch_campaign_id: touch.firstTouchId,
+          last_touch_campaign_id: touch.lastTouchId,
+          touch_history_campaign_ids: touch.touchHistoryIds,
+          assigned_bde_id: lead.assigned_bde_id || null,
+          country_name: lead.country_name || 'India',
+          state_name: lead.state_name || '',
+          district_name: lead.district_name || '',
+          cluster_name: lead.cluster_name || '',
+          converted_at: eventDt
+        });
+        newConversionsCount += 1;
       }
+      leadUpdate['milestones.epc_registered'] = {
+        is_registered: true,
+        epc_account_id: matchedEpc._id,
+        gst_verified: isVerified,
+        registered_at: lead.milestones?.epc_registered?.registered_at || matchedEpc.created_at || eventDt
+      };
     }
 
     // 2. Franchisee Onboarding / Agreement Conversion (tracked independently as franchisee_converted)

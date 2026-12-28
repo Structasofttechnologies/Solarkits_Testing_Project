@@ -56,11 +56,14 @@ const schema = new mongoose.Schema({
     asking_rate: { type: Number, required: true, min: 0 },
     agreed_rate: { type: Number, default: null, min: 0 },
 
-    // Admin benchmark comparison (computed & persisted on save + refreshed live on read)
-    benchmark_rate:     { type: Number, default: null },
-    variance_amount:    { type: Number, default: 0 },
-    variance_percent:   { type: Number, default: 0 },
-    is_above_benchmark: { type: Boolean, default: false, index: true },
+    // Admin-ONLY benchmark & comparison fields (strictly stripped from Supplier APIs)
+    benchmark_rate:        { type: Number, default: null },
+    target_rate:           { type: Number, default: null },
+    market_reference_rate: { type: Number, default: null },
+    last_purchase_rate:    { type: Number, default: null },
+    variance_amount:       { type: Number, default: 0 },
+    variance_percent:      { type: Number, default: 0 },
+    is_above_benchmark:    { type: Boolean, default: false, index: true },
 
     gst_percent:         { type: Number, default: null },
     freight_charge:      { type: Number, default: 0 },
@@ -74,12 +77,20 @@ const schema = new mongoose.Schema({
 
     approval_status: {
         type: String,
-        enum: ['draft', 'pending_approval', 'approved', 'rejected', 'expired'],
+        enum: ['draft', 'pending_approval', 'returned', 'approved', 'rejected', 'expired'],
         default: 'pending_approval',
         index: true
     },
+    negotiation_notes: [{
+        sender_role:   { type: String, enum: ['admin', 'director', 'supplier'], required: true },
+        sender_name:   { type: String, default: null },
+        proposed_rate: { type: Number, default: null },
+        message:       { type: String, required: true, trim: true },
+        visibility:    { type: String, enum: ['shared', 'admin_only'], default: 'shared' },
+        created_at:    { type: Date, default: Date.now }
+    }],
     approval_history: [{
-        action:     { type: String, enum: ['submitted', 'revised', 'approved', 'rejected'] },
+        action:     { type: String, enum: ['submitted', 'revised', 'approved', 'rejected', 'returned', 'director_escalated'] },
         actor_type: { type: String, enum: ['admin', 'director', 'supplier'] },
         actor_id:   { type: mongoose.Schema.Types.ObjectId, default: null },
         actor_name: { type: String, default: null },

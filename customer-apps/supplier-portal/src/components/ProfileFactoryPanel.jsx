@@ -51,7 +51,7 @@ export default function ProfileFactoryPanel({
   const [editingFacIdx, setEditingFacIdx] = useState(null);
 
   // Staff CRUD state
-  const [staffForm, setStaffForm] = useState({ name: "", phone: "", email: "", role: "dispatch_manager", warehouse_id: "" });
+  const [staffForm, setStaffForm] = useState({ name: "", phone: "", email: "", role: "dispatch_manager", warehouse_id: "", passcode: "" });
   const [editingStaffId, setEditingStaffId] = useState(null);
 
   useEffect(() => { setSubTab(initialSubTab); }, [initialSubTab]);
@@ -125,7 +125,7 @@ export default function ProfileFactoryPanel({
         await axios.post(`${portalApi}/staff`, payload, { headers: authHeaders() });
         notify("Staff member added");
       }
-      setStaffForm({ name: "", phone: "", email: "", role: "dispatch_manager", warehouse_id: "" });
+      setStaffForm({ name: "", phone: "", email: "", role: "dispatch_manager", warehouse_id: "", passcode: "" });
       setEditingStaffId(null);
       onReload?.({ silent: true });
     } catch (err) {
@@ -380,10 +380,10 @@ export default function ProfileFactoryPanel({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-black text-slate-900">{editingStaffId ? "Edit Staff Member" : "Add Team / Staff Member"}</h3>
               {editingStaffId && (
-                <button type="button" onClick={() => { setEditingStaffId(null); setStaffForm({ name: "", phone: "", email: "", role: "dispatch_manager", warehouse_id: "" }); }} className="text-slate-500 font-bold inline-flex items-center gap-1 cursor-pointer"><X className="w-3.5 h-3.5" /> Cancel</button>
+                <button type="button" onClick={() => { setEditingStaffId(null); setStaffForm({ name: "", phone: "", email: "", role: "dispatch_manager", warehouse_id: "", passcode: "" }); }} className="text-slate-500 font-bold inline-flex items-center gap-1 cursor-pointer"><X className="w-3.5 h-3.5" /> Cancel</button>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
               <input required className="px-3 py-2 border border-slate-200 rounded-xl" placeholder="Full Name *" value={staffForm.name} onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })} />
               <input required className="px-3 py-2 border border-slate-200 rounded-xl" placeholder="Mobile *" value={staffForm.phone} onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })} />
               <input type="email" className="px-3 py-2 border border-slate-200 rounded-xl" placeholder="Email (optional)" value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} />
@@ -398,6 +398,7 @@ export default function ProfileFactoryPanel({
                 <option value="">All Assigned Warehouses</option>
                 {warehouses.map((w) => <option key={w.warehouse_id} value={String(w.warehouse_id)}>{w.name}</option>)}
               </select>
+              <input type="password" className="px-3 py-2 border border-slate-200 rounded-xl" placeholder={editingStaffId ? "New PIN (optional)" : "Login PIN (4+ chars)"} value={staffForm.passcode || ""} onChange={(e) => setStaffForm({ ...staffForm, passcode: e.target.value })} />
             </div>
             <div className="flex justify-end">
               <button type="submit" className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#1e3a8a] hover:bg-[#172f66] text-white font-bold cursor-pointer">
@@ -427,7 +428,7 @@ export default function ProfileFactoryPanel({
                     <td className="px-4 py-3 uppercase font-bold text-[#1e3a8a] text-[10px]">{String(st.role || "").replace("_", " ")}</td>
                     <td className="px-4 py-3 text-slate-600">{st.warehouse_name || "All Warehouses"}</td>
                     <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                      <button type="button" onClick={() => { setEditingStaffId(st._id); setStaffForm({ name: st.name || "", phone: st.phone || "", email: st.email || "", role: st.role || "dispatch_manager", warehouse_id: st.warehouse_id ? String(st.warehouse_id) : "" }); }} className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"><Edit3 className="w-3.5 h-3.5" /></button>
+                      <button type="button" onClick={() => { setEditingStaffId(st._id); setStaffForm({ name: st.name || "", phone: st.phone || "", email: st.email || "", role: st.role || "dispatch_manager", warehouse_id: st.warehouse_id ? String(st.warehouse_id) : "", passcode: "" }); }} className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"><Edit3 className="w-3.5 h-3.5" /></button>
                       <button type="button" onClick={() => handleDeleteStaff(st._id)} className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                     </td>
                   </tr>

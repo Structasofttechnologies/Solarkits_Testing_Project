@@ -1,0 +1,4 @@
+company_name,contact_person,mobile_number,email,gst_number,state_name,district_name,cluster_name,remarks
+QA RawGST Unconverted 1,Mahesh Soni,9999000601,qa.rawgst1@solarkitsqa.in,24AAAAA1111A1Z5,Gujarat,Ahmedabad,Ahmadabad Region,Must stay ONLY in Lead Marketing (Converted=0; NOT in EPC Marketing!)
+QA RawGST Unconverted 2,Sunita Kale,9999000602,qa.rawgst2@solarkitsqa.in,27BBBBB2222B1Z5,Maharashtra,Pune,Pune Region,Must NOT become fake Verified EPC without signup + admin GST approval
+QA RawGST Unconverted 3,Rakesh Modi,9999000603,qa.rawgst3@solarkitsqa.in,24CCCCC3333C1Z5,Gujarat,Rajkot,Rajkot Region,Must stay excluded from Main Admin Dashboard & EPC Audience Preview

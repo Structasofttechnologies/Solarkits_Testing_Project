@@ -23,6 +23,8 @@ import {
   downloadDynamicSampleTemplate,
   slugifyHeaderKey,
   buildClientClusterResolver,
+  cleanClientStateToken,
+  cleanClientDistrictToken,
 } from './parseSpreadsheetFile';
 import {
   fetchBulkUploadStates,
@@ -79,9 +81,15 @@ export default function DynamicBulkUploadModal({
   initialBatchDefaults = {},
   leadSourcesOptions = null,
   renderExtraBatchDefaults = null,
+  allowGeoOverride = true,
+  fallbackStates = null,
+  fallbackDistricts = null,
+  fallbackClusters = null,
   onSubmitImport,
 }) {
   const fileInputRef = useRef(null);
+  const userTouchedGeoRef = useRef({ state: false, district: false, cluster: false });
+  const autoAppliedGeoFileRef = useRef('');
 
   // Step 1: Managed field schema (supports dynamic Add / Delete fields) & active keys
   const [managedFieldOptions, setManagedFieldOptions] = useState(fieldOptions);
@@ -107,7 +115,10 @@ export default function DynamicBulkUploadModal({
     default_state_id: '',
     default_state: '',
     default_district: '',
+    default_cluster_id: '',
     default_cluster: '',
+    default_cluster_code: '',
+    override_geo: false,
     default_epc_type: '',
     default_lead_source: '',
     default_remarks: '',
@@ -126,6 +137,7 @@ export default function DynamicBulkUploadModal({
   // Step 3: Editable preview rows + filter + bulk selection
   const [previewRows, setPreviewRows] = useState([]);
   const [reviewFilter, setReviewFilter] = useState('all'); // 'all' | 'valid' | 'errors'
+  const [selectedImportFilter, setSelectedImportFilter] = useState({ states: [], clusters: [] }); // Case 1B multi-select filter-to-import
   const [previewPage, setPreviewPage] = useState(1);
   const PREVIEW_PAGE_SIZE = 50;
   const [selectedRowIndices, setSelectedRowIndices] = useState(() => new Set());
@@ -155,11 +167,17 @@ export default function DynamicBulkUploadModal({
     setParseError('');
     setSubmitResult(null);
     setReviewFilter('all');
+    setSelectedImportFilter({ states: [], clusters: [] });
+    userTouchedGeoRef.current = { state: false, district: false, cluster: false };
+    autoAppliedGeoFileRef.current = '';
     setBatchDefaults({
       default_state_id: '',
       default_state: '',
       default_district: '',
+      default_cluster_id: '',
       default_cluster: '',
+      default_cluster_code: '',
+      override_geo: false,
       default_epc_type: '',
       default_lead_source: '',
       default_remarks: '',
@@ -180,10 +198,16 @@ export default function DynamicBulkUploadModal({
       fetchBulkUploadGroups(),
     ])
       .then(([states, epcTypes, sources, allClus, groups]) => {
-        setStatesList(states || []);
+        const resolvedStates = (states && states.length > 0)
+          ? states
+          : (Array.isArray(fallbackStates) ? fallbackStates : []);
+        const resolvedClusters = (allClus && allClus.length > 0)
+          ? allClus
+          : (Array.isArray(fallbackClusters) ? fallbackClusters : []);
+        setStatesList(resolvedStates);
         setEpcTypesList(epcTypes || []);
         setLeadSourcesList(sources || []);
-        setAllIndiaClusters(allClus || []);
+        setAllIndiaClusters(resolvedClusters);
         setGroupsList(groups || []);
       })
       .finally(() => setLoadingMeta(false));
@@ -200,12 +224,205 @@ export default function DynamicBulkUploadModal({
     [allIndiaClusters]
   );
 
+  // Detect unique States / Districts / Clusters already present in uploaded file (for auto-selection & Case 1B filter-to-import)
+  const detectedGeoSummary = useMemo(() => {
+    if (!rawRecords.length || !headerMappings.length) {
+      return {
+        states: [],
+        districts: [],
+        clusters: [],
+        matchedClusters: [],
+        unmatchedGeoCount: 0,
+        noGeoCount: 0,
+        hasAny: false,
+      };
+    }
+    const stateHeaders = headerMappings
+      .filter((m) => !m.skip && !m.isCustom && (m.targetKey === 'state_name' || m.targetKey === 'state'))
+      .map((m) => m.rawHeader);
+    const distHeaders = headerMappings
+      .filter((m) => !m.skip && !m.isCustom && (m.targetKey === 'district_name' || m.targetKey === 'district'))
+      .map((m) => m.rawHeader);
+    const cluHeaders = headerMappings
+      .filter((m) => !m.skip && !m.isCustom && (m.targetKey === 'cluster_name' || m.targetKey === 'cluster'))
+      .map((m) => m.rawHeader);
+
+    const stateByToken = new Map();
+    statesList.forEach((s) => {
+      const tk = cleanClientStateToken(s?.name);
+      if (tk && !stateByToken.has(tk)) stateByToken.set(tk, s);
+    });
+
+    const stateCounts = new Map();
+    const distCounts = new Map();
+    const clusterCounts = new Map();
+    let unmatchedGeoCount = 0;
+    let noGeoCount = 0;
+
+    rawRecords.forEach((rec) => {
+      const rawSt = stateHeaders.map((h) => String(rec?.[h] || '').trim()).find(Boolean) || '';
+      const rawDist = distHeaders.map((h) => String(rec?.[h] || '').trim()).find(Boolean) || '';
+      const rawClu = cluHeaders.map((h) => String(rec?.[h] || '').trim()).find(Boolean) || '';
+
+      const firstSt = rawSt.split(',')[0].trim();
+      const resolvedClu = (rawDist || rawClu)
+        ? clusterResolver({ stateName: firstSt, districtName: rawDist, clusterName: rawClu })
+        : null;
+
+      if (!firstSt && !rawDist && !rawClu) {
+        noGeoCount += 1;
+      } else if ((rawDist || rawClu) && !resolvedClu) {
+        unmatchedGeoCount += 1;
+      }
+
+      // Resolve canonical State from file value or inferred cluster
+      const candidateStName = firstSt || resolvedClu?.state_name || '';
+      if (candidateStName) {
+        const stTok = cleanClientStateToken(candidateStName);
+        const matchedSt = stateByToken.get(stTok);
+        const key = matchedSt ? String(matchedSt._id || matchedSt.id) : stTok;
+        if (key) {
+          if (!stateCounts.has(key)) {
+            stateCounts.set(key, {
+              id: matchedSt ? String(matchedSt._id || matchedSt.id) : '',
+              token: stTok,
+              name: matchedSt?.name || candidateStName,
+              count: 0,
+            });
+          }
+          stateCounts.get(key).count += 1;
+        }
+      }
+
+      if (rawDist) {
+        const dKey = cleanClientDistrictToken(rawDist) || rawDist.toLowerCase();
+        if (!distCounts.has(dKey)) distCounts.set(dKey, { name: rawDist, count: 0 });
+        distCounts.get(dKey).count += 1;
+      }
+
+      // Always prefer canonical resolved DB cluster so stale/alias cluster strings collapse cleanly
+      if (resolvedClu?.cluster_name) {
+        const cKey = resolvedClu.cluster_id
+          ? String(resolvedClu.cluster_id)
+          : (cleanClientDistrictToken(resolvedClu.cluster_name) || resolvedClu.cluster_name.toLowerCase());
+        if (!clusterCounts.has(cKey)) {
+          clusterCounts.set(cKey, {
+            key: cKey,
+            id: resolvedClu.cluster_id || '',
+            name: resolvedClu.cluster_name,
+            code: resolvedClu.cluster_code || '',
+            state_name: resolvedClu.state_name || firstSt || '',
+            state_id: resolvedClu.state_id || '',
+            unmatched: false,
+            inferredFromDistrict: !resolvedClu.matched_directly,
+            count: 0,
+          });
+        }
+        clusterCounts.get(cKey).count += 1;
+      } else if (rawClu) {
+        const uTok = cleanClientDistrictToken(rawClu) || rawClu.toLowerCase();
+        const cKey = `unmatched::${uTok}`;
+        if (!clusterCounts.has(cKey)) {
+          clusterCounts.set(cKey, {
+            key: uTok,
+            id: '',
+            name: rawClu,
+            code: '',
+            state_name: firstSt || '',
+            state_id: '',
+            unmatched: true,
+            inferredFromDistrict: false,
+            count: 0,
+          });
+        }
+        clusterCounts.get(cKey).count += 1;
+      }
+    });
+
+    const states = Array.from(stateCounts.values()).sort((a, b) => b.count - a.count);
+    const districts = Array.from(distCounts.values()).sort((a, b) => b.count - a.count);
+    const clusters = Array.from(clusterCounts.values()).sort((a, b) => {
+      if (Boolean(a.unmatched) !== Boolean(b.unmatched)) return a.unmatched ? 1 : -1;
+      return b.count - a.count;
+    });
+    const matchedClusters = clusters.filter((c) => !c.unmatched);
+    return {
+      states,
+      districts,
+      clusters,
+      matchedClusters,
+      unmatchedGeoCount,
+      noGeoCount,
+      hasAny: states.length > 0 || districts.length > 0 || clusters.length > 0,
+    };
+  }, [rawRecords, headerMappings, statesList, clusterResolver]);
+
+  // Auto-select unique State / District / Cluster from the uploaded file in Step 2 dropdowns
+  useEffect(() => {
+    if (!isOpen || !rawRecords.length || !fileName) return;
+    if (!detectedGeoSummary.hasAny) return;
+    const fileSig = `${fileName}__${rawRecords.length}__${statesList.length}__${allIndiaClusters.length}__${detectedGeoSummary.states.map((s) => s.name).join(',')}__${detectedGeoSummary.districts.map((d) => d.name).join(',')}__${detectedGeoSummary.matchedClusters.map((c) => c.name).join(',')}`;
+    if (autoAppliedGeoFileRef.current === fileSig) return;
+
+    const patch = {};
+    if (!userTouchedGeoRef.current.state && detectedGeoSummary.states.length === 1) {
+      const onlySt = detectedGeoSummary.states[0];
+      if (onlySt.id && batchDefaults.default_state_id !== onlySt.id) {
+        patch.default_state_id = onlySt.id;
+        patch.default_state = onlySt.name;
+      } else if (!onlySt.id && onlySt.name && batchDefaults.default_state !== onlySt.name) {
+        patch.default_state = onlySt.name;
+      }
+    }
+    if (!userTouchedGeoRef.current.district && detectedGeoSummary.districts.length === 1) {
+      const onlyDist = detectedGeoSummary.districts[0];
+      if (onlyDist.name && batchDefaults.default_district !== onlyDist.name) {
+        patch.default_district = onlyDist.name;
+      }
+    }
+    if (!userTouchedGeoRef.current.cluster && detectedGeoSummary.matchedClusters.length === 1) {
+      const onlyClu = detectedGeoSummary.matchedClusters[0];
+      if (onlyClu.name && batchDefaults.default_cluster !== onlyClu.name) {
+        patch.default_cluster = onlyClu.name;
+        patch.default_cluster_id = onlyClu.id || '';
+        patch.default_cluster_code = onlyClu.code || '';
+      }
+      if (!userTouchedGeoRef.current.state && !patch.default_state_id && !batchDefaults.default_state_id && onlyClu.state_name) {
+        const matchedSt = statesList.find(
+          (s) =>
+            (onlyClu.state_id && String(s._id || s.id) === String(onlyClu.state_id)) ||
+            cleanClientStateToken(s.name) === cleanClientStateToken(onlyClu.state_name)
+        );
+        if (matchedSt) {
+          patch.default_state_id = String(matchedSt._id || matchedSt.id);
+          patch.default_state = matchedSt.name;
+        }
+      }
+    }
+
+    autoAppliedGeoFileRef.current = fileSig;
+    if (Object.keys(patch).length > 0) {
+      handleBatchDefaultChange(patch);
+    }
+  }, [isOpen, fileName, rawRecords.length, detectedGeoSummary, statesList.length, allIndiaClusters.length]);
+
   // Re-evaluate loaded preview rows whenever live Franchisee Clusters finish loading
   useEffect(() => {
     if (isOpen && rawRecords.length > 0 && allIndiaClusters.length > 0) {
       recomputeRows(rawRecords, headerMappings, selectedKeys, batchDefaults, captureCustomColumns, managedFieldOptions);
     }
   }, [allIndiaClusters]);
+
+  // Also hydrate fallback states/clusters if parent meta finishes loading after modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    if (statesList.length === 0 && Array.isArray(fallbackStates) && fallbackStates.length > 0) {
+      setStatesList(fallbackStates);
+    }
+    if (allIndiaClusters.length === 0 && Array.isArray(fallbackClusters) && fallbackClusters.length > 0) {
+      setAllIndiaClusters(fallbackClusters);
+    }
+  }, [isOpen, fallbackStates, fallbackClusters, statesList.length, allIndiaClusters.length]);
 
   // Cascading live Districts & Clusters whenever Default State changes
   useEffect(() => {
@@ -220,8 +437,21 @@ export default function DynamicBulkUploadModal({
       enableDefaultFields?.district ? fetchBulkUploadDistricts(query) : Promise.resolve([]),
       enableDefaultFields?.cluster ? fetchBulkUploadClusters(query) : Promise.resolve([]),
     ]).then(([dists, clus]) => {
-      setDistrictsList(dists || []);
-      setClustersList(clus || []);
+      const resolvedDists = (dists && dists.length > 0)
+        ? dists
+        : (Array.isArray(fallbackDistricts) ? fallbackDistricts : []).filter((d) => {
+            const stId = String(d?.level_1 || d?.state_id || '');
+            return (batchDefaults.default_state_id && stId === String(batchDefaults.default_state_id));
+          });
+      const resolvedClus = (clus && clus.length > 0)
+        ? clus
+        : (allIndiaClusters.length > 0 ? allIndiaClusters : (Array.isArray(fallbackClusters) ? fallbackClusters : [])).filter((c) => {
+            const matchId = batchDefaults.default_state_id && String(c?.state_id || '') === String(batchDefaults.default_state_id);
+            const matchName = batchDefaults.default_state && String(c?.state_name || '').trim().toLowerCase() === String(batchDefaults.default_state).trim().toLowerCase();
+            return matchId || matchName;
+          });
+      setDistrictsList(resolvedDists);
+      setClustersList(resolvedClus);
     });
   }, [isOpen, batchDefaults.default_state_id, batchDefaults.default_state]);
 
@@ -469,8 +699,22 @@ export default function DynamicBulkUploadModal({
       setHeaderMappings(autoMappings);
       setSelectedKeys(nextSelected);
       setShowColumnMapper(true);
+      setSelectedImportFilter({ states: [], clusters: [] });
+      userTouchedGeoRef.current = { state: false, district: false, cluster: false };
+      autoAppliedGeoFileRef.current = '';
 
-      recomputeRows(records, autoMappings, nextSelected, batchDefaults, captureCustomColumns, managedFieldOptions);
+      const clearedGeoDefaults = {
+        ...batchDefaults,
+        default_state_id: '',
+        default_state: '',
+        default_district: '',
+        default_cluster_id: '',
+        default_cluster: '',
+        default_cluster_code: '',
+        override_geo: false,
+      };
+      setBatchDefaults(clearedGeoDefaults);
+      recomputeRows(records, autoMappings, nextSelected, clearedGeoDefaults, captureCustomColumns, managedFieldOptions);
     } catch (err) {
       setParseError(err.message || 'Failed to parse spreadsheet file.');
     } finally {
@@ -637,6 +881,40 @@ export default function DynamicBulkUploadModal({
   const validRows = useMemo(() => previewRows.filter((r) => r._isValid), [previewRows]);
   const errorRows = useMemo(() => previewRows.filter((r) => !r._isValid), [previewRows]);
 
+  const hasImportFilter =
+    selectedImportFilter.states.length > 0 || selectedImportFilter.clusters.length > 0;
+
+  const rowMatchesImportFilter = (row) => {
+    if (!hasImportFilter) return true;
+    const rowStateTok = cleanClientStateToken(
+      row.state_name || row.state || row._resolvedCluster?.state_name || ''
+    );
+    const rowCluKey = row._resolvedCluster?.cluster_id
+      ? String(row._resolvedCluster.cluster_id)
+      : (cleanClientDistrictToken(
+          row._resolvedCluster?.cluster_name || row.cluster_name || row.cluster || ''
+        ) || '');
+    const rowCluRawTok = cleanClientDistrictToken(
+      row._resolvedCluster?.cluster_name || row.cluster_name || row.cluster || ''
+    );
+    if (selectedImportFilter.states.length > 0 && rowStateTok && selectedImportFilter.states.includes(rowStateTok)) {
+      return true;
+    }
+    if (
+      selectedImportFilter.clusters.length > 0 &&
+      ((rowCluKey && selectedImportFilter.clusters.includes(rowCluKey)) ||
+        (rowCluRawTok && selectedImportFilter.clusters.includes(rowCluRawTok)))
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const importableRows = useMemo(
+    () => (hasImportFilter ? validRows.filter(rowMatchesImportFilter) : validRows),
+    [validRows, hasImportFilter, selectedImportFilter]
+  );
+
   const filteredPreviewRows = useMemo(() => {
     if (reviewFilter === 'valid') return validRows;
     if (reviewFilter === 'errors') return errorRows;
@@ -655,14 +933,14 @@ export default function DynamicBulkUploadModal({
   }, [reviewFilter, previewRows.length]);
 
   const handleConfirmImport = async () => {
-    if (validRows.length === 0 || typeof onSubmitImport !== 'function') return;
+    if (importableRows.length === 0 || typeof onSubmitImport !== 'function') return;
     setSubmitting(true);
     setUploadProgress(null);
     setParseError('');
     try {
       const customFieldsMeta = managedFieldOptions.filter((f) => f.isCustomField);
       const requiredFields = managedFieldOptions.filter((f) => f.required).map((f) => f.key);
-      const preparedValidRows = validRows.map((row) => {
+      const preparedValidRows = importableRows.map((row) => {
         const mergedCustom = { ...(row._customFields || {}) };
         customFieldsMeta.forEach((f) => {
           if (selectedKeys.includes(f.key) && row[f.key] !== undefined && String(row[f.key]).trim() !== '') {
@@ -672,7 +950,7 @@ export default function DynamicBulkUploadModal({
         return {
           ...row,
           cluster_id: row._resolvedCluster?.cluster_id || row.cluster_id || null,
-          cluster_name: row.cluster_name || row.cluster || row._resolvedCluster?.cluster_name || '',
+          cluster_name: row._resolvedCluster?.cluster_name || row.cluster_name || row.cluster || '',
           cluster_code: row._resolvedCluster?.cluster_code || row.cluster_code || '',
           _customFields: mergedCustom,
         };
@@ -974,6 +1252,126 @@ export default function DynamicBulkUploadModal({
                     handleBatchDefaultChange,
                     setBatchDefaults,
                   })}
+
+                {rawRecords.length > 0 && (enableDefaultFields?.state || enableDefaultFields?.cluster) && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/50 px-3 py-2.5 text-[11px] space-y-2">
+                    {detectedGeoSummary.hasAny || detectedGeoSummary.unmatchedGeoCount > 0 || detectedGeoSummary.noGeoCount > 0 ? (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-slate-600 dark:text-slate-300 mr-1">
+                            Detected in file (click to filter import):
+                          </span>
+                          {detectedGeoSummary.states.slice(0, 12).map((st) => {
+                            const tok = st.token || cleanClientStateToken(st.name);
+                            const isSel = selectedImportFilter.states.includes(tok);
+                            return (
+                              <button
+                                key={`det-st-${st.name}`}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedImportFilter((prev) => {
+                                    const exists = prev.states.includes(tok);
+                                    return {
+                                      ...prev,
+                                      states: exists ? prev.states.filter((x) => x !== tok) : [...prev.states, tok],
+                                    };
+                                  });
+                                }}
+                                title="Click to toggle filter-to-import for this State (leave none selected to import ALL detected rows with their own geo)"
+                                className={`px-2 py-0.5 rounded-full border text-[10.5px] font-bold cursor-pointer transition-colors ${
+                                  isSel
+                                    ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
+                                    : 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800 hover:border-teal-400'
+                                }`}
+                              >
+                                State: {st.name} ({st.count})
+                              </button>
+                            );
+                          })}
+                          {detectedGeoSummary.clusters.slice(0, 15).map((cl) => {
+                            const cKey = cl.id ? String(cl.id) : (cleanClientDistrictToken(cl.name) || cl.name.toLowerCase());
+                            const isSel = selectedImportFilter.clusters.includes(cKey);
+                            return (
+                              <button
+                                key={`det-cl-${cl.unmatched ? 'u-' : ''}${cl.name}`}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedImportFilter((prev) => {
+                                    const exists = prev.clusters.includes(cKey);
+                                    return {
+                                      ...prev,
+                                      clusters: exists ? prev.clusters.filter((x) => x !== cKey) : [...prev.clusters, cKey],
+                                    };
+                                  });
+                                }}
+                                title={
+                                  cl.unmatched
+                                    ? 'Cluster text in file did not match any active DB cluster'
+                                    : cl.inferredFromDistrict
+                                    ? `Auto-resolved from District to DB Cluster ${cl.name}${cl.code ? ` (${cl.code})` : ''}`
+                                    : `Matched DB Cluster ${cl.name}${cl.code ? ` (${cl.code})` : ''}`
+                                }
+                                className={`px-2 py-0.5 rounded-full border text-[10.5px] font-bold cursor-pointer transition-colors ${
+                                  cl.unmatched
+                                    ? isSel
+                                      ? 'bg-amber-600 text-white border-amber-600'
+                                      : 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700 hover:border-amber-500'
+                                    : isSel
+                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                    : 'bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:border-indigo-400'
+                                }`}
+                              >
+                                {cl.unmatched ? 'Unmatched Cluster' : 'Cluster'}: {cl.name}
+                                {cl.code && cl.code !== cl.name ? ` [${cl.code}]` : ''} ({cl.count})
+                              </button>
+                            );
+                          })}
+                          {detectedGeoSummary.unmatchedGeoCount > 0 && (
+                            <span
+                              title="Rows that have a District or Cluster string which could not be matched to any active Franchisee Cluster in the connected DB"
+                              className="px-2 py-0.5 rounded-full border text-[10.5px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                            >
+                              Unmatched District/Cluster ({detectedGeoSummary.unmatchedGeoCount})
+                            </span>
+                          )}
+                          {detectedGeoSummary.noGeoCount > 0 && (
+                            <span
+                              title="Rows with blank State, District, and Cluster (will use Step 2 fallback defaults if selected below)"
+                              className="px-2 py-0.5 rounded-full border text-[10.5px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                            >
+                              No Geo ({detectedGeoSummary.noGeoCount})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                          {hasImportFilter ? (
+                            <>
+                              <span className="text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300">
+                                Filtered Import: {importableRows.length} of {validRows.length} valid row(s) matching selected State/Cluster(s)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedImportFilter({ states: [], clusters: [] })}
+                                className="px-2 py-0.5 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-bold hover:bg-indigo-50 cursor-pointer"
+                              >
+                                Import All Detected
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                              All detected rows included — each row keeps its own State, District &amp; resolved DB Cluster. Click chip(s) above to import only specific State/Cluster(s).
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-slate-500 dark:text-slate-400">
+                        No State / Cluster found in file — select manually below to assign to uploaded rows.
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {enableDefaultFields?.state && (
                   <div>
@@ -983,18 +1381,25 @@ export default function DynamicBulkUploadModal({
                     <select
                       value={batchDefaults.default_state_id}
                       onChange={(e) => {
+                        userTouchedGeoRef.current.state = true;
                         const sid = e.target.value;
                         const matched = statesList.find((s) => String(s._id || s.id) === sid);
                         handleBatchDefaultChange({
                           default_state_id: sid,
                           default_state: matched?.name || '',
                           default_district: '',
+                          default_cluster_id: '',
                           default_cluster: '',
+                          default_cluster_code: '',
                         });
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
                     >
-                      <option value="">-- Auto-detect from file --</option>
+                      <option value="">
+                        {detectedGeoSummary.states.length > 1
+                          ? `-- Multiple (${detectedGeoSummary.states.length}) states detected — auto-matched per row --`
+                          : '-- Auto-detect from file --'}
+                      </option>
                       {statesList.map((st) => (
                         <option key={st._id || st.id} value={st._id || st.id}>
                           {st.name}
@@ -1012,7 +1417,10 @@ export default function DynamicBulkUploadModal({
                     <select
                       value={batchDefaults.default_district}
                       disabled={!batchDefaults.default_state_id}
-                      onChange={(e) => handleBatchDefaultChange({ default_district: e.target.value })}
+                      onChange={(e) => {
+                        userTouchedGeoRef.current.district = true;
+                        handleBatchDefaultChange({ default_district: e.target.value });
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white disabled:opacity-50"
                     >
                       <option value="">
@@ -1027,28 +1435,66 @@ export default function DynamicBulkUploadModal({
                   </div>
                 )}
 
-                {enableDefaultFields?.cluster && (
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                      Default Franchisee Cluster
-                    </label>
-                    <select
-                      value={batchDefaults.default_cluster}
-                      disabled={!batchDefaults.default_state_id}
-                      onChange={(e) => handleBatchDefaultChange({ default_cluster: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white disabled:opacity-50"
-                    >
-                      <option value="">
-                        {batchDefaults.default_state_id ? '-- Auto-match from DB --' : 'Select Default State first'}
-                      </option>
-                      {clustersList.map((c) => (
-                        <option key={c._id} value={c.cluster_name}>
-                          {c.cluster_name} ({c.cluster_code})
+                {enableDefaultFields?.cluster && (() => {
+                  const hasStateSelected = Boolean(batchDefaults.default_state_id || batchDefaults.default_state);
+                  const availableClusters = hasStateSelected
+                    ? (clustersList.length > 0 ? clustersList : allIndiaClusters.filter((c) =>
+                        String(c?.state_id || '') === String(batchDefaults.default_state_id || '') ||
+                        String(c?.state_name || '').trim().toLowerCase() === String(batchDefaults.default_state || '').trim().toLowerCase()
+                      ))
+                    : allIndiaClusters;
+                  return (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                        Default Franchisee Cluster
+                      </label>
+                      <select
+                        value={batchDefaults.default_cluster}
+                        onChange={(e) => {
+                          userTouchedGeoRef.current.cluster = true;
+                          const cName = e.target.value;
+                          const matchedCluster = availableClusters.find((c) => c.cluster_name === cName) ||
+                            allIndiaClusters.find((c) => c.cluster_name === cName);
+                          const patch = {
+                            default_cluster: matchedCluster?.cluster_name || cName,
+                            default_cluster_id: matchedCluster?._id ? String(matchedCluster._id) : '',
+                            default_cluster_code: matchedCluster?.cluster_code || '',
+                          };
+                          if (!hasStateSelected && matchedCluster?.state_name) {
+                            const matchedState = statesList.find(
+                              (s) =>
+                                (matchedCluster.state_id && String(s._id || s.id) === String(matchedCluster.state_id)) ||
+                                String(s.name || '').trim().toLowerCase() === String(matchedCluster.state_name).trim().toLowerCase()
+                            );
+                            if (matchedState) {
+                              patch.default_state_id = String(matchedState._id || matchedState.id);
+                              patch.default_state = matchedState.name;
+                            } else {
+                              patch.default_state = matchedCluster.state_name;
+                            }
+                          }
+                          handleBatchDefaultChange(patch);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
+                      >
+                        <option value="">
+                          {detectedGeoSummary.matchedClusters.length > 1
+                            ? `-- Multiple (${detectedGeoSummary.matchedClusters.length}) clusters detected — auto-matched per row --`
+                            : hasStateSelected
+                            ? '-- Auto-match from DB --'
+                            : (availableClusters.length > 0 ? '-- Select Cluster (all states) --' : 'No clusters loaded')}
                         </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                        {availableClusters.map((c) => (
+                          <option key={c._id || c.cluster_name} value={c.cluster_name}>
+                            {c.cluster_name}
+                            {c.cluster_code && c.cluster_code !== c.cluster_name ? ` (${c.cluster_code})` : ''}
+                            {!hasStateSelected && c.state_name ? ` — ${c.state_name}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
 
                 {enableDefaultFields?.epcType && (
                   <div>
@@ -1105,6 +1551,25 @@ export default function DynamicBulkUploadModal({
                   </div>
                 )}
                 </div>
+
+                {allowGeoOverride && (enableDefaultFields?.state || enableDefaultFields?.cluster) && (
+                  <label className="flex items-start gap-2 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/25 px-3 py-2 text-[11px] text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(batchDefaults.override_geo)}
+                      onChange={(e) => handleBatchDefaultChange({ override_geo: e.target.checked })}
+                      className="mt-0.5 rounded-sm accent-indigo-600 cursor-pointer"
+                    />
+                    <span>
+                      <strong className="text-indigo-800 dark:text-indigo-300">
+                        Upload State / Cluster-wise (Apply selected State / District / Cluster to ALL rows)
+                      </strong>
+                      <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                        When checked, overrides file State/District/Cluster values with your Step 2 selection so you can run campaigns directly on that State or Cluster.
+                      </span>
+                    </span>
+                  </label>
+                )}
 
                 {/* Kit-wise & Custom Group Assignment + Inline Create (Lead Marketing only) */}
                 {enableDefaultFields.groups && (
@@ -1566,18 +2031,28 @@ export default function DynamicBulkUploadModal({
                             <div className="space-y-0.5">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold">
                                 {row._resolvedCluster.cluster_name}
-                                {row._resolvedCluster.cluster_code ? ` (${row._resolvedCluster.cluster_code})` : ''}
+                                {row._resolvedCluster.cluster_code && row._resolvedCluster.cluster_code !== row._resolvedCluster.cluster_name
+                                  ? ` (${row._resolvedCluster.cluster_code})`
+                                  : ''}
                               </span>
                               <div className="text-[10px] text-slate-500 dark:text-slate-400">
                                 {row._resolvedCluster.state_name}
+                                {!row._resolvedCluster.matched_directly ? ' • from District' : ''}
                               </div>
                             </div>
                           ) : (row.state_name || row.state) ? (
-                            <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
                               {row.state_name || row.state} (No Cluster Match)
                             </span>
                           ) : (
                             <span className="text-[10px] text-slate-400">—</span>
+                          )}
+                          {hasImportFilter && row._isValid && !rowMatchesImportFilter(row) && (
+                            <div className="mt-0.5">
+                              <span className="inline-block px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[9px] font-bold">
+                                Excluded by filter
+                              </span>
+                            </div>
                           )}
                         </td>
 
@@ -1707,6 +2182,8 @@ export default function DynamicBulkUploadModal({
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {previewRows.length === 0
               ? 'No file chosen yet. Download sample template above or drop your Excel / CSV file.'
+              : hasImportFilter
+              ? `Filtered Import: ${importableRows.length} of ${validRows.length} ready row(s) selected${errorRows.length > 0 ? ` • ${errorRows.length} need inline fix` : ''}`
               : errorRows.length > 0
               ? `${validRows.length} ready to import • ${errorRows.length} row(s) need inline fix (only ready rows will import)`
               : `All ${validRows.length} row(s) validated cleanly and ready for import`}
@@ -1723,7 +2200,7 @@ export default function DynamicBulkUploadModal({
 
             <button
               type="button"
-              disabled={submitting || validRows.length === 0 || Boolean(submitResult?.success)}
+              disabled={submitting || importableRows.length === 0 || Boolean(submitResult?.success)}
               onClick={handleConfirmImport}
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
@@ -1734,7 +2211,7 @@ export default function DynamicBulkUploadModal({
                   : 'Importing...'
                 : submitResult?.success
                 ? 'Import Done ✓'
-                : `${submitLabel} (${validRows.length})`}
+                : `${submitLabel} (${importableRows.length})`}
             </button>
           </div>
         </div>

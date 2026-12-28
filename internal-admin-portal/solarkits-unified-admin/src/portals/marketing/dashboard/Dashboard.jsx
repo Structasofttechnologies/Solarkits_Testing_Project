@@ -1,6 +1,5 @@
 import { Route, Routes, useLocation, useNavigate, Navigate } from "react-router-dom";
-import { lazy, Suspense, useEffect, useState, useMemo } from "react";
-import { leadMarketingHttp } from "../../lead-marketing/services/leadMarketingApi";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
 import Header from "../../admin/components/Header";
@@ -25,7 +24,6 @@ import {
   FaMapMarkedAlt,
   FaGift,
   FaCoins,
-  FaDatabase,
   FaBoxes,
   FaTrophy,
   FaTag
@@ -41,7 +39,6 @@ const EmailTemplatesPage = lazy(() => import("../../admin/pages/marketing/EmailT
 const WhatsAppTemplatesPage = lazy(() => import("../../admin/pages/marketing/WhatsAppTemplatesPage"));
 const WhatsAppQuotaPage = lazy(() => import("../../admin/pages/marketing/WhatsAppQuotaPage"));
 const AudienceManagementPage = lazy(() => import("../../admin/pages/marketing/AudienceManagementPage"));
-const CentralLeadDatabasePage = lazy(() => import("../../lead-marketing/pages/CentralLeadDatabasePage"));
 const WebsiteFormMappingPage = lazy(() => import("../../admin/pages/marketing/WebsiteFormMappingPage"));
 const UtmTrackingPage = lazy(() => import("../../admin/pages/marketing/UtmTrackingPage"));
 const AutomationsPage = lazy(() => import("../../admin/pages/marketing/AutomationsPage"));
@@ -168,12 +165,6 @@ const menus = [
       unique_id: "MKT_AUDIENCE"
     },
     {
-      name: "Central Lead Database",
-      icon: <FaDatabase />,
-      path: "/marketing-panel/central-lead-database",
-      unique_id: "MKT_CENTRAL_LEADS"
-    },
-    {
       name: "Website Form Mapping",
       icon: <FaMousePointer />,
       path: "/marketing-panel/form-mapping",
@@ -236,38 +227,6 @@ export default function MarketingDashboardPortal() {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  const [centralLeadCount, setCentralLeadCount] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadCount = () => {
-      leadMarketingHttp
-        .get('/leads?limit=1&scope=epc_marketing')
-        .then((res) => {
-          if (!cancelled && res.data?.success) {
-            setCentralLeadCount(res.data.data?.pagination?.total || 0);
-          }
-        })
-        .catch(() => { });
-    };
-    loadCount();
-    window.addEventListener('lead-marketing-counts-refresh', loadCount);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('lead-marketing-counts-refresh', loadCount);
-    };
-  }, [location.pathname]);
-
-  const enrichedMenus = useMemo(() => {
-    return menus.map((group) =>
-      group.map((item) =>
-        item.path === "/marketing-panel/central-lead-database"
-          ? { ...item, badge: centralLeadCount }
-          : item
-      )
-    );
-  }, [centralLeadCount]);
-
   return (
     <div className="flex h-screen bg-bg-primary text-text-primary overflow-hidden font-sans antialiased">
       {/* Dedicated Marketing Sidebar with only Boss's Tabs */}
@@ -275,8 +234,8 @@ export default function MarketingDashboardPortal() {
         isOpen={isOpen}
         setIsOpen={setIsOpen}
         isMobile={isMobile}
-        menuItems={enrichedMenus}
-        menus={enrichedMenus}
+        menuItems={menus}
+        menus={menus}
       />
 
       {/* Main Content Area */}
@@ -303,14 +262,14 @@ export default function MarketingDashboardPortal() {
                   <Route path="/dashboard" element={<Suspense fallback={<Loader text="Loading EPC Marketing Dashboard..." />}><MarketingDashboard /></Suspense>} />
                   <Route path="/campaign-map" element={<Suspense fallback={<Loader text="Loading Live India Campaign Map..." />}><IndiaCampaignMap /></Suspense>} />
                   <Route path="/campaigns" element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><CampaignsListPage /></Suspense>} />
-                  <Route path="/seasonal-coupons" element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage /></Suspense>} />
+                  <Route path="/seasonal-coupons" element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage panelMode="epc_marketing" /></Suspense>} />
                   <Route path="/create-campaign" element={<Suspense fallback={<Loader text="Loading Campaign Setup..." />}><CreateCampaignWizard /></Suspense>} />
                   <Route path="/email-templates" element={<Suspense fallback={<Loader text="Loading Email Templates..." />}><EmailTemplatesPage /></Suspense>} />
                   <Route path="/email-quota" element={<Suspense fallback={<Loader text="Loading Email Quota Overview..." />}><EmailQuotaOverviewPage panelLabel="EPC Marketing" /></Suspense>} />
                   <Route path="/whatsapp-templates" element={<Suspense fallback={<Loader text="Loading WhatsApp Templates..." />}><WhatsAppTemplatesPage /></Suspense>} />
                   <Route path="/whatsapp-quota" element={<Suspense fallback={<Loader text="Loading WhatsApp Quota Overview..." />}><WhatsAppQuotaPage panelLabel="EPC Marketing" /></Suspense>} />
                   <Route path="/audience" element={<Suspense fallback={<Loader text="Loading Audience Management..." />}><AudienceManagementPage /></Suspense>} />
-                  <Route path="/central-lead-database" element={<Suspense fallback={<Loader text="Loading Central Lead Database..." />}><CentralLeadDatabasePage /></Suspense>} />
+                  <Route path="/central-lead-database" element={<Navigate to="/marketing-panel/audience" replace />} />
                   <Route path="/form-mapping" element={<Suspense fallback={<Loader text="Loading Website Form Mappings..." />}><WebsiteFormMappingPage /></Suspense>} />
                   <Route path="/utm-tracking" element={<Suspense fallback={<Loader text="Loading UTM Tracking..." />}><UtmTrackingPage /></Suspense>} />
                   <Route path="/automations" element={<Suspense fallback={<Loader text="Loading Automation Rules..." />}><AutomationsPage /></Suspense>} />

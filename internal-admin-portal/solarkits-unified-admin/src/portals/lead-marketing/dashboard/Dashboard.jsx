@@ -417,7 +417,7 @@ export default function LeadMarketingDashboardPortal() {
                   />
                   <Route
                     path="/seasonal-coupons"
-                    element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage /></Suspense>}
+                    element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage panelMode="lead_marketing" /></Suspense>}
                   />
                   <Route
                     path="/email-templates"

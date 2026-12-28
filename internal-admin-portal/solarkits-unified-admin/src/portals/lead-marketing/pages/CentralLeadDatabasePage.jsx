@@ -32,6 +32,52 @@ import LeadMarketingBulkUploadModal from '../components/LeadMarketingBulkUploadM
 import IndiaChoroplethMap from '../../admin/pages/solar-shop/franchisee-clusters/components/IndiaChoroplethMap';
 import useSmartAutoRefresh from '../../../hooks/useSmartAutoRefresh';
 
+const DISTRICT_KEY_ALIASES = {
+  ahmadabad: 'ahmedabad',
+  amd: 'ahmedabad',
+  baroda: 'vadodara',
+  broach: 'bharuch',
+  dohad: 'dahod',
+  thedangs: 'dang',
+  dangs: 'dang',
+  panchmahals: 'panchmahal',
+  kutch: 'kachchh',
+  mahesana: 'mehsana',
+  arvalli: 'aravalli',
+  chhotaudepur: 'chhotaudaipur',
+  bangalore: 'bengaluru',
+  bengaluru: 'bengaluruurban',
+  gurgaon: 'gurugram',
+  mysore: 'mysuru',
+  belgaum: 'belagavi',
+  gulbarga: 'kalaburagi',
+  shimoga: 'shivamogga',
+  allahabad: 'prayagraj',
+  faizabad: 'ayodhya',
+  calicut: 'kozhikode',
+  trivandrum: 'thiruvananthapuram',
+  pondicherry: 'puducherry',
+  tuticorin: 'thoothukudi',
+  thoothukkudi: 'thoothukudi'
+};
+
+const normStateKey = (v) =>
+  String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\b(state|ut)\b/g, ' ')
+    .replace(/[^a-z0-9]/g, '');
+
+const normDistrictKey = (v) => {
+  const base = String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/bhoomi/g, 'bhumi')
+    .replace(/\b(district|dist|city|urban|rural|division|taluka|tehsil)\b/g, ' ')
+    .replace(/[^a-z0-9]/g, '');
+  return DISTRICT_KEY_ALIASES[base] || base;
+};
+
 export default function CentralLeadDatabasePage() {
   const navigate = useNavigate();
   const isEpcMarketingPanel =
@@ -244,7 +290,7 @@ export default function CentralLeadDatabasePage() {
     setEpcDetailsLoading(true);
     try {
       const qs = new URLSearchParams({ page: '1', limit: '200' });
-      if (isEpcMarketingPanel) qs.append('scope', 'epc_marketing');
+      qs.append('scope', isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing');
       const merged = {
         ...filters,
         state_name: stateName,
@@ -766,9 +812,10 @@ export default function CentralLeadDatabasePage() {
           const cName = cm.cluster_name || cm.name || '';
           const cId = cm._id || cm.id || cName;
           const stName = cm.state_name || '';
-          if (cName) clusterMasterByName.set(cName.trim().toLowerCase(), cm);
+          if (cName) clusterMasterByName.set(normDistrictKey(cName), cm);
+          if (cm.cluster_code) clusterMasterByName.set(String(cm.cluster_code).trim().toLowerCase(), cm);
           (cm.district_names || []).forEach((dn) => {
-            const key = `${stName.trim().toLowerCase()}__${String(dn).trim().toLowerCase()}`;
+            const key = `${normStateKey(stName)}__${normDistrictKey(dn)}`;
             districtMap.set(key, {
               name: dn,
               district_name: dn,
@@ -786,20 +833,23 @@ export default function CentralLeadDatabasePage() {
         geoSummary.districts.forEach((d) => {
           const stName = d.state_name || '';
           const dName = d.name || '';
-          const key = `${stName.trim().toLowerCase()}__${dName.trim().toLowerCase()}`;
+          const key = `${normStateKey(stName)}__${normDistrictKey(dName)}`;
           const existing = districtMap.get(key) || {};
-          const cm = d.cluster_name ? clusterMasterByName.get(String(d.cluster_name).trim().toLowerCase()) : null;
+          const cm =
+            (d.cluster_name ? clusterMasterByName.get(normDistrictKey(d.cluster_name)) : null) ||
+            (d.cluster_code ? clusterMasterByName.get(String(d.cluster_code).trim().toLowerCase()) : null);
+          const mergedCount = (Number(existing.epc_count || 0)) + (Number(d.unique_leads || 0));
           districtMap.set(key, {
             ...existing,
-            name: dName,
-            district_name: dName,
-            state_name: stName,
-            cluster_id: existing.cluster_id || cm?._id || (d.cluster_name ? d.cluster_name : ''),
-            cluster_name: d.cluster_name || existing.cluster_name || '',
-            cluster_code: d.cluster_code || existing.cluster_code || cm?.cluster_code || '',
-            cluster_color: existing.cluster_color || cm?.color_code || '',
+            name: existing.name || dName,
+            district_name: existing.district_name || dName,
+            state_name: existing.state_name || stName,
+            cluster_id: existing.cluster_id || d.cluster_id || cm?._id || (d.cluster_name ? d.cluster_name : ''),
+            cluster_name: existing.cluster_name || d.cluster_name || cm?.cluster_name || '',
+            cluster_code: existing.cluster_code || d.cluster_code || cm?.cluster_code || '',
+            cluster_color: existing.cluster_color || d.color_code || cm?.color_code || '',
             status: 'available',
-            epc_count: d.unique_leads || 0
+            epc_count: mergedCount
           });
         });
 

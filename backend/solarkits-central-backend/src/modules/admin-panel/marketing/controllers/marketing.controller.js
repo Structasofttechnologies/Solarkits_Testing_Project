@@ -93,6 +93,7 @@ const {
   OfferMaster,
   FranchiseeCluster,
   WarehouseComboKit,
+  ComboKitVariant,
   EpcType
 } = require('../../models/india_solarshop_db');
 const { EpcCompany } = require('../../models/india_core_db');
@@ -292,8 +293,7 @@ const aggregateCtaVisits = (campaigns = [], ctaVisits = []) => {
 const classifyEpcPartner = ({ gstin, lifetimeOrders, ordersCount, is_buyer, is_verified }) => {
   const orders = Number(lifetimeOrders || ordersCount || 0);
   if (orders > 0 || is_buyer) return 'Buyer EPC';
-  const cleanGst = String(gstin || '').trim();
-  if (cleanGst.length >= 10 || is_verified) return 'Verified EPC';
+  if (is_verified) return 'Verified EPC';
   return 'Registered EPC';
 };
 
@@ -342,7 +342,7 @@ const STATE_CODE_MAP = {
 };
 
 // ── 0. Dynamic Marketing Master Resources ──────────────────────────────────
-const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_id, skipKitsFlag, skipDistrictsFlag, reqOrigin }) => {
+const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_id, source_panel, skipKitsFlag, skipDistrictsFlag, reqOrigin }) => {
     const fallbackOrigin = `${(process.env.IPV4 || 'http://localhost').replace(/\/+$/, '')}:${process.env.PORT || 5000}`;
     const resolvedReqOrigin = reqOrigin || process.env.BACKEND_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || fallbackOrigin;
 
@@ -356,7 +356,7 @@ const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_
       clusterQuery.state_id = state_id;
     }
 
-    const kitQuery = { deleted_at: null, is_active: true };
+    const kitQuery = { deleted_at: null, is_active: { $ne: false } };
     if (warehouse_id && mongoose.Types.ObjectId.isValid(warehouse_id)) {
       kitQuery.warehouse_id = warehouse_id;
     } else if (cluster_id && mongoose.Types.ObjectId.isValid(cluster_id)) {
@@ -413,9 +413,15 @@ const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_
           .catch(warnRes('CmsUser', [])),
         OfferMaster.find({
           deleted_at: null,
+          is_active: true,
+          status: { $ne: 'disabled' },
+          is_campaign_only: true,
+          ...(source_panel && ['epc_marketing', 'lead_marketing'].includes(String(source_panel))
+            ? { source_panel: String(source_panel) }
+            : {}),
           $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }]
         })
-          .select('offer_name offer_type discount_type discount_value coupon_code start_date end_date is_active status products_applicable cluster_id applicable_clusters customer_category customer_type min_order_value max_discount_cap total_usage_limit per_user_limit min_order_qty single_use_per_epc')
+          .select('offer_name offer_type discount_type discount_value coupon_code start_date end_date is_active status source_panel is_campaign_only products_applicable cluster_id applicable_clusters customer_category customer_type min_order_value max_discount_cap total_usage_limit per_user_limit min_order_qty single_use_per_epc')
           .sort({ created_at: -1 })
           .lean()
           .catch(warnRes('OfferMaster', [])),
@@ -637,16 +643,16 @@ const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_
 
 const getMarketingResources = async (req, res) => {
   try {
-    const { state_id, cluster_id, warehouse_id, skip_kits, skip_districts, refresh } = req.query;
+    const { state_id, cluster_id, warehouse_id, source_panel, skip_kits, skip_districts, refresh } = req.query;
     const skipKitsFlag = skip_kits === '1' || skip_kits === 'true';
     const skipDistrictsFlag = skip_districts === '1' || skip_districts === 'true';
     const sv = syncVersion.getSnapshot();
-    const cacheKey = `mkt_res:${state_id || ''}:${cluster_id || ''}:${warehouse_id || ''}:${skipKitsFlag}:${skipDistrictsFlag}:${sv.coupons || 0}:${sv.kits || 0}:${sv.clusters || 0}`;
+    const cacheKey = `mkt_res:${state_id || ''}:${cluster_id || ''}:${warehouse_id || ''}:${source_panel || ''}:${skipKitsFlag}:${skipDistrictsFlag}:${sv.coupons || 0}:${sv.kits || 0}:${sv.clusters || 0}`;
     const reqOrigin = `${req.protocol}://${req.get('host')}`;
 
     const refreshFresh = () => {
       if (resourcesRefreshInFlight.has(cacheKey)) return resourcesRefreshInFlight.get(cacheKey);
-      const p = fetchMarketingResourcesPayload({ state_id, cluster_id, warehouse_id, skipKitsFlag, skipDistrictsFlag, reqOrigin })
+      const p = fetchMarketingResourcesPayload({ state_id, cluster_id, warehouse_id, source_panel, skipKitsFlag, skipDistrictsFlag, reqOrigin })
         .then((payload) => {
           safeBoundedSet(marketingResourcesCache, 30, cacheKey, { payload, fetchedAt: Date.now() });
           return payload;
@@ -710,7 +716,7 @@ const getDashboardAnalytics = async (req, res) => {
         : [],
       LeadMaster
         ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
-          .select('_id email mobile_number gst_number state_name district_name milestones')
+          .select('_id email mobile_number gst_number state_name district_name linked_epc_id milestones')
           .lean()
           .then((rows) => rows.filter(isConvertedEpcLead))
           .catch((err) => { console.warn('[MarketingController] dashboard LeadMaster failed:', err?.message || err); return []; })
@@ -719,7 +725,14 @@ const getDashboardAnalytics = async (req, res) => {
         .select('_id epc_id customer_phone grand_total_paise state_name cluster_id created_at')
         .lean()
         .catch(() => []),
-      OfferMaster.find({ deleted_at: null, $or: [{ offer_type: 'coupon' }, { coupon_code: { $nin: [null, ''] } }] })
+      OfferMaster.find({
+        deleted_at: null,
+        is_campaign_only: true,
+        ...(req.query?.panel && ['epc_marketing', 'lead_marketing'].includes(String(req.query.panel))
+          ? { source_panel: String(req.query.panel) }
+          : {}),
+        $or: [{ offer_type: 'coupon' }, { coupon_code: { $nin: [null, ''] } }]
+      })
         .populate('products_applicable', 'name')
         .sort({ created_at: -1 })
         .lean()
@@ -961,7 +974,9 @@ const getDashboardAnalytics = async (req, res) => {
       const ordCount = orderCountMap.get(eid) || orderCountMap.get(p10) || 0;
       const ordRev = orderRevenueMap.get(eid) || orderRevenueMap.get(p10) || 0;
       const isBuyer = buyerIdSet.has(eid) || (p10 && buyerPhoneSet.has(p10));
-      const isVerified = ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) || epc.is_gstin_active === true || Boolean(epc.gstin);
+      const isVerified =
+        ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) &&
+        epc.is_gstin_active === true;
       let dName = epc.district_name || '';
       let sName = epc.state_name || '';
       if (!dName && epc.districts?.[0]) dName = geoResolver.districtById.get(String(epc.districts[0]))?.name || '';
@@ -1003,8 +1018,7 @@ const getDashboardAnalytics = async (req, res) => {
       const isVerified =
         comp.epc_type_code === 'verified_epc' ||
         comp.source === 'verified' ||
-        /verified/i.test(String(comp.epc_type || '')) ||
-        Boolean(comp.gst_number);
+        /verified/i.test(String(comp.epc_type || ''));
       const isBuyer = comp.epc_type_code === 'buyer' || ordCount > 0;
       seenPartners.set(key, {
         state: sName,
@@ -1030,7 +1044,7 @@ const getDashboardAnalytics = async (req, res) => {
           gstin: lm.gst_number,
           lifetimeOrders: ordCount,
           is_buyer: Boolean(lm.milestones?.epc_sales_converted?.has_order),
-          is_verified: Boolean(lm.gst_number)
+          is_verified: Boolean(lm.milestones?.epc_registered?.gst_verified === true)
         })
       });
     }
@@ -1314,7 +1328,7 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
         : [],
       LeadMaster
         ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
-          .select('_id email mobile_number gst_number state_name district_name cluster_name cluster_code milestones group_ids group_names subgroup_names kit_capacity_kw')
+          .select('_id email mobile_number gst_number state_name district_name cluster_name cluster_code linked_epc_id milestones group_ids group_names subgroup_names kit_capacity_kw')
           .lean()
           .then((rows) => rows.filter(isConvertedEpcLead))
           .catch((err) => { console.warn('[MarketingController] reports LeadMaster failed:', err?.message || err); return []; })
@@ -1344,6 +1358,12 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
           platform_buyer_epcs: 0,
           platform_orders: 0,
           platform_revenue_inr: 0,
+          unclustered_epcs: 0,
+          unclustered_registered_epcs: 0,
+          unclustered_verified_epcs: 0,
+          unclustered_buyer_epcs: 0,
+          unclustered_orders: 0,
+          unclustered_revenue_inr: 0,
           has_active: false,
           campaign_count: 0,
           campaign_type: 'none',
@@ -1439,9 +1459,8 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
       const ordRev = orderRevenueMap.get(eid) || orderRevenueMap.get(p10) || 0;
       const isBuyer = buyerIdSet.has(eid) || (p10 && buyerPhoneSet.has(p10));
       const isVerified =
-        ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) ||
-        epc.is_gstin_active === true ||
-        Boolean(epc.gstin);
+        ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) &&
+        epc.is_gstin_active === true;
       let dName = epc.district_name || '';
       let sName = epc.state_name || '';
       if (!dName && epc.districts?.[0]) dName = geoResolver.districtById.get(String(epc.districts[0]))?.name || '';
@@ -1486,8 +1505,7 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
       const isVerified =
         comp.epc_type_code === 'verified_epc' ||
         comp.source === 'verified' ||
-        /verified/i.test(String(comp.epc_type || '')) ||
-        Boolean(comp.gst_number);
+        /verified/i.test(String(comp.epc_type || ''));
       platformPartners.set(key, {
         state_name: sName,
         district_name: comp.district_name || '',
@@ -1517,7 +1535,7 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
           gstin: lm.gst_number,
           lifetimeOrders: ordCount,
           is_buyer: Boolean(lm.milestones?.epc_sales_converted?.has_order),
-          is_verified: Boolean(lm.gst_number)
+          is_verified: Boolean(lm.milestones?.epc_registered?.gst_verified === true)
         })
       });
     }
@@ -1571,17 +1589,39 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
     let platformTotalRevenueInr = 0;
 
     for (const p of platformPartners.values()) {
-      const resolved = geoResolver.resolve({ stateName: p.state_name, districtName: p.district_name });
+      const resolved = geoResolver.resolve({
+        stateName: p.state_name,
+        districtName: p.district_name,
+        clusterName: p.cluster_code || p.cluster_name || ''
+      });
       const stName = resolved.state || p.state_name || '';
       const distName = resolved.district || p.district_name || '';
       const cluCode = resolved.cluster_code || p.cluster_code || '';
       const cluName = resolved.cluster_name || p.cluster_name || '';
+      const isUnclusteredFilter = filterCluster && ['UNCLUSTERED', 'UNMAPPED', 'UNASSIGNED'].includes(String(filterCluster).toUpperCase());
 
       if (filterState && filterState !== 'ALL' && cleanStateToken(stName) !== cleanStateToken(filterState)) continue;
+
+      const stObjForMatch = stName ? ensureState(stName) : null;
+      const matchedCluObj = stObjForMatch && (cluCode || cluName)
+        ? stObjForMatch.cluster_details.find((cd) => {
+            if (cd.is_unclustered) return false;
+            if (cluCode && cd.cluster_code && String(cd.cluster_code).trim().toUpperCase() === String(cluCode).trim().toUpperCase()) return true;
+            if (cluName && cd.cluster_name && cleanGeoToken(cd.cluster_name) === cleanGeoToken(cluName)) return true;
+            return false;
+          })
+        : null;
+
       if (filterCluster && filterCluster !== 'ALL') {
-        const fcTok = cleanGeoToken(filterCluster);
-        if (cleanGeoToken(cluName) !== fcTok && String(cluCode).toUpperCase() !== String(filterCluster).toUpperCase()) {
-          continue;
+        if (isUnclusteredFilter) {
+          if (matchedCluObj) continue;
+        } else {
+          const fcTok = cleanGeoToken(filterCluster);
+          const matchFilter =
+            (cluName && cleanGeoToken(cluName) === fcTok) ||
+            (cluCode && String(cluCode).toUpperCase() === String(filterCluster).toUpperCase()) ||
+            (matchedCluObj && (cleanGeoToken(matchedCluObj.cluster_name) === fcTok || String(matchedCluObj.cluster_code).toUpperCase() === String(filterCluster).toUpperCase()));
+          if (!matchFilter) continue;
         }
       }
 
@@ -1592,34 +1632,43 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
       platformTotalOrders += p.orders || 0;
       platformTotalRevenueInr += p.revenue_inr || 0;
 
-      if (stName) {
-        const stObj = ensureState(stName);
-        if (stObj) {
-          stObj.epc_count += 1;
-          stObj.platform_total_epcs += 1;
-          if (p.type === 'Buyer EPC') stObj.platform_buyer_epcs += 1;
-          else if (p.type === 'Verified EPC') stObj.platform_verified_epcs += 1;
-          else stObj.platform_registered_epcs += 1;
-          stObj.platform_orders += p.orders || 0;
-          stObj.platform_revenue_inr = Math.round((stObj.platform_revenue_inr || 0) + (p.revenue_inr || 0));
-          stObj.has_active = true;
+      if (stObjForMatch) {
+        const stObj = stObjForMatch;
+        stObj.epc_count += 1;
+        stObj.platform_total_epcs += 1;
+        if (p.type === 'Buyer EPC') stObj.platform_buyer_epcs += 1;
+        else if (p.type === 'Verified EPC') stObj.platform_verified_epcs += 1;
+        else stObj.platform_registered_epcs += 1;
+        stObj.platform_orders += p.orders || 0;
+        stObj.platform_revenue_inr = Math.round((stObj.platform_revenue_inr || 0) + (p.revenue_inr || 0));
+        stObj.has_active = true;
 
-          if (cluCode || cluName) {
-            const cluObj = stObj.cluster_details.find((cd) => (cluCode && cd.cluster_code === cluCode) || cd.cluster_name === cluName);
-            if (cluObj) {
-              cluObj.platform_total_epcs += 1;
-              if (p.type === 'Buyer EPC') cluObj.platform_buyer_epcs += 1;
-              else if (p.type === 'Verified EPC') cluObj.platform_verified_epcs += 1;
-              else cluObj.platform_registered_epcs += 1;
-              cluObj.platform_orders += p.orders || 0;
-              cluObj.platform_revenue_inr = Math.round((cluObj.platform_revenue_inr || 0) + (p.revenue_inr || 0));
-            }
-          }
+        if (matchedCluObj) {
+          matchedCluObj.platform_total_epcs += 1;
+          if (p.type === 'Buyer EPC') matchedCluObj.platform_buyer_epcs += 1;
+          else if (p.type === 'Verified EPC') matchedCluObj.platform_verified_epcs += 1;
+          else matchedCluObj.platform_registered_epcs += 1;
+          matchedCluObj.platform_orders += p.orders || 0;
+          matchedCluObj.platform_revenue_inr = Math.round((matchedCluObj.platform_revenue_inr || 0) + (p.revenue_inr || 0));
+        } else {
+          // Keep unclustered / missing-district EPCs visible so SUM(clusters) === State Total
+          stObj.unclustered_epcs += 1;
+          if (p.type === 'Buyer EPC') stObj.unclustered_buyer_epcs += 1;
+          else if (p.type === 'Verified EPC') stObj.unclustered_verified_epcs += 1;
+          else stObj.unclustered_registered_epcs += 1;
+          stObj.unclustered_orders += p.orders || 0;
+          stObj.unclustered_revenue_inr = Math.round((stObj.unclustered_revenue_inr || 0) + (p.revenue_inr || 0));
         }
       }
 
-      if (stName && distName) {
-        const dn = ensureDistrictNode(stName, distName, { cluster_name: cluName, cluster_code: cluCode });
+      if (stName) {
+        const effectiveDistName = distName || 'Unspecified / Missing District';
+        const dn = ensureDistrictNode(stName, effectiveDistName, {
+          cluster_name: matchedCluObj?.cluster_name || (distName ? cluName : 'Unassigned / Missing District'),
+          cluster_code: matchedCluObj?.cluster_code || cluCode || '',
+          cluster_status: matchedCluObj?.status || (matchedCluObj ? 'available' : 'unclustered')
+        });
+        if (!distName) dn.is_unspecified_district = true;
         dn.platform_total_epcs += 1;
         if (p.type === 'Buyer EPC') dn.platform_buyer_epcs += 1;
         else if (p.type === 'Verified EPC') dn.platform_verified_epcs += 1;
@@ -1628,6 +1677,32 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
         dn.platform_revenue_inr = Math.round((dn.platform_revenue_inr || 0) + (p.revenue_inr || 0));
       }
     }
+
+    // Append explicit Unassigned / Outside Cluster row inside cluster_details so cluster sums ALWAYS equal state totals
+    Object.values(stateCampaignData).forEach((stObj) => {
+      if (stObj.unclustered_epcs > 0) {
+        stObj.cluster_details.push({
+          cluster_id: `unclustered_${stObj.state_code || stObj.state_name}`,
+          cluster_name: 'Unassigned / Missing District',
+          cluster_code: 'UNCLUSTERED',
+          color_code: '#94a3b8',
+          status: 'unclustered',
+          is_unclustered: true,
+          districts: [],
+          leads_uploaded: 0,
+          registered_count: 0,
+          verified_count: 0,
+          buyers_count: 0,
+          platform_total_epcs: stObj.unclustered_epcs,
+          platform_registered_epcs: stObj.unclustered_registered_epcs,
+          platform_verified_epcs: stObj.unclustered_verified_epcs,
+          platform_buyer_epcs: stObj.unclustered_buyer_epcs,
+          platform_orders: stObj.unclustered_orders,
+          platform_revenue_inr: stObj.unclustered_revenue_inr,
+          post_campaign_conversions: 0
+        });
+      }
+    });
 
     for (const segDist of segmentAnalytics.map_territory?.districts || []) {
       const dn = ensureDistrictNode(segDist.state_name, segDist.district_name, {
@@ -2002,6 +2077,16 @@ const syncCampaignCouponToOfferMaster = async (data) => {
     customer_type: customerType,
     customer_category: 'all',
     coupon_code: rawCode,
+    source_panel: ['lead_marketing', 'epc_marketing'].includes(String(data.panel || data.source_panel || ''))
+      ? String(data.panel || data.source_panel)
+      : 'epc_marketing',
+    is_campaign_only: true,
+    display_settings: {
+      display_outside_login: false,
+      display_inside_epc_login: false,
+      display_as_banner: false,
+      display_in_coupon_listing: false
+    },
     cluster_id: applicableClusters[0] || null,
     priority: 3,
     stackable: false,
@@ -4504,7 +4589,7 @@ const getAudienceList = async (req, res) => {
         : [],
       LeadMaster
         ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
-          .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw milestones created_at')
+          .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw linked_epc_id milestones created_at')
           .sort({ created_at: -1 })
           .lean()
           .then((rows) => rows.filter(isConvertedEpcLead))
@@ -4597,7 +4682,7 @@ const getAudienceList = async (req, res) => {
       const ordersCount = Number(lead.lifetime_orders || 0) || orderCountMap.get(ph) || 0;
       const isUnsub = Boolean((em && unsubEmailSet.has(em)) || (ph && unsubPhoneSet.has(ph)) || lead.marketing_consent === false);
       const resolved = geoResolver
-        ? geoResolver.resolve({ stateName: lead.state_name || '', districtName: lead.district_name || '' })
+        ? geoResolver.resolve({ stateName: lead.state_name || '', districtName: lead.district_name || '', clusterName: lead.cluster_code || lead.cluster_name || '' })
         : { state: lead.state_name || '', district: lead.district_name || '', cluster_name: '' };
       const clusterName = lead.cluster_name || resolved.cluster_name || districtToCluster.get(String(lead.district_name || '').toLowerCase().trim()) || lead.district_name || 'Unmapped';
 
@@ -4641,7 +4726,7 @@ const getAudienceList = async (req, res) => {
         (comp.working_states?.[0] && geoResolver?.stateById?.get(String(comp.working_states[0]))?.name) ||
         '';
       const resolved = geoResolver
-        ? geoResolver.resolve({ stateName: stateNameRaw, districtName: comp.district_name || '' })
+        ? geoResolver.resolve({ stateName: stateNameRaw, districtName: comp.district_name || '', clusterName: comp.cluster_code || comp.cluster_name || '' })
         : { state: stateNameRaw, district: comp.district_name || '', cluster_name: '' };
       const clusterName = comp.cluster_name || resolved.cluster_name || districtToCluster.get(String(comp.district_name || '').toLowerCase().trim()) || comp.district_name || 'Unmapped';
 
@@ -4682,7 +4767,7 @@ const getAudienceList = async (req, res) => {
       const ordersCount = Number(lm.milestones?.epc_sales_converted?.total_orders || 0) || orderCountMap.get(ph) || 0;
       const isUnsub = Boolean((em && unsubEmailSet.has(em)) || (ph && unsubPhoneSet.has(ph)));
       const resolved = geoResolver
-        ? geoResolver.resolve({ stateName: lm.state_name || '', districtName: lm.district_name || '' })
+        ? geoResolver.resolve({ stateName: lm.state_name || '', districtName: lm.district_name || '', clusterName: lm.cluster_code || lm.cluster_name || '' })
         : { state: lm.state_name || '', district: lm.district_name || '', cluster_name: '' };
       const clusterName = lm.cluster_name || resolved.cluster_name || districtToCluster.get(String(lm.district_name || '').toLowerCase().trim()) || lm.district_name || 'Unmapped';
 
@@ -4708,7 +4793,7 @@ const getAudienceList = async (req, res) => {
         whatsappOptIn: Boolean(ph.length >= 10 && !isUnsub),
         emailVerified: Boolean(em && !isUnsub),
         isUnsubscribed: isUnsub,
-        isVerifiedFlag: Boolean(lm.gst_number),
+        isVerifiedFlag: Boolean(lm.milestones?.epc_registered?.gst_verified === true),
         epc_subtype: lm.epc_type || '',
         group_ids: lm.group_ids || [],
         group_names: lm.group_names || lm.subgroup_names || [],
@@ -5058,6 +5143,7 @@ const importDynamicCsvLeads = async (req, res) => {
         lead_status: 'New',
         lead_source: leadSource,
         source: leadSource,
+        source_panel: 'epc_marketing',
         marketing_consent: raw.marketing_consent !== false,
         custom_attributes: raw.custom_attributes || raw.customFields || raw.custom_fields || {},
       });
@@ -5170,12 +5256,165 @@ const getAudienceClustersSummary = async (req, res) => {
   }
 };
 
-// ── 12. Seasonal Coupons & OfferMaster CRUD ────────────────────────────────
+// ── 12. Campaign-Only Seasonal Coupons (Backed by OfferMaster, Hidden from Main Store) ──
+const HIDDEN_CAMPAIGN_DISPLAY_SETTINGS = {
+  display_outside_login: false,
+  display_inside_epc_login: false,
+  display_as_banner: false,
+  display_in_coupon_listing: false
+};
+
+const getCouponCatalogOptions = async (req, res) => {
+  try {
+    const [states, clusters, warehouses, warehouseMappings, kitsIndia, kitsCore, variantDocs] = await Promise.all([
+      getIndiaStates().catch(() => []),
+      FranchiseeCluster.find({ deleted_at: null, is_active: { $ne: false } })
+        .select('_id cluster_name cluster_code state_id state_name district_names status')
+        .sort({ cluster_name: 1 })
+        .lean()
+        .catch(() => []),
+      CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } })
+        .select('_id warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code')
+        .sort({ warehouse_name: 1 })
+        .lean()
+        .catch(() => []),
+      WarehouseClusterMapping.find({ deleted_at: null })
+        .select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters')
+        .lean()
+        .catch(() => []),
+      WarehouseComboKit.find({ deleted_at: null, is_active: { $ne: false } })
+        .select('_id name capacity capacity_kw description selling_price_cached base_price_cached loose_order_quantities order_quantities state_id cluster_id warehouse_id kit_type system_type')
+        .sort({ name: 1 })
+        .limit(400)
+        .lean()
+        .catch(() => []),
+      CoreWarehouseComboKit
+        ? CoreWarehouseComboKit.find({ deleted_at: null, is_active: { $ne: false } })
+            .select('_id name capacity capacity_kw description selling_price_cached base_price_cached loose_order_quantities order_quantities state_id cluster_id warehouse_id kit_type system_type')
+            .sort({ name: 1 })
+            .limit(400)
+            .lean()
+            .catch(() => [])
+        : Promise.resolve([]),
+      ComboKitVariant
+        ? ComboKitVariant.find({ deleted_at: null, is_active: { $ne: false } })
+            .select('_id variants')
+            .lean()
+            .catch(() => [])
+        : Promise.resolve([])
+    ]);
+
+    const mapByWh = new Map();
+    (warehouseMappings || []).forEach((m) => {
+      if (!m?.warehouse_id) return;
+      const k = String(m.warehouse_id);
+      if (!mapByWh.has(k)) mapByWh.set(k, { state_ids: new Set(), state_names: new Set(), cluster_ids: new Set() });
+      const entry = mapByWh.get(k);
+      (m.state_ids || []).forEach((sid) => sid && entry.state_ids.add(String(sid)));
+      (m.states || []).forEach((sn) => sn && entry.state_names.add(String(sn).trim()));
+      (m.franchise_clusters || []).forEach((fc) => {
+        const cid = typeof fc === 'object' ? (fc?.cluster_id || fc?._id) : fc;
+        if (cid) entry.cluster_ids.add(String(cid));
+      });
+    });
+
+    const enrichedWarehouses = (warehouses || []).map((w) => {
+      const m = mapByWh.get(String(w._id));
+      const stIds = m ? Array.from(m.state_ids) : (w.level_1 ? [String(w.level_1)] : []);
+      if (w.level_1 && !stIds.includes(String(w.level_1))) stIds.push(String(w.level_1));
+      return {
+        _id: String(w._id),
+        id: String(w._id),
+        warehouse_name: w.warehouse_name || w.warehouse_code,
+        warehouse_code: w.warehouse_code || '',
+        warehouse_type: w.warehouse_type || 'company',
+        state_id: w.level_1 ? String(w.level_1) : null,
+        state_ids: stIds,
+        state_names: m ? Array.from(m.state_names) : [],
+        cluster_ids: m ? Array.from(m.cluster_ids) : []
+      };
+    });
+
+    const kitsMap = new Map();
+    [...(kitsCore || []), ...(kitsIndia || [])].forEach((k) => {
+      if (!k?._id) return;
+      const id = String(k._id);
+      const oq = Array.isArray(k.order_quantities) ? k.order_quantities : [];
+      const lq = Array.isArray(k.loose_order_quantities) ? k.loose_order_quantities : [];
+      kitsMap.set(id, {
+        _id: id,
+        id,
+        name: k.name || 'Solar Combo Kit',
+        capacity: k.capacity_kw || k.capacity || '',
+        kit_type: k.kit_type || k.system_type || '',
+        base_price: Number(k.selling_price_cached || k.base_price_cached || 0),
+        state_id: k.state_id ? String(k.state_id) : null,
+        cluster_id: k.cluster_id ? String(k.cluster_id) : null,
+        warehouse_id: k.warehouse_id ? String(k.warehouse_id) : null,
+        order_quantities: oq,
+        loose_moq: lq[0] ?? oq[0] ?? null,
+        bulk_po_quantities: oq.slice(1)
+      });
+    });
+
+    const variants = [];
+    (variantDocs || []).forEach((doc) => {
+      (doc.variants || []).forEach((v) => {
+        if (!v || v.is_active === false || !v._id) return;
+        variants.push({
+          _id: String(v._id),
+          id: String(v._id),
+          parent_doc_id: String(doc._id),
+          combo_kit_id: v.combo_kit_id ? String(v.combo_kit_id) : null,
+          variant_code: v.variant_code || '',
+          name: v.name || 'Variant',
+          color: v.color || '',
+          capacity_kw: v.capacity_kw || null,
+          additional_price: Number(v.additional_price || 0),
+          worth_price: Number(v.worth_price || 0),
+          warehouse_ids: (v.warehouse_ids || []).map(String),
+          cluster_ids: (v.cluster_ids || []).map(String)
+        });
+      });
+    });
+
+    res.json({
+      success: true,
+      data: {
+        states: (states || []).map((s) => ({ _id: String(s._id || s.id), id: String(s._id || s.id), name: s.name })),
+        warehouses: enrichedWarehouses,
+        clusters: (clusters || []).map((c) => ({
+          _id: String(c._id),
+          id: String(c._id),
+          cluster_name: c.cluster_name,
+          cluster_code: c.cluster_code || '',
+          state_id: c.state_id ? String(c.state_id) : null,
+          state_name: c.state_name || '',
+          district_names: c.district_names || []
+        })),
+        kits: Array.from(kitsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+        variants
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const toValidOidList = (arr) =>
+  Array.isArray(arr) ? arr.filter((id) => mongoose.Types.ObjectId.isValid(String(id))).map(String) : [];
+
 const getCoupons = async (req, res) => {
   try {
+    const requestedPanel = String(req.query?.source_panel || req.query?.panel || '').trim();
+    const panelFilter = ['epc_marketing', 'lead_marketing'].includes(requestedPanel)
+      ? { source_panel: requestedPanel }
+      : {};
     const [offers, campaigns] = await Promise.all([
       OfferMaster.find({
         deleted_at: null,
+        is_campaign_only: true,
+        ...panelFilter,
         $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }]
       })
         .populate('products_applicable', 'name capacity selling_price_cached')
@@ -5218,12 +5457,30 @@ const createCoupon = async (req, res) => {
       discount_value,
       start_date,
       end_date,
+      applicable_scope = 'all_kits',
       products_applicable = [],
+      applicable_variants = [],
+      applicable_warehouses = [],
+      applicable_states = [],
+      applicable_clusters = [],
+      applicable_kit_types = [],
+      applicable_capacities = [],
       cluster_id = null,
       customer_category = 'all',
+      customer_type = 'all',
+      order_tier = 'all',
+      min_order_qty = 1,
+      min_order_value = 0,
+      max_discount_cap = null,
+      total_usage_limit = null,
+      per_user_limit = 1,
+      single_use_per_epc = false,
+      single_use_scope = 'per_order',
+      priority = 3,
       max_qty = null,
       stackable = false,
-      is_active = true
+      is_active = true,
+      source_panel = 'epc_marketing'
     } = req.body;
 
     if (!offer_name || !coupon_code) {
@@ -5235,24 +5492,64 @@ const createCoupon = async (req, res) => {
       return res.status(409).json({ success: false, message: `Coupon code "${cleanCode}" already exists.` });
     }
 
+    const resolvedPanel = ['lead_marketing', 'epc_marketing'].includes(String(source_panel))
+      ? String(source_panel)
+      : 'epc_marketing';
+    const startDt = start_date ? new Date(start_date) : new Date();
+    const endDt = end_date ? new Date(end_date) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const activeFlag = Boolean(is_active);
+    const statusVal = activeFlag ? (startDt > new Date() ? 'scheduled' : 'active') : 'disabled';
+
+    const cleanProducts = toValidOidList(products_applicable);
+    const cleanVariants = toValidOidList(applicable_variants);
+    const cleanWarehouses = toValidOidList(applicable_warehouses);
+    const cleanStates = toValidOidList(applicable_states);
+    const cleanClusters = toValidOidList(applicable_clusters);
+    const resolvedScope = ['all_kits', 'selected_kits', 'selected_variants'].includes(applicable_scope)
+      ? applicable_scope
+      : (cleanVariants.length > 0 ? 'selected_variants' : cleanProducts.length > 0 ? 'selected_kits' : 'all_kits');
+
     const offer = await OfferMaster.create({
       offer_name: String(offer_name).trim(),
       offer_type: 'coupon',
       discount_type: discount_type === 'percentage' ? 'percent' : discount_type,
       discount_value: Number(discount_value || 0),
-      start_date: start_date ? new Date(start_date) : new Date(),
-      end_date: end_date ? new Date(end_date) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-      products_applicable: (products_applicable || []).filter((id) => mongoose.Types.ObjectId.isValid(String(id))),
+      min_order_value: Number(min_order_value || 0),
+      max_discount_cap: max_discount_cap ? Number(max_discount_cap) : null,
+      total_usage_limit: total_usage_limit ? Number(total_usage_limit) : null,
+      per_user_limit: per_user_limit ? Number(per_user_limit) : 1,
+      single_use_per_epc: Boolean(single_use_per_epc),
+      single_use_scope: ['none', 'per_epc_per_kit', 'per_epc_per_variant', 'per_order', 'per_offer_global', 'multiple_allowed'].includes(single_use_scope)
+        ? single_use_scope
+        : 'per_order',
+      min_order_qty: min_order_qty ? Number(min_order_qty) : 1,
+      order_tier: ['all', 'loose', 'bulk_po'].includes(order_tier) ? order_tier : 'all',
+      start_date: startDt,
+      end_date: endDt,
+      applicable_scope: resolvedScope,
+      products_applicable: cleanProducts,
+      applicable_variants: cleanVariants,
+      applicable_warehouses: cleanWarehouses,
+      applicable_states: cleanStates,
+      applicable_clusters: cleanClusters,
+      applicable_kit_types: Array.isArray(applicable_kit_types) ? applicable_kit_types.map((v) => String(v).trim()).filter(Boolean) : [],
+      applicable_capacities: Array.isArray(applicable_capacities) ? applicable_capacities.map((v) => String(v).trim()).filter(Boolean) : [],
       customer_category,
+      customer_type: customer_type || 'all',
       coupon_code: cleanCode,
-      cluster_id: cluster_id && mongoose.Types.ObjectId.isValid(String(cluster_id)) ? cluster_id : null,
-      priority: 3,
+      source_panel: resolvedPanel,
+      is_campaign_only: true,
+      display_settings: HIDDEN_CAMPAIGN_DISPLAY_SETTINGS,
+      cluster_id: (cluster_id && mongoose.Types.ObjectId.isValid(String(cluster_id)) ? cluster_id : null) || cleanClusters[0] || null,
+      priority: Number(priority || 3),
       stackable: Boolean(stackable),
-      is_active: Boolean(is_active),
+      is_active: activeFlag,
+      status: statusVal,
       max_qty: max_qty ? Number(max_qty) : null
     });
 
     marketingResourcesCache.flushAll();
+    syncVersion.bump('coupons');
     res.status(201).json({ success: true, data: offer });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -5261,17 +5558,45 @@ const createCoupon = async (req, res) => {
 
 const updateCoupon = async (req, res) => {
   try {
+    const existing = await OfferMaster.findOne({ _id: req.params.id, deleted_at: null }).lean();
+    if (!existing) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
+    if (existing.source_panel === 'admin_store' && !existing.is_campaign_only) {
+      return res.status(403).json({ success: false, message: 'Store coupons can only be edited from Admin Panel Offers.' });
+    }
+
     const payload = { ...req.body };
     if (payload.coupon_code) payload.coupon_code = String(payload.coupon_code).trim().toUpperCase();
     if (payload.discount_type === 'percentage') payload.discount_type = 'percent';
+    if (payload.products_applicable) payload.products_applicable = toValidOidList(payload.products_applicable);
+    if (payload.applicable_variants) payload.applicable_variants = toValidOidList(payload.applicable_variants);
+    if (payload.applicable_warehouses) payload.applicable_warehouses = toValidOidList(payload.applicable_warehouses);
+    if (payload.applicable_states) payload.applicable_states = toValidOidList(payload.applicable_states);
+    if (payload.applicable_clusters) {
+      payload.applicable_clusters = toValidOidList(payload.applicable_clusters);
+      if (!payload.cluster_id && payload.applicable_clusters.length > 0) {
+        payload.cluster_id = payload.applicable_clusters[0];
+      }
+    }
+    // Always keep marketing coupons strictly campaign-only & hidden from main store
+    payload.is_campaign_only = true;
+    if (payload.source_panel && !['lead_marketing', 'epc_marketing'].includes(String(payload.source_panel))) {
+      delete payload.source_panel;
+    }
+    payload.display_settings = HIDDEN_CAMPAIGN_DISPLAY_SETTINGS;
+    if (payload.is_active !== undefined) {
+      const startDt = payload.start_date ? new Date(payload.start_date) : existing.start_date;
+      payload.status = payload.is_active
+        ? (startDt && new Date(startDt) > new Date() ? 'scheduled' : 'active')
+        : 'disabled';
+    }
 
     const offer = await OfferMaster.findOneAndUpdate(
       { _id: req.params.id, deleted_at: null },
       { $set: payload },
       { new: true }
     );
-    if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
     marketingResourcesCache.flushAll();
+    syncVersion.bump('coupons');
     res.json({ success: true, data: offer });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -5282,9 +5607,18 @@ const toggleCoupon = async (req, res) => {
   try {
     const offer = await OfferMaster.findOne({ _id: req.params.id, deleted_at: null });
     if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
+    if (offer.source_panel === 'admin_store' && !offer.is_campaign_only) {
+      return res.status(403).json({ success: false, message: 'Store coupons can only be toggled from Admin Panel Offers.' });
+    }
     offer.is_active = !offer.is_active;
+    offer.status = offer.is_active
+      ? (offer.start_date && new Date(offer.start_date) > new Date() ? 'scheduled' : 'active')
+      : 'disabled';
+    offer.is_campaign_only = true;
+    offer.display_settings = HIDDEN_CAMPAIGN_DISPLAY_SETTINGS;
     await offer.save();
     marketingResourcesCache.flushAll();
+    syncVersion.bump('coupons');
     res.json({ success: true, data: offer });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -5294,12 +5628,13 @@ const toggleCoupon = async (req, res) => {
 const deleteCoupon = async (req, res) => {
   try {
     const offer = await OfferMaster.findOneAndUpdate(
-      { _id: req.params.id, deleted_at: null },
-      { $set: { deleted_at: new Date(), is_active: false } },
+      { _id: req.params.id, deleted_at: null, is_campaign_only: true },
+      { $set: { deleted_at: new Date(), is_active: false, status: 'disabled' } },
       { new: true }
     );
-    if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
+    if (!offer) return res.status(404).json({ success: false, message: 'Campaign coupon offer not found' });
     marketingResourcesCache.flushAll();
+    syncVersion.bump('coupons');
     res.json({ success: true, message: 'Coupon deleted successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -6684,6 +7019,7 @@ module.exports = {
   getAudienceClustersSummary,
   classifyEpcPartner,
   getCoupons,
+  getCouponCatalogOptions,
   createCoupon,
   updateCoupon,
   toggleCoupon,

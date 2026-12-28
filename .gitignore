@@ -48,3 +48,6 @@ scratch/
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Runtime uploaded files (keep server uploads out of git)
+backend/solarkits-central-backend/public/uploads/

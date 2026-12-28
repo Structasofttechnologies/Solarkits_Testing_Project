@@ -1,30 +1,22 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import * as d3Geo from 'd3-geo';
+import { useNavigate } from 'react-router-dom';
 import {
   FaUsers,
-  FaFilter,
   FaSearch,
   FaFileImport,
-  FaPlus,
   FaWhatsapp,
   FaEnvelope,
   FaCheckCircle,
   FaExclamationTriangle,
   FaShieldAlt,
-  FaBuilding,
   FaMapMarkerAlt,
   FaDownload,
   FaTimes,
-  FaEye,
   FaSyncAlt,
-  FaCheck,
-  FaTrashAlt,
-  FaArrowRight,
-  FaCoins,
-  FaSlidersH,
-  FaInfoCircle
+  FaLayerGroup,
+  FaBullhorn
 } from 'react-icons/fa';
-import { FiZoomIn, FiZoomOut, FiRefreshCw, FiMapPin, FiCheck, FiSliders } from 'react-icons/fi';
+import { FiRefreshCw, FiMapPin } from 'react-icons/fi';
 import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
 import {
   fetchLiveActiveStates,
@@ -33,64 +25,56 @@ import {
 } from './services/marketingDataService';
 import DynamicBulkUploadModal from '../../components/bulk-upload/DynamicBulkUploadModal';
 import { EPC_LEAD_FIELD_OPTIONS, EPC_LEAD_PRESETS } from '../../components/bulk-upload/bulkUploadSchemas';
-
-// Center coordinates for key Indian states
-const STATE_CENTERS = {
-  'gujarat': [71.577, 22.7],
-  'maharashtra': [76.094, 19.455],
-  'madhyapradesh': [78.284, 23.541],
-  'rajasthan': [73.852, 26.578],
-  'uttarpradesh': [80.591, 26.922],
-  'karnataka': [76.168, 14.7],
-  'tamilnadu': [78.406, 11.011],
-  'delhi': [77.114, 28.645]
-};
-
-// Known coordinates for cluster markers on map
-const CLUSTER_COORDINATES = {
-  'Bhiwandi Central': [73.063, 19.297],
-  'Pune Cluster': [73.856, 18.520],
-  'Surat Cluster': [72.831, 21.170],
-  'Ahmedabad Industrial': [72.571, 23.022],
-  'Jaipur Central': [75.787, 26.912],
-  'Bengaluru South': [77.594, 12.971],
-  'Nagpur East': [79.088, 21.145],
-  'Nashik North': [73.789, 19.997],
-  'Jodhpur Tech': [73.024, 26.238],
-  'Hubballi Industrial': [75.124, 15.364]
-};
+import IndiaChoroplethMap from '../solar-shop/franchisee-clusters/components/IndiaChoroplethMap';
+import { normalizeDistrictGeoKey } from '../../../../utils/mapColorPalettes';
 
 const clean = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const cleanDist = (s) => normalizeDistrictGeoKey(s);
+
+const IGNORED_STATES = new Set(['notspecified', 'unspecified', 'all', 'unassigned', 'unknown', '']);
+const IGNORED_CLUSTERS = new Set(['unmapped', 'othercluster', 'unassigned', 'unknown', 'all', '']);
 
 // EPC Type Classification Function (Boss Rule):
 // 1. Buyer EPC: Placed >= 1 order (lifetimeOrders > 0)
-// 2. Verified EPC: Has GSTIN provided, but 0 orders
-// 3. Registered EPC: No GSTIN provided until they provide GSTIN
+// 2. Verified EPC: Admin-approved / verified GSTIN, 0 orders
+// 3. Registered EPC: No verified GSTIN yet
 const classifyEpc = (item) => {
   const orders = Number(item.lifetimeOrders || item.lifetime_orders || item.orders || 0);
   if (orders > 0) return 'Buyer EPC';
-  const gstin = String(item.gstin || item.gst_number || '').trim();
-  if (gstin.length >= 10) return 'Verified EPC';
+  if (item.is_verified === true || item.isVerifiedFlag === true) return 'Verified EPC';
   return 'Registered EPC';
 };
 
 export default function AudienceManagementPage() {
+  const navigate = useNavigate();
+  const contactsTableRef = useRef(null);
+
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [actionBanner, setActionBanner] = useState(null);
   const [activeTab, setActiveTab] = useState('contacts'); // 'contacts' | 'unsubscribed'
   const [search, setSearch] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('ALL'); // ALL | Buyer EPC | Verified EPC | Registered EPC
-  const [selectedEpcSubtype, setSelectedEpcSubtype] = useState('ALL'); // Dynamic EPC Types from Settings
+  const [selectedEpcSubtype, setSelectedEpcSubtype] = useState('ALL');
   const [epcTypesCatalog, setEpcTypesCatalog] = useState([]);
   const [selectedKitGroup, setSelectedKitGroup] = useState('ALL');
   const [groupsCatalog, setGroupsCatalog] = useState([]);
   const [selectedState, setSelectedState] = useState('ALL');
   const [selectedCluster, setSelectedCluster] = useState('ALL');
+  const [selectedDistrict, setSelectedDistrict] = useState('ALL');
   const [selectedWarehouse, setSelectedWarehouse] = useState('ALL');
+  const [mapTerritoryTab, setMapTerritoryTab] = useState('states'); // 'states' | 'clusters' | 'districts'
 
   // Modals
   const [showImportModal, setShowImportModal] = useState(false);
+  const [detailsModal, setDetailsModal] = useState({
+    open: false,
+    title: 'All India',
+    stateName: 'ALL',
+    clusterName: 'ALL',
+    districtName: 'ALL',
+    search: ''
+  });
 
   // Audience Data (Strictly live from MongoDB)
   const [audiences, setAudiences] = useState([]);
@@ -117,7 +101,7 @@ export default function AudienceManagementPage() {
     reason: 'Admin manual suppression'
   });
   const [suppressSubmitting, setSuppressSubmitting] = useState(false);
-  const [importErrorMessage, setImportErrorMessage] = useState(null);
+  const [importFeedback, setImportFeedback] = useState(null);
 
   // Fetch live active states, clusters, warehouses & kit/custom groups from central services
   useEffect(() => {
@@ -128,32 +112,20 @@ export default function AudienceManagementPage() {
       fetchLiveWarehouses(),
       marketingHttp.get('/groups').then((r) => r.data?.data || []).catch(() => []),
       marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).then((r) => r.data?.data || r.data?.types || []).catch(() => [])
-    ]).then(([sList, cList, wList, gList, etList]) => {
-      if (!isMounted) return;
-      if (Array.isArray(sList) && sList.length > 0) setLiveStates(sList);
-      if (Array.isArray(cList) && cList.length > 0) setLiveClusters(cList);
-      if (Array.isArray(wList) && wList.length > 0) setLiveWarehouses(wList);
-      if (Array.isArray(gList)) setGroupsCatalog(gList);
-      if (Array.isArray(etList)) setEpcTypesCatalog(etList);
-    }).catch(err => {
-      console.warn('Live filter metadata notice:', err.message);
-    });
+    ])
+      .then(([sList, cList, wList, gList, etList]) => {
+        if (!isMounted) return;
+        if (Array.isArray(sList) && sList.length > 0) setLiveStates(sList);
+        if (Array.isArray(cList) && cList.length > 0) setLiveClusters(cList);
+        if (Array.isArray(wList) && wList.length > 0) setLiveWarehouses(wList);
+        if (Array.isArray(gList)) setGroupsCatalog(gList);
+        if (Array.isArray(etList)) setEpcTypesCatalog(etList);
+      })
+      .catch((err) => {
+        console.warn('Live filter metadata notice:', err.message);
+      });
     return () => { isMounted = false; };
   }, []);
-  const [clustersData, setClustersData] = useState([]);
-
-  // Map state
-  const [geoData, setGeoData] = useState(null);
-  const [loadingGeo, setLoadingGeo] = useState(true);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  const [hoveredArea, setHoveredArea] = useState(null);
-  const tooltipRef = useRef(null);
-  const mapContainerRef = useRef(null);
-  const mapWidth = 520;
-  const mapHeight = 580;
 
   // Pagination & debounced search to prevent main-thread freeze on 20k+ rows
   const PAGE_SIZE = 50;
@@ -164,11 +136,9 @@ export default function AudienceManagementPage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const [importFeedback, setImportFeedback] = useState(null);
-
   const audienceAbortRef = useRef(null);
 
-  // Fetch Audience list, Segments & Unsubscribed list from Backend
+  // Fetch Audience list & stats from Backend
   const fetchAudience = useCallback(async () => {
     if (audienceAbortRef.current) {
       audienceAbortRef.current.abort();
@@ -195,7 +165,6 @@ export default function AudienceManagementPage() {
       if (res.data?.success && Array.isArray(res.data.audiences)) {
         setAudiences(res.data.audiences);
         if (res.data.stats) setStats(res.data.stats);
-        if (res.data.clusters) setClustersData(res.data.clusters);
       } else {
         setAudiences([]);
       }
@@ -263,157 +232,131 @@ export default function AudienceManagementPage() {
     }
   };
 
-  // Load India GeoJSON for Map
-  useEffect(() => {
-    let isMounted = true;
-    fetch('/geojson/india_districts.json')
-      .then(res => res.json())
-      .then(data => {
-        if (isMounted) {
-          setGeoData(data);
-          setLoadingGeo(false);
-        }
-      })
-      .catch(err => {
-        console.error('GeoJSON loading error:', err);
-        if (isMounted) setLoadingGeo(false);
-      });
-    return () => { isMounted = false; };
-  }, []);
+  // Non-geo filter helper so drill-down counts remain consistent with active category/search/group/warehouse filters
+  const matchesNonGeoFilters = useCallback((item) => {
+    const computedType = item.type || classifyEpc(item);
+    const q = search.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (item.name || '').toLowerCase().includes(q) ||
+      (item.contactPerson || '').toLowerCase().includes(q) ||
+      (item.phone || '').includes(q) ||
+      (item.email || '').toLowerCase().includes(q) ||
+      (item.gstin || '').toLowerCase().includes(q);
 
-  // D3 Projection for India Map
-  const { projection, pathGenerator } = useMemo(() => {
-    if (!geoData) return { projection: null, pathGenerator: null };
-    const proj = d3Geo
-      .geoMercator()
-      .center([82.5, 0])
-      .scale(800)
-      .translate([mapWidth / 2, 600]);
-    const pathGen = d3Geo.geoPath().projection(proj);
-    return { projection: proj, pathGenerator: pathGen };
-  }, [geoData, mapWidth, mapHeight]);
+    const matchesCategory =
+      selectedGroup === 'ALL' || computedType === selectedGroup;
 
-  // Geo features + precomputed SVG paths (computed once when geoData loads)
-  const { districtPaths, stateBoundaryPaths } = useMemo(() => {
-    if (!geoData?.features || !pathGenerator) {
-      return { districtPaths: [], stateBoundaryPaths: [] };
+    const matchesSubtype =
+      selectedEpcSubtype === 'ALL' ||
+      (item.epc_subtype || '').toLowerCase().trim() === selectedEpcSubtype.toLowerCase().trim();
+
+    let matchesKitGroup = true;
+    if (selectedKitGroup !== 'ALL') {
+      const target = String(selectedKitGroup).trim().toLowerCase();
+      const ids = (item.group_ids || []).map((id) => String(id).trim().toLowerCase());
+      const names = (item.group_names || []).map((n) => String(n).trim().toLowerCase());
+      const grpObj = groupsCatalog.find((g) => String(g._id || g.id).toLowerCase() === target || String(g.name || '').toLowerCase() === target);
+      const grpName = grpObj ? String(grpObj.name || '').trim().toLowerCase() : '';
+      matchesKitGroup = ids.includes(target) || names.includes(target) || (grpName && names.includes(grpName));
     }
-    const dPaths = [];
-    const sPaths = [];
-    for (const f of geoData.features) {
-      const d = pathGenerator(f);
-      if (!d) continue;
-      if (f.properties?.district && f.properties.district.trim()) {
-        const sName = f.properties?.st_nm || '';
-        const dName = f.properties?.district || '';
-        dPaths.push({ d, sName, dName, cleanState: clean(sName) });
-      } else {
-        sPaths.push({ d });
-      }
-    }
-    return { districtPaths: dPaths, stateBoundaryPaths: sPaths };
-  }, [geoData, pathGenerator]);
 
-  // Distinct Filter Lists (100% Dynamic from Live MongoDB Masters & Loaded Audiences)
+    const matchesWarehouse =
+      selectedWarehouse === 'ALL' ||
+      (item.warehouse || '').toLowerCase().includes(selectedWarehouse.toLowerCase());
+
+    return matchesSearch && matchesCategory && matchesSubtype && matchesKitGroup && matchesWarehouse;
+  }, [search, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedWarehouse, groupsCatalog]);
+
+  const nonGeoAudiences = useMemo(
+    () => audiences.filter(matchesNonGeoFilters),
+    [audiences, matchesNonGeoFilters]
+  );
+
+  // Distinct Filter Dropdown Lists (Dynamic from Live Masters & Loaded Audiences)
   const availableStates = useMemo(() => {
     const set = new Set();
-    liveStates.forEach(s => { if (s.name) set.add(s.name); });
-    audiences.forEach(a => { if (a.state) set.add(a.state); });
+    liveStates.forEach((s) => { if (s.name) set.add(s.name); });
+    audiences.forEach((a) => { if (a.state && !IGNORED_STATES.has(clean(a.state))) set.add(a.state); });
     return Array.from(set).sort();
   }, [liveStates, audiences]);
 
-  const availableStatesSet = useMemo(() => new Set(availableStates.map(clean)), [availableStates]);
-
   const availableClusters = useMemo(() => {
     const set = new Set();
-    liveClusters.forEach(c => {
+    const stTarget = selectedState !== 'ALL' ? clean(selectedState) : '';
+    liveClusters.forEach((c) => {
+      if (stTarget && clean(c.state_name) !== stTarget) return;
       const name = c.cluster_name || c.name;
       if (name) set.add(name);
     });
-    audiences.forEach(a => { if (a.cluster) set.add(a.cluster); });
+    audiences.forEach((a) => {
+      if (stTarget && clean(a.state) !== stTarget) return;
+      if (a.cluster && !IGNORED_CLUSTERS.has(clean(a.cluster))) set.add(a.cluster);
+    });
     return Array.from(set).sort();
-  }, [liveClusters, audiences]);
+  }, [liveClusters, audiences, selectedState]);
+
+  const availableDistricts = useMemo(() => {
+    const set = new Set();
+    const stTarget = selectedState !== 'ALL' ? clean(selectedState) : '';
+    const clTarget = selectedCluster !== 'ALL' ? clean(selectedCluster) : '';
+    audiences.forEach((a) => {
+      if (stTarget && clean(a.state) !== stTarget) return;
+      if (clTarget && clean(a.cluster) !== clTarget) return;
+      if (a.district) set.add(a.district);
+    });
+    return Array.from(set).sort();
+  }, [audiences, selectedState, selectedCluster]);
 
   const availableWarehouses = useMemo(() => {
     const set = new Set();
-    liveWarehouses.forEach(w => {
+    liveWarehouses.forEach((w) => {
       const code = w.warehouse_code || w.code || w.name;
       if (code) set.add(code);
     });
-    audiences.forEach(a => { if (a.warehouse) set.add(a.warehouse); });
+    audiences.forEach((a) => { if (a.warehouse) set.add(a.warehouse); });
     return Array.from(set).sort();
   }, [liveWarehouses, audiences]);
 
-  // Handle clicking a state or district on map
-  const handleStateClick = (stateName) => {
-    if (!stateName) return;
-    if ((selectedState || '').toLowerCase() === stateName.toLowerCase()) {
-      setSelectedState('ALL');
-      setSelectedCluster('ALL');
-    } else {
-      setSelectedState(stateName);
-      setSelectedCluster('ALL');
+  // Exact geo filter matcher (also supports synthetic Unassigned / Unspecified buckets)
+  const matchesTerritory = useCallback((item, stFilter, clFilter, distFilter) => {
+    if (stFilter && stFilter !== 'ALL') {
+      const itemSt = clean(item.state);
+      const targetSt = clean(stFilter);
+      if (itemSt !== targetSt && !itemSt.includes(targetSt) && !targetSt.includes(itemSt)) return false;
     }
-  };
-
-  // Handle clicking a cluster pin or pill
-  const handleClusterClick = (clusterName, clusterState) => {
-    if (!clusterName) return;
-    if ((selectedCluster || '').toLowerCase() === clusterName.toLowerCase()) {
-      setSelectedCluster('ALL');
-      setSelectedState('ALL');
-    } else {
-      setSelectedCluster(clusterName);
-      setSelectedState('ALL'); // Reset state so cluster is the focused target
-    }
-  };
-
-  // Filtered audience table data with intelligent location matching
-  const filteredAudiences = useMemo(() => {
-    return audiences.filter(item => {
-      // Classification check
-      const computedType = item.type || classifyEpc(item);
-
-      const matchesSearch =
-        !search.trim() ||
-        (item.name || '').toLowerCase().includes(search.toLowerCase()) ||
-        (item.contactPerson || '').toLowerCase().includes(search.toLowerCase()) ||
-        (item.phone || '').includes(search) ||
-        (item.email || '').toLowerCase().includes(search.toLowerCase()) ||
-        (item.gstin || '').toLowerCase().includes(search.toLowerCase());
-
-      const matchesGroup =
-        selectedGroup === 'ALL' ||
-        (selectedGroup === 'Buyer EPC' && computedType === 'Buyer EPC') ||
-        (selectedGroup === 'Verified EPC' && computedType === 'Verified EPC') ||
-        (selectedGroup === 'Registered EPC' && computedType === 'Registered EPC');
-
-      const matchesSubtype =
-        selectedEpcSubtype === 'ALL' ||
-        (item.epc_subtype || '').toLowerCase().trim() === selectedEpcSubtype.toLowerCase().trim();
-
-      // Intelligent location matching based on user clicks
-      let matchesLocation = true;
-      if (selectedCluster !== 'ALL') {
-        const itemCluster = (item.cluster || '').toLowerCase();
-        const targetCluster = selectedCluster.toLowerCase();
-        matchesLocation = itemCluster.includes(targetCluster) || targetCluster.includes(itemCluster);
-      } else if (selectedState !== 'ALL') {
-        const itemState = (item.state || '').toLowerCase();
-        const targetState = selectedState.toLowerCase();
-        matchesLocation = itemState === targetState || itemState.includes(targetState) || targetState.includes(itemState);
+    if (clFilter && clFilter !== 'ALL') {
+      const isUnmappedFilter = clFilter === 'Unassigned / Missing District' || IGNORED_CLUSTERS.has(clean(clFilter));
+      if (isUnmappedFilter) {
+        if (!IGNORED_CLUSTERS.has(clean(item.cluster))) return false;
+      } else {
+        const itemCl = clean(item.cluster);
+        const targetCl = clean(clFilter);
+        if (itemCl !== targetCl && !itemCl.includes(targetCl) && !targetCl.includes(itemCl)) return false;
       }
+    }
+    if (distFilter && distFilter !== 'ALL') {
+      if (distFilter === 'Unspecified / Missing District') {
+        if (String(item.district || '').trim()) return false;
+      } else {
+        const itemDist = cleanDist(item.district);
+        const targetDist = cleanDist(distFilter);
+        if (itemDist !== targetDist) return false;
+      }
+    }
+    return true;
+  }, []);
 
-      const matchesWarehouse = selectedWarehouse === 'ALL' || (item.warehouse || '').toLowerCase().includes(selectedWarehouse.toLowerCase());
-
-      return matchesSearch && matchesGroup && matchesSubtype && matchesLocation && matchesWarehouse;
-    });
-  }, [audiences, search, selectedGroup, selectedEpcSubtype, selectedState, selectedCluster, selectedWarehouse]);
+  // Filtered audience table data (full-width contacts table below map)
+  const filteredAudiences = useMemo(
+    () => nonGeoAudiences.filter((item) => matchesTerritory(item, selectedState, selectedCluster, selectedDistrict)),
+    [nonGeoAudiences, matchesTerritory, selectedState, selectedCluster, selectedDistrict]
+  );
 
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
+  }, [search, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedState, selectedCluster, selectedDistrict, selectedWarehouse]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAudiences.length / PAGE_SIZE));
   const paginatedAudiences = useMemo(() => {
@@ -421,152 +364,256 @@ export default function AudienceManagementPage() {
     return filteredAudiences.slice(start, start + PAGE_SIZE);
   }, [filteredAudiences, currentPage]);
 
-  // Pre-index hover stats by state & district in O(n) once so map hover is O(1)
-  const { stateHoverStats, districtHoverStats } = useMemo(() => {
+  // State-wise, Cluster-wise, and District-wise drill-down counts & map polygons
+  const { audienceStateCounts, audienceClusterCounts, audienceDistrictCounts, audienceMapDistrictsData } = useMemo(() => {
     const sMap = new Map();
-    const dMap = new Map();
-    const bump = (map, key, type, orders) => {
-      if (!key) return;
-      let entry = map.get(key);
-      if (!entry) {
-        entry = { buyer_epcs: 0, verified_epcs: 0, registered_epcs: 0, total_epcs: 0, total_orders: 0 };
-        map.set(key, entry);
+    const cMap = new Map();
+    const dCountMap = new Map();
+    const dPolyMap = new Map();
+    const clusterByName = new Map();
+
+    // Seed active clusters' member districts so territory polygons render accurately
+    (liveClusters || []).forEach((cl) => {
+      const cName = String(cl.cluster_name || cl.name || '').trim();
+      const stName = String(cl.state_name || '').trim();
+      if (cName) clusterByName.set(clean(cName), cl);
+      if (cl.cluster_code) clusterByName.set(clean(cl.cluster_code), cl);
+      (cl.district_names || []).forEach((dnRaw) => {
+        const dn = String(dnRaw || '').trim();
+        if (!dn) return;
+        const key = `${clean(stName)}__${clean(dn)}`;
+        if (!dPolyMap.has(key)) {
+          dPolyMap.set(key, {
+            name: dn,
+            district_name: dn,
+            state_name: stName,
+            cluster_id: cl._id || cName,
+            cluster_name: cName,
+            cluster_code: cl.cluster_code || '',
+            cluster_color: cl.color_code || '',
+            status: 'available',
+            epc_count: 0
+          });
+        }
+      });
+    });
+
+    for (const item of nonGeoAudiences) {
+      const stName = String(item.state || '').trim();
+      const cName = String(item.cluster || '').trim();
+      const dName = String(item.district || '').trim();
+      const computedType = item.type || classifyEpc(item);
+      const isIgnoredState = IGNORED_STATES.has(clean(stName));
+      const isIgnoredCluster = IGNORED_CLUSTERS.has(clean(cName));
+
+      if (!isIgnoredState) {
+        const sKey = clean(stName);
+        if (!sMap.has(sKey)) {
+          sMap.set(sKey, { name: stName, unique_leads: 0, count: 0, buyer_epcs: 0, verified_epcs: 0, registered_epcs: 0 });
+        }
+        const stRow = sMap.get(sKey);
+        stRow.unique_leads += 1;
+        stRow.count += 1;
+        if (computedType === 'Buyer EPC') stRow.buyer_epcs += 1;
+        else if (computedType === 'Verified EPC') stRow.verified_epcs += 1;
+        else stRow.registered_epcs += 1;
       }
-      entry.total_epcs++;
-      entry.total_orders += orders;
-      if (type === 'Buyer EPC') entry.buyer_epcs++;
-      else if (type === 'Verified EPC') entry.verified_epcs++;
-      else entry.registered_epcs++;
+
+      if (!isIgnoredCluster) {
+        const cKey = `${clean(stName)}__${clean(cName)}`;
+        if (!cMap.has(cKey)) {
+          cMap.set(cKey, {
+            name: cName,
+            cluster_name: cName,
+            cluster_code: item.cluster_code || clusterByName.get(clean(cName))?.cluster_code || '',
+            state_name: isIgnoredState ? '' : stName,
+            is_unmapped: false,
+            unique_leads: 0,
+            count: 0
+          });
+        }
+        const cRow = cMap.get(cKey);
+        cRow.unique_leads += 1;
+        cRow.count += 1;
+      } else if (!isIgnoredState) {
+        // Track unmapped / missing-district EPCs transparently so SUM(clusters) === State Total
+        const cKey = `${clean(stName)}__unmapped`;
+        if (!cMap.has(cKey)) {
+          cMap.set(cKey, {
+            name: 'Unassigned / Missing District',
+            cluster_name: 'Unassigned / Missing District',
+            cluster_code: 'UNMAPPED',
+            state_name: stName,
+            is_unmapped: true,
+            unique_leads: 0,
+            count: 0
+          });
+        }
+        const cRow = cMap.get(cKey);
+        cRow.unique_leads += 1;
+        cRow.count += 1;
+      }
+
+      if (!isIgnoredState) {
+        const effDist = dName || 'Unspecified / Missing District';
+        const dk = `${clean(stName)}__${dName ? cleanDist(dName) : 'unspecified'}`;
+        if (!dCountMap.has(dk)) {
+          dCountMap.set(dk, {
+            name: effDist,
+            district_name: effDist,
+            state_name: stName,
+            cluster_name: isIgnoredCluster ? 'Unassigned / Missing District' : cName,
+            is_unspecified: !dName,
+            unique_leads: 0,
+            count: 0
+          });
+        }
+        const dRow = dCountMap.get(dk);
+        dRow.unique_leads += 1;
+        dRow.count += 1;
+
+        if (dName) {
+          const existingPoly = dPolyMap.get(`${clean(stName)}__${cleanDist(dName)}`) || dPolyMap.get(`${clean(stName)}__${clean(dName)}`);
+          const clMeta = !isIgnoredCluster ? clusterByName.get(clean(cName)) : null;
+          if (existingPoly) {
+            existingPoly.epc_count = Number(existingPoly.epc_count || 0) + 1;
+            if (!existingPoly.cluster_name && !isIgnoredCluster) existingPoly.cluster_name = cName;
+          } else {
+            dPolyMap.set(`${clean(stName)}__${cleanDist(dName)}`, {
+              name: dName,
+              district_name: dName,
+              state_name: stName,
+              cluster_id: clMeta?._id || (!isIgnoredCluster ? cName : ''),
+              cluster_name: !isIgnoredCluster ? cName : (clMeta?.cluster_name || ''),
+              cluster_code: item.cluster_code || clMeta?.cluster_code || '',
+              cluster_color: clMeta?.color_code || '',
+              status: 'available',
+              epc_count: 1
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      // Keep map & drill-down counts sorted so real clusters/districts appear first
+      audienceStateCounts: Array.from(sMap.values()).sort((a, b) => b.count - a.count),
+      audienceClusterCounts: Array.from(cMap.values()).sort((a, b) => {
+        if (Boolean(a.is_unmapped) !== Boolean(b.is_unmapped)) return a.is_unmapped ? 1 : -1;
+        return b.count - a.count;
+      }),
+      audienceDistrictCounts: Array.from(dCountMap.values()).sort((a, b) => {
+        if (Boolean(a.is_unspecified) !== Boolean(b.is_unspecified)) return a.is_unspecified ? 1 : -1;
+        return b.count - a.count;
+      }),
+      audienceMapDistrictsData: Array.from(dPolyMap.values())
     };
-    for (const a of audiences) {
-      const type = a.type || classifyEpc(a);
-      const orders = Number(a.lifetimeOrders) || 0;
-      bump(sMap, clean(a.state), type, orders);
-      bump(dMap, clean(a.district), type, orders);
-    }
-    return { stateHoverStats: sMap, districtHoverStats: dMap };
-  }, [audiences]);
+  }, [nonGeoAudiences, liveClusters]);
 
-  // Aggregated Cluster Map Metrics
-  const clusterMapPoints = useMemo(() => {
-    const clusterMap = new Map();
-    for (const item of audiences) {
-      const cName = item.cluster || 'Other Cluster';
-      const cType = item.type || classifyEpc(item);
-      if (!clusterMap.has(cName)) {
-        const coords = CLUSTER_COORDINATES[cName] || (STATE_CENTERS[clean(item.state)] || [77.0, 20.0]);
-        clusterMap.set(cName, {
-          name: cName,
-          state: item.state || 'Maharashtra',
-          warehouse: item.warehouse || 'Central Depot',
-          buyer_epcs: 0,
-          verified_epcs: 0,
-          registered_epcs: 0,
-          total_epcs: 0,
-          total_orders: 0,
-          coords
-        });
-      }
-      const cObj = clusterMap.get(cName);
-      cObj.total_epcs++;
-      cObj.total_orders += Number(item.lifetimeOrders) || 0;
-      if (cType === 'Buyer EPC') cObj.buyer_epcs++;
-      else if (cType === 'Verified EPC') cObj.verified_epcs++;
-      else cObj.registered_epcs++;
-    }
+  // Visible Clusters & Districts inside Drill-Down Table
+  const visibleClusters = useMemo(() => {
+    if (selectedState === 'ALL') return audienceClusterCounts;
+    const stTok = clean(selectedState);
+    return audienceClusterCounts.filter((c) => clean(c.state_name) === stTok);
+  }, [audienceClusterCounts, selectedState]);
 
-    return Array.from(clusterMap.values()).map(c => {
-      let dominant = 'Registered EPC';
-      if (c.buyer_epcs >= c.verified_epcs && c.buyer_epcs >= c.registered_epcs) dominant = 'Buyer EPC';
-      else if (c.verified_epcs >= c.registered_epcs) dominant = 'Verified EPC';
-      return {
-        ...c,
-        dominant_type: dominant
-      };
+  const visibleDistricts = useMemo(() => {
+    const stTok = selectedState !== 'ALL' ? clean(selectedState) : '';
+    const clTok = selectedCluster !== 'ALL' ? clean(selectedCluster) : '';
+    return audienceDistrictCounts.filter((d) => {
+      const okSt = !stTok || clean(d.state_name) === stTok;
+      const okCl = !clTok || clean(d.cluster_name) === clTok;
+      return okSt && okCl;
     });
-  }, [audiences]);
+  }, [audienceDistrictCounts, selectedState, selectedCluster]);
 
-  // Map Mouse Handlers
-  const handleMapMouseDown = (e) => {
-    if (e.button !== 0) return;
-    setIsDragging(true);
-    setHoveredArea(null);
-    setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+  // Open Territory EPC Details Modal
+  const openTerritoryDetailsModal = ({ stateName = 'ALL', clusterName = 'ALL', districtName = 'ALL', label = 'All India' } = {}) => {
+    setDetailsModal({
+      open: true,
+      title: label || [stateName !== 'ALL' ? stateName : null, clusterName !== 'ALL' ? clusterName : null, districtName !== 'ALL' ? districtName : null].filter(Boolean).join(' / ') || 'All India',
+      stateName,
+      clusterName,
+      districtName,
+      search: ''
+    });
   };
 
-  const handleMapMouseMove = (e) => {
-    if (isDragging) {
-      setHoveredArea(null);
-      setPan({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
+  // Filtered rows inside Details Modal
+  const modalMatchingRows = useMemo(() => {
+    if (!detailsModal.open) return [];
+    const q = detailsModal.search.trim().toLowerCase();
+    return nonGeoAudiences.filter((item) => {
+      if (!matchesTerritory(item, detailsModal.stateName, detailsModal.clusterName, detailsModal.districtName)) return false;
+      if (!q) return true;
+      return (
+        (item.name || '').toLowerCase().includes(q) ||
+        (item.contactPerson || '').toLowerCase().includes(q) ||
+        (item.phone || '').includes(q) ||
+        (item.email || '').toLowerCase().includes(q) ||
+        (item.gstin || '').toLowerCase().includes(q) ||
+        (item.district || '').toLowerCase().includes(q)
+      );
+    });
+  }, [detailsModal, nonGeoAudiences, matchesTerritory]);
+
+  // Jump straight to EPC Marketing Campaign Wizard pre-filled with exact State/Cluster/District & EPC Category/Group
+  const handleRunCampaign = ({ stateName = '', clusterName = '', districtName = '' } = {}) => {
+    const params = new URLSearchParams({ from_territory: '1' });
+    const st = stateName && stateName !== 'ALL' ? stateName : (selectedState !== 'ALL' ? selectedState : '');
+    const cl = clusterName && clusterName !== 'ALL' ? clusterName : (selectedCluster !== 'ALL' ? selectedCluster : '');
+    const dt = districtName && districtName !== 'ALL' ? districtName : (selectedDistrict !== 'ALL' ? selectedDistrict : '');
+    if (st) params.set('state_name', st);
+    if (cl) params.set('cluster_name', cl);
+    if (dt) params.set('district_name', dt);
+    if (selectedGroup !== 'ALL') params.set('epc_type', selectedGroup);
+    if (selectedKitGroup !== 'ALL') {
+      const grpObj = groupsCatalog.find((g) => String(g._id || g.id) === String(selectedKitGroup) || g.name === selectedKitGroup);
+      params.set('group', grpObj?.name || selectedKitGroup);
     }
-    if (mapContainerRef.current && tooltipRef.current) {
-      const rect = mapContainerRef.current.getBoundingClientRect();
-      const tx = Math.min(Math.max(e.clientX - rect.left - 112, 10), mapWidth - 235);
-      const ty = Math.max(e.clientY - rect.top - 130, 10);
-      tooltipRef.current.style.left = `${tx}px`;
-      tooltipRef.current.style.top = `${ty}px`;
-    }
+    navigate(`/marketing-panel/create-campaign?${params.toString()}`);
   };
 
-  const handleMapMouseUp = () => setIsDragging(false);
+  // CSV Download for Territory Details Modal
+  const handleDownloadModalCsv = () => {
+    if (!modalMatchingRows.length) return;
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Company Name', 'Contact Person', 'Phone', 'Email', 'Category', 'GSTIN', 'Lifetime Orders', 'State', 'Cluster', 'District', 'Warehouse'];
+    const lines = [
+      headers.join(','),
+      ...modalMatchingRows.map((r) => [
+        esc(r.name),
+        esc(r.contactPerson),
+        esc(r.phone),
+        esc(r.email),
+        esc(r.type || classifyEpc(r)),
+        esc(r.gstin || ''),
+        esc(r.lifetimeOrders || 0),
+        esc(r.state || ''),
+        esc(r.cluster || ''),
+        esc(r.district || ''),
+        esc(r.warehouse || '')
+      ].join(','))
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `epc_audience_${clean(detailsModal.title) || 'all_india'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
-  // O(1) Dynamic Hover Handler for any District or State polygon on the map
-  const handleHoverDistrict = useCallback((sName, dName) => {
-    if (isDragging) return;
-    if (!sName && !dName) {
-      setHoveredArea(null);
-      return;
-    }
-
-    const cleanS = clean(sName);
-    const cleanD = clean(dName);
-    const matched = (cleanD && districtHoverStats.get(cleanD)) || (cleanS && stateHoverStats.get(cleanS)) || null;
-
-    const title = dName ? `${dName}` : sName;
-    const subtitle = dName && sName && dName !== sName ? sName : (matched ? 'Active Solar Hub' : 'No Active EPCs');
-
-    if (matched && matched.total_epcs > 0) {
-      setHoveredArea({
-        title,
-        subtitle,
-        buyer_epcs: matched.buyer_epcs,
-        verified_epcs: matched.verified_epcs,
-        registered_epcs: matched.registered_epcs,
-        total_epcs: matched.total_epcs,
-        total_orders: matched.total_orders,
-        hasData: true
-      });
-    } else {
-      setHoveredArea({
-        title,
-        subtitle: `${sName || 'Territory'}`,
-        buyer_epcs: 0,
-        verified_epcs: 0,
-        registered_epcs: 0,
-        total_epcs: 0,
-        total_orders: 0,
-        hasData: false
-      });
-    }
-  }, [isDragging, districtHoverStats, stateHoverStats]);
-
-  // Dynamic Hover Handler for Cluster Pin markers
-  const handleHoverCluster = (cluster) => {
-    if (isDragging) return;
-    if (!cluster) {
-      setHoveredArea(null);
-      return;
-    }
-    setHoveredArea({
-      title: cluster.name,
-      subtitle: cluster.state,
-      buyer_epcs: cluster.buyer_epcs,
-      verified_epcs: cluster.verified_epcs,
-      registered_epcs: cluster.registered_epcs,
-      total_epcs: cluster.total_epcs,
-      total_orders: cluster.total_orders,
-      hasData: true
-    });
+  const resetAllFilters = () => {
+    setSelectedState('ALL');
+    setSelectedCluster('ALL');
+    setSelectedDistrict('ALL');
+    setSelectedGroup('ALL');
+    setSelectedEpcSubtype('ALL');
+    setSelectedKitGroup('ALL');
+    setSelectedWarehouse('ALL');
+    setSearch('');
+    setMapTerritoryTab('states');
   };
 
   // Dynamic BDE-Style Bulk Import Submit Handler
@@ -614,24 +661,43 @@ export default function AudienceManagementPage() {
     };
   };
 
+  const hasActiveFilter =
+    selectedState !== 'ALL' ||
+    selectedCluster !== 'ALL' ||
+    selectedDistrict !== 'ALL' ||
+    selectedGroup !== 'ALL' ||
+    selectedEpcSubtype !== 'ALL' ||
+    selectedKitGroup !== 'ALL' ||
+    selectedWarehouse !== 'ALL' ||
+    Boolean(search.trim());
+
   return (
-    <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full">
+    <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full pb-12">
 
       {/* ── Top Header ── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-bold uppercase tracking-wider mb-2">
             <FaUsers className="w-3.5 h-3.5" />
-            <span>Audience & Contact Hub • Centralized CRM Sync</span>
+            <span>Audience &amp; Contact Hub • Territory Drill-Down &amp; CRM Sync</span>
           </div>
-          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">Contact & Audience Management</h1>
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">Contact &amp; Audience Management</h1>
           <p className="text-sm text-slate-500">
-            Segment, deduplicate and manage verified EPC partners, solar dealers, and target lead lists across India.
+            Drill down State → Cluster → District across verified, registered &amp; buyer EPC partners, inspect details, and launch targeted campaigns.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <button
+            type="button"
+            onClick={() => handleRunCampaign()}
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors shadow-sm"
+          >
+            <FaBullhorn />
+            <span>Run Campaign</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setShowImportModal(true)}
             className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors shadow-sm"
           >
@@ -651,7 +717,7 @@ export default function AudienceManagementPage() {
       )}
 
       {/* ── Metric Cards ── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Total EPC Database</span>
@@ -674,18 +740,16 @@ export default function AudienceManagementPage() {
           <span className="text-[11px] text-emerald-600 font-semibold">Strict Deduplication Applied</span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-emerald-500/30 dark:border-emerald-500/30 shadow-xs bg-emerald-50/20 dark:bg-emerald-950/20">
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-emerald-500/30 shadow-xs bg-emerald-50/20 dark:bg-emerald-950/20">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">Buyer EPCs</span>
-            <div className="w-7 h-7 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs font-bold">
-              ✓
-            </div>
+            <div className="w-7 h-7 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs font-bold">✓</div>
           </div>
           <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300">{stats.buyer_epcs.toLocaleString('en-IN')}</div>
           <span className="text-[11px] text-emerald-600 font-semibold">Placed at least 1 order</span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-blue-500/30 dark:border-blue-500/30 shadow-xs bg-blue-50/20 dark:bg-blue-950/20">
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-blue-500/30 shadow-xs bg-blue-50/20 dark:bg-blue-950/20">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-blue-700 dark:text-blue-400 uppercase tracking-wider">Verified EPCs</span>
             <div className="w-7 h-7 rounded-lg bg-blue-500 text-white flex items-center justify-center text-xs font-bold">
@@ -696,12 +760,10 @@ export default function AudienceManagementPage() {
           <span className="text-[11px] text-blue-600 font-semibold">GSTIN verified • 0 Orders</span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-amber-500/30 dark:border-amber-500/30 shadow-xs bg-amber-50/20 dark:bg-amber-950/20">
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-amber-500/30 shadow-xs bg-amber-50/20 dark:bg-amber-950/20">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider">Registered EPCs</span>
-            <div className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center text-xs font-bold">
-              !
-            </div>
+            <div className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center text-xs font-bold">!</div>
           </div>
           <div className="text-2xl font-black text-amber-700 dark:text-amber-300">{stats.registered_epcs.toLocaleString('en-IN')}</div>
           <span className="text-[11px] text-amber-600 font-semibold">Awaiting GSTIN verification</span>
@@ -714,8 +776,10 @@ export default function AudienceManagementPage() {
               <FaMapMarkerAlt />
             </div>
           </div>
-          <div className="text-2xl font-black text-indigo-600">{clusterMapPoints.length}</div>
-          <span className="text-[11px] text-slate-500">Across {availableStates.length} Indian States</span>
+          <div className="text-2xl font-black text-indigo-600">
+            {audienceClusterCounts.filter((c) => !c.is_unmapped).length}
+          </div>
+          <span className="text-[11px] text-slate-500">Across {audienceStateCounts.length} Indian States</span>
         </div>
       </div>
 
@@ -723,772 +787,996 @@ export default function AudienceManagementPage() {
       <div className="p-4 rounded-xl bg-gradient-to-r from-blue-900/10 via-indigo-900/10 to-transparent border border-blue-200 dark:border-blue-900/50 flex items-start gap-3">
         <FaShieldAlt className="text-blue-600 dark:text-blue-400 text-lg shrink-0 mt-0.5" />
         <div className="text-xs text-slate-600 dark:text-slate-300">
-          <strong className="text-blue-600 dark:text-blue-400 font-bold">SolarKits Universal Lead & EPC Sync Active:</strong> All leads uploaded via Admin Panel or Marketing CSV are connected to the central database. EPCs are classified strictly:
+          <strong className="text-blue-600 dark:text-blue-400 font-bold">SolarKits Universal Lead &amp; EPC Sync Active:</strong> All EPCs are connected to the central database and strictly classified:
           <span className="inline-flex items-center gap-1 mx-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 font-bold">🟢 Buyer EPC (Purchased Kits)</span>
           <span className="inline-flex items-center gap-1 mx-1.5 px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 font-bold">🔵 Verified EPC (GSTIN OK, 0 Orders)</span>
           <span className="inline-flex items-center gap-1 mx-1.5 px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-600 font-bold">🟠 Registered EPC (No GSTIN)</span>.
         </div>
       </div>
 
-      {/* ── MAIN CONTENT: LEFT SIDE INTERACTIVE MAP + RIGHT SIDE AUDIENCE CRM ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* ── Full-Width Search & Filters Bar (Contact & Audience + District & Kit/Custom Groups) ── */}
+      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs space-y-3">
+        <div className="relative w-full">
+          <FaSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search by EPC Company, Contact Name, Mobile, Email or GSTIN..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
 
-        {/* ===================== LEFT SIDE: INTERACTIVE MAP ===================== */}
-        <div className="lg:col-span-5 bg-white dark:bg-slate-800 p-4 rounded-3xl border border-slate-200 dark:border-slate-700/60 shadow-xs flex flex-col space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-extrabold flex items-center gap-2">
-                <FaMapMarkerAlt className="text-indigo-600" />
-                <span>Territory & Cluster EPC Map</span>
-              </h3>
-              <p className="text-[11px] text-slate-500">Live geographic distribution of EPCs & order density</p>
-            </div>
-
-            {/* Color Legend */}
-            <div className="flex items-center gap-2 text-[10px] font-bold">
-              <span className="flex items-center gap-1 text-emerald-600">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> Buyer
-              </span>
-              <span className="flex items-center gap-1 text-blue-600">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-500"></span> Verified
-              </span>
-              <span className="flex items-center gap-1 text-amber-500">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span> Registered
-              </span>
-            </div>
-          </div>
-
-          {/* Map Canvas */}
-          <div
-            ref={mapContainerRef}
-            className="relative w-full h-[480px] bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden select-none cursor-grab active:cursor-grabbing"
-            onMouseDown={handleMapMouseDown}
-            onMouseMove={handleMapMouseMove}
-            onMouseUp={handleMapMouseUp}
-            onMouseLeave={() => { setIsDragging(false); setHoveredArea(null); }}
-            onWheel={(e) => {
-              e.preventDefault();
-              const factor = e.deltaY < 0 ? 1.15 : 0.88;
-              setZoom(prev => Math.min(Math.max(prev * factor, 0.7), 6));
-            }}
-          >
-            {/* Map Controls */}
-            <div className="absolute top-3 right-3 z-10 flex flex-col gap-1 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
-              <button
-                onClick={() => setZoom(prev => Math.min(prev * 1.25, 6))}
-                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-700 dark:text-slate-200 text-xs"
-                title="Zoom In"
-              >
-                <FiZoomIn />
-              </button>
-              <button
-                onClick={() => setZoom(prev => Math.max(prev / 1.25, 0.7))}
-                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-700 dark:text-slate-200 text-xs"
-                title="Zoom Out"
-              >
-                <FiZoomOut />
-              </button>
-              <button
-                onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}
-                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-700 dark:text-slate-200 text-xs"
-                title="Reset Map View"
-              >
-                <FiRefreshCw />
-              </button>
-            </div>
-
-            {/* Selected Filter Indicator Pill */}
-            {selectedCluster !== 'ALL' && (
-              <div className="absolute top-3 left-3 z-10 bg-indigo-600 text-white px-2.5 py-1 rounded-xl shadow-md text-xs font-bold flex items-center gap-1.5">
-                <span>Filtered: {selectedCluster}</span>
-                <button onClick={() => setSelectedCluster('ALL')} className="hover:text-red-200 ml-1">
-                  <FaTimes />
-                </button>
-              </div>
-            )}
-
-            {loadingGeo ? (
-              <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                <div className="w-8 h-8 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
-                <span>Loading Territory Coordinates...</span>
-              </div>
-            ) : (
-              <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} className="w-full h-full block">
-                <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-                  {/* Districts Outline (precomputed paths, O(1) active state lookup) */}
-                  {districtPaths.map((item, i) => {
-                    const isStateActive = availableStatesSet.has(item.cleanState);
-
-                    return (
-                      <path
-                        key={i}
-                        d={item.d}
-                        fill={isStateActive ? '#e0e7ff' : '#f1f5f9'}
-                        fillOpacity={isStateActive ? 0.75 : 0.5}
-                        stroke="#cbd5e1"
-                        strokeWidth={0.4 / zoom}
-                        className="transition-colors hover:fill-indigo-300/60"
-                        onClick={() => handleStateClick(item.sName)}
-                        onMouseEnter={() => handleHoverDistrict(item.sName, item.dName)}
-                        onMouseLeave={() => setHoveredArea(null)}
-                      />
-                    );
-                  })}
-
-                  {/* State Outer Boundaries (precomputed paths) */}
-                  {stateBoundaryPaths.map((s, idx) => (
-                    <path
-                      key={`sb-${idx}`}
-                      d={s.d}
-                      fill="none"
-                      stroke="#475569"
-                      strokeWidth={0.9 / zoom}
-                      className="pointer-events-none"
-                    />
-                  ))}
-
-                  {/* Cluster Area Colored Pins (Boss Requirement) */}
-                  {clusterMapPoints.map((cluster, cIdx) => {
-                    const coords = cluster.coords;
-                    if (!coords || !projection) return null;
-                    const projected = projection(coords);
-                    if (!projected) return null;
-
-                    const [cx, cy] = projected;
-                    const isSelected = selectedCluster.toLowerCase() === cluster.name.toLowerCase();
-
-                    // Pin color based on dominant EPC type
-                    let pinBg = '#f59e0b'; // Amber for Registered
-                    if (cluster.dominant_type === 'Buyer EPC') pinBg = '#10b981'; // Green for Buyer
-                    else if (cluster.dominant_type === 'Verified EPC') pinBg = '#3b82f6'; // Blue for Verified
-
-                    return (
-                      <g
-                        key={`clu-${cIdx}`}
-                        transform={`translate(${cx}, ${cy})`}
-                        className="cursor-pointer"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleClusterClick(cluster.name, cluster.state);
-                        }}
-                        onMouseEnter={() => handleHoverCluster(cluster)}
-                        onMouseLeave={() => setHoveredArea(null)}
-                      >
-                        {/* Pulse Ring for high orders */}
-                        {cluster.total_orders > 0 && (
-                          <circle
-                            r={(12 + Math.min(cluster.total_orders, 15)) / zoom}
-                            fill={pinBg}
-                            fillOpacity={0.25}
-                            className="animate-ping"
-                          />
-                        )}
-
-                        {/* Outer Circle */}
-                        <circle
-                          r={(9 / zoom)}
-                          fill={pinBg}
-                          stroke="#ffffff"
-                          strokeWidth={2 / zoom}
-                          className="shadow-md"
-                        />
-
-                        {/* Inner Dot */}
-                        <circle
-                          r={(4 / zoom)}
-                          fill="#ffffff"
-                        />
-
-                        {/* Cluster Label Badge */}
-                        <text
-                          y={-(12 / zoom)}
-                          textAnchor="middle"
-                          fontSize={9 / zoom}
-                          fontWeight="bold"
-                          fill="#1e293b"
-                          className="select-none pointer-events-none"
-                          style={{ textShadow: '0 1px 2px rgba(255,255,255,0.9)' }}
-                        >
-                          {cluster.name.replace(' Cluster', '').replace(' Central', '')} ({cluster.total_epcs})
-                        </text>
-                      </g>
-                    );
-                  })}
-                </g>
-              </svg>
-            )}
-
-            {/* Floating Dynamic Area Tooltip (positioned via ref to avoid re-renders) */}
-            {hoveredArea && !isDragging && (
-              <div
-                ref={tooltipRef}
-                className="absolute z-20 pointer-events-none bg-slate-900/95 text-white p-2.5 rounded-2xl shadow-2xl border border-slate-700/80 text-xs backdrop-blur-md space-y-1.5 w-56 transition-colors duration-75"
-                style={{ left: '16px', top: '16px' }}
-              >
-                <div className="flex items-center justify-between border-b border-slate-700/80 pb-1">
-                  <span className="font-extrabold text-xs text-indigo-300 truncate">{hoveredArea.title}</span>
-                  <span className="text-[10px] text-slate-400 shrink-0 ml-1">{hoveredArea.subtitle}</span>
-                </div>
-
-                {hoveredArea.hasData ? (
-                  <>
-                    <div className="grid grid-cols-3 gap-1 text-[10px] py-0.5">
-                      <div className="bg-emerald-950/60 p-1 rounded-lg border border-emerald-500/30 text-center">
-                        <span className="block text-slate-400 text-[9px]">Buyer</span>
-                        <strong className="text-emerald-400 text-xs">{hoveredArea.buyer_epcs}</strong>
-                      </div>
-                      <div className="bg-blue-950/60 p-1 rounded-lg border border-blue-500/30 text-center">
-                        <span className="block text-slate-400 text-[9px]">Verified</span>
-                        <strong className="text-blue-400 text-xs">{hoveredArea.verified_epcs}</strong>
-                      </div>
-                      <div className="bg-amber-950/60 p-1 rounded-lg border border-amber-500/30 text-center">
-                        <span className="block text-slate-400 text-[9px]">Registered</span>
-                        <strong className="text-amber-400 text-xs">{hoveredArea.registered_epcs}</strong>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800">
-                      <span className="text-slate-300">Total Kits Ordered:</span>
-                      <strong className="text-emerald-400 font-bold">{hoveredArea.total_orders} Kits</strong>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-300">Conversion Rate:</span>
-                      <strong className="text-indigo-400 font-bold">
-                        {hoveredArea.total_epcs > 0 ? ((hoveredArea.buyer_epcs / hoveredArea.total_epcs) * 100).toFixed(1) : 0}%
-                      </strong>
-                    </div>
-                  </>
-                ) : (
-                  <div className="py-1 text-center text-slate-400 text-[11px]">
-                    <span className="inline-block px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-semibold mb-1">
-                      0 Active EPCs
-                    </span>
-                    <p className="text-[10px] text-slate-500">No registered or buyer EPCs in this territory.</p>
-                  </div>
-                )}
-
-                <div className="text-[9.5px] text-indigo-400 text-center pt-0.5 font-medium border-t border-slate-800/80">
-                  Click area to filter table
-                </div>
-              </div>
-            )}
-
-            {/* Bottom Controls Hint */}
-            <div className="absolute bottom-2 left-3 right-3 z-10 flex items-center justify-between text-[10px] text-slate-500 bg-white/85 dark:bg-slate-800/85 backdrop-blur-xs px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
-              <span>💡 Color pins define EPC Types: Green = Buyer, Blue = Verified, Amber = Registered</span>
-              <span className="font-semibold text-indigo-600">Drag to Pan • Scroll to Zoom</span>
-            </div>
-          </div>
-
-          {/* Quick Cluster Selector Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-            <button
-              onClick={() => {
-                setSelectedCluster('ALL');
-                setSelectedState('ALL');
-              }}
-              className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors ${selectedCluster === 'ALL'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 hover:bg-slate-200'
-                }`}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 text-xs">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">EPC Category</label>
+            <select
+              value={selectedGroup}
+              onChange={(e) => setSelectedGroup(e.target.value)}
+              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
             >
-              All Clusters ({clusterMapPoints.length})
+              <option value="ALL">All Categories</option>
+              <option value="Buyer EPC">🟢 Buyer EPCs (Ordered)</option>
+              <option value="Verified EPC">🔵 Verified EPCs (GSTIN OK)</option>
+              <option value="Registered EPC">🟠 Registered EPCs (No GST)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">EPC Type (Sub-Filter)</label>
+            <select
+              value={selectedEpcSubtype}
+              onChange={(e) => setSelectedEpcSubtype(e.target.value)}
+              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+            >
+              <option value="ALL">All EPC Types</option>
+              {epcTypesCatalog.map((et) => (
+                <option key={et._id || et.id || et.name} value={et.name}>{et.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">Kit / Custom Groups</label>
+            <select
+              value={selectedKitGroup}
+              onChange={(e) => setSelectedKitGroup(e.target.value)}
+              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold text-indigo-700 dark:text-indigo-300"
+            >
+              <option value="ALL">All Kit / Custom Groups</option>
+              {groupsCatalog.map((g) => (
+                <option key={g._id || g.id || g.name} value={g._id || g.name}>{g.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">State / Territory</label>
+            <select
+              value={selectedState}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedState(val);
+                setSelectedCluster('ALL');
+                setSelectedDistrict('ALL');
+                setMapTerritoryTab(val !== 'ALL' ? 'clusters' : 'states');
+              }}
+              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+            >
+              <option value="ALL">All States</option>
+              {availableStates.map((st) => (
+                <option key={st} value={st}>{st}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">Cluster / Region</label>
+            <select
+              value={selectedCluster}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedCluster(val);
+                setSelectedDistrict('ALL');
+                if (val !== 'ALL') setMapTerritoryTab('districts');
+              }}
+              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+            >
+              <option value="ALL">All Clusters</option>
+              {availableClusters.map((cl) => (
+                <option key={cl} value={cl}>{cl}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">District / City</label>
+            <select
+              value={selectedDistrict}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedDistrict(val);
+                if (val !== 'ALL') setMapTerritoryTab('districts');
+              }}
+              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+            >
+              <option value="ALL">All Districts</option>
+              {availableDistricts.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">Depot / Warehouse</label>
+            <select
+              value={selectedWarehouse}
+              onChange={(e) => setSelectedWarehouse(e.target.value)}
+              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+            >
+              <option value="ALL">All Warehouses</option>
+              {availableWarehouses.map((wh) => (
+                <option key={wh} value={wh}>{wh}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Banners */}
+      {errorMessage && (
+        <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-semibold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2"><FaExclamationTriangle /> {errorMessage}</span>
+          <button onClick={() => setErrorMessage(null)} className="cursor-pointer"><FaTimes /></button>
+        </div>
+      )}
+      {actionBanner && (
+        <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 font-semibold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2"><FaCheckCircle /> {actionBanner}</span>
+          <button onClick={() => setActionBanner(null)} className="cursor-pointer"><FaTimes /></button>
+        </div>
+      )}
+
+      {/* ── TERRITORY DRILL-DOWN TABLE + INDIA MAP (Transferred from Central Lead Database) ── */}
+      <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs space-y-3">
+        {/* Breadcrumb & Tab Controls */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
+          <div className="flex items-center flex-wrap gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedState('ALL');
+                setSelectedCluster('ALL');
+                setSelectedDistrict('ALL');
+                setMapTerritoryTab('states');
+              }}
+              className={`font-bold px-2.5 py-1 rounded-lg cursor-pointer ${
+                selectedState === 'ALL'
+                  ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300'
+                  : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              All India ({nonGeoAudiences.length.toLocaleString('en-IN')})
             </button>
-            {clusterMapPoints.map(c => (
+            {selectedState !== 'ALL' && (
+              <>
+                <span className="text-slate-400">/</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCluster('ALL');
+                    setSelectedDistrict('ALL');
+                    setMapTerritoryTab('clusters');
+                  }}
+                  className="font-bold px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 cursor-pointer"
+                >
+                  {selectedState}
+                </button>
+              </>
+            )}
+            {selectedCluster !== 'ALL' && (
+              <>
+                <span className="text-slate-400">/</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDistrict('ALL');
+                    setMapTerritoryTab('districts');
+                  }}
+                  className="font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 cursor-pointer"
+                >
+                  {selectedCluster}
+                </button>
+              </>
+            )}
+            {selectedDistrict !== 'ALL' && (
+              <>
+                <span className="text-slate-400">/</span>
+                <span className="font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                  {selectedDistrict}
+                </span>
+              </>
+            )}
+            {hasActiveFilter && (
               <button
-                key={c.name}
-                onClick={() => handleClusterClick(c.name, c.state)}
-                className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors flex items-center gap-1.5 ${selectedCluster.toLowerCase() === c.name.toLowerCase()
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 hover:bg-slate-200'
-                  }`}
+                type="button"
+                onClick={resetAllFilters}
+                className="ml-2 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
               >
-                <span className={`w-2 h-2 rounded-full ${c.dominant_type === 'Buyer EPC' ? 'bg-emerald-500' : (c.dominant_type === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
-                  }`}></span>
-                <span>{c.name}</span>
-                <span className="opacity-70 text-[10px]">({c.total_epcs})</span>
+                Clear Filters ✕
               </button>
-            ))}
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() =>
+                openTerritoryDetailsModal({
+                  stateName: selectedState,
+                  clusterName: selectedCluster,
+                  districtName: selectedDistrict,
+                  label:
+                    [
+                      selectedState !== 'ALL' ? selectedState : null,
+                      selectedCluster !== 'ALL' ? selectedCluster : null,
+                      selectedDistrict !== 'ALL' ? selectedDistrict : null
+                    ]
+                      .filter(Boolean)
+                      .join(' / ') || 'All India'
+                })
+              }
+              className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer shadow-2xs"
+            >
+              View All EPC Details ({filteredAudiences.length.toLocaleString('en-IN')})
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRunCampaign()}
+              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
+            >
+              <FaBullhorn className="w-3 h-3" /> Run Campaign
+            </button>
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs">
+              <button
+                type="button"
+                onClick={() => setMapTerritoryTab('states')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                  mapTerritoryTab === 'states' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'
+                }`}
+              >
+                States ({audienceStateCounts.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMapTerritoryTab('clusters')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                  mapTerritoryTab === 'clusters' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'
+                }`}
+              >
+                Clusters ({visibleClusters.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMapTerritoryTab('districts')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                  mapTerritoryTab === 'districts' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'
+                }`}
+              >
+                Districts ({visibleDistricts.length})
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* ===================== RIGHT SIDE: FILTERS & AUDIENCE TABLE ===================== */}
-        <div className="lg:col-span-7 space-y-4">
-
-          {/* Filter and Search Bar */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs space-y-3">
-            <div className="relative w-full">
-              <FaSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search by EPC Company, Contact Name, Mobile, Email or GSTIN..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            {/* Filter Dropdowns Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 text-xs">
-
-              {/* Buyer / EPC Type Filter */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1">EPC Category</label>
-                <select
-                  value={selectedGroup}
-                  onChange={(e) => setSelectedGroup(e.target.value)}
-                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium focus:outline-hidden"
-                >
-                  <option value="ALL">All Categories</option>
-                  <option value="Buyer EPC">🟢 Buyer EPCs (Ordered)</option>
-                  <option value="Verified EPC">🔵 Verified EPCs (GSTIN OK)</option>
-                  <option value="Registered EPC">🟠 Registered EPCs (Awaiting GST)</option>
-                </select>
-              </div>
-
-              {/* Dynamic EPC Type Sub-Filter */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1">EPC Type (Sub-Filter)</label>
-                <select
-                  value={selectedEpcSubtype}
-                  onChange={(e) => setSelectedEpcSubtype(e.target.value)}
-                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium focus:outline-hidden"
-                >
-                  <option value="ALL">All EPC Types</option>
-                  {epcTypesCatalog.map((et) => (
-                    <option key={et._id || et.id || et.name} value={et.name}>
-                      {et.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* State Filter */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1">State / Territory</label>
-                <select
-                  value={selectedState}
-                  onChange={(e) => setSelectedState(e.target.value)}
-                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium focus:outline-hidden"
-                >
-                  <option value="ALL">All States</option>
-                  {availableStates.map(st => (
-                    <option key={st} value={st}>{st}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Cluster Filter */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1">Cluster / Region</label>
-                <select
-                  value={selectedCluster}
-                  onChange={(e) => setSelectedCluster(e.target.value)}
-                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium focus:outline-hidden"
-                >
-                  <option value="ALL">All Clusters</option>
-                  {availableClusters.map(cl => (
-                    <option key={cl} value={cl}>{cl}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Warehouse Filter */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1">Depot / Warehouse</label>
-                <select
-                  value={selectedWarehouse}
-                  onChange={(e) => setSelectedWarehouse(e.target.value)}
-                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium focus:outline-hidden"
-                >
-                  <option value="ALL">All Warehouses</option>
-                  {availableWarehouses.map(wh => (
-                    <option key={wh} value={wh}>{wh}</option>
-                  ))}
-                </select>
-              </div>
-
-            </div>
+        {/* 2-Col Drill-Down Table (LEFT) + Interactive India Choropleth Map (RIGHT) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Left: State -> Cluster -> District Drill-Down List */}
+          <div className="lg:col-span-5 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden max-h-[440px] overflow-y-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase font-bold text-slate-500 sticky top-0 z-10">
+                <tr>
+                  <th className="px-3 py-2.5">
+                    {mapTerritoryTab === 'states'
+                      ? 'State (Click for Clusters)'
+                      : mapTerritoryTab === 'clusters'
+                      ? 'Cluster (Click for Districts)'
+                      : 'District (Click to Filter)'}
+                  </th>
+                  <th className="px-3 py-2.5 text-right">EPCs</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                {loading && audiences.length === 0 ? (
+                  <tr>
+                    <td colSpan="2" className="px-3 py-10 text-center text-slate-400">
+                      Loading territory EPC counts...
+                    </td>
+                  </tr>
+                ) : mapTerritoryTab === 'states' ? (
+                  audienceStateCounts.length === 0 ? (
+                    <tr>
+                      <td colSpan="2" className="px-3 py-10 text-center text-slate-400">
+                        No state EPC data found
+                      </td>
+                    </tr>
+                  ) : (
+                    audienceStateCounts.map((st) => (
+                      <tr
+                        key={st.name}
+                        onClick={() => {
+                          setSelectedState(st.name);
+                          setSelectedCluster('ALL');
+                          setSelectedDistrict('ALL');
+                          setMapTerritoryTab('clusters');
+                        }}
+                        className={`cursor-pointer hover:bg-teal-50/60 dark:hover:bg-slate-700/50 ${
+                          clean(selectedState) === clean(st.name) ? 'bg-teal-50 dark:bg-teal-950/30 font-bold' : ''
+                        }`}
+                      >
+                        <td className="px-3 py-2 flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
+                          <FaMapMarkerAlt className="text-teal-600 shrink-0" />
+                          <span className="truncate">{st.name}</span>
+                        </td>
+                        <td className="px-3 py-2 text-right font-bold text-teal-700 dark:text-teal-300">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <span>{st.count.toLocaleString('en-IN')}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openTerritoryDetailsModal({ stateName: st.name, label: st.name });
+                              }}
+                              className="px-2 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold hover:bg-teal-700 cursor-pointer"
+                            >
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              title={`Run campaign in ${st.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRunCampaign({ stateName: st.name });
+                              }}
+                              className="p-1 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white cursor-pointer"
+                            >
+                              <FaBullhorn className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )
+                ) : mapTerritoryTab === 'clusters' ? (
+                  visibleClusters.length === 0 ? (
+                    <tr>
+                      <td colSpan="2" className="px-3 py-10 text-center text-slate-400">
+                        No clusters found for selection
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleClusters.map((cl) => (
+                      <tr
+                        key={`${cl.state_name}-${cl.name}`}
+                        onClick={() => {
+                          if (cl.state_name) setSelectedState(cl.state_name);
+                          setSelectedCluster(cl.name);
+                          setSelectedDistrict('ALL');
+                          setMapTerritoryTab('districts');
+                        }}
+                        className={`cursor-pointer hover:bg-teal-50/60 dark:hover:bg-slate-700/50 ${
+                          clean(selectedCluster) === clean(cl.name) ? 'bg-indigo-50 dark:bg-indigo-950/30 font-bold' : ''
+                        }`}
+                      >
+                        <td className="px-3 py-2">
+                          <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                            <FaLayerGroup className="text-indigo-500 shrink-0" />
+                            <span className="truncate">{cl.name}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {cl.state_name || 'Mapped Cluster'}
+                            {cl.cluster_code && cl.cluster_code !== cl.name ? ` • ${cl.cluster_code}` : ''}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-bold text-indigo-600 dark:text-indigo-300">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <span>{cl.count.toLocaleString('en-IN')}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openTerritoryDetailsModal({
+                                  stateName: cl.state_name || selectedState,
+                                  clusterName: cl.name,
+                                  label: [cl.state_name || (selectedState !== 'ALL' ? selectedState : null), cl.name].filter(Boolean).join(' / ')
+                                });
+                              }}
+                              className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold hover:bg-indigo-700 cursor-pointer"
+                            >
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              title={`Run campaign in ${cl.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRunCampaign({ stateName: cl.state_name || selectedState, clusterName: cl.name });
+                              }}
+                              className="p-1 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white cursor-pointer"
+                            >
+                              <FaBullhorn className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )
+                ) : visibleDistricts.length === 0 ? (
+                  <tr>
+                    <td colSpan="2" className="px-3 py-10 text-center text-slate-400">
+                      No districts found for selection
+                    </td>
+                  </tr>
+                ) : (
+                  visibleDistricts.map((dist) => (
+                    <tr
+                      key={`${dist.state_name}-${dist.name}`}
+                      onClick={() => {
+                        if (dist.state_name) setSelectedState(dist.state_name);
+                        if (dist.cluster_name) setSelectedCluster(dist.cluster_name);
+                        setSelectedDistrict(dist.name);
+                      }}
+                      className={`cursor-pointer hover:bg-teal-50/60 dark:hover:bg-slate-700/50 ${
+                        clean(selectedDistrict) === clean(dist.name) ? 'bg-emerald-50 dark:bg-emerald-950/30 font-bold' : ''
+                      }`}
+                    >
+                      <td className="px-3 py-2">
+                        <div className="font-semibold text-slate-800 dark:text-slate-100">{dist.name}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {dist.cluster_name ? `${dist.cluster_name} • ` : ''}{dist.state_name}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-right font-bold text-emerald-600 dark:text-emerald-300">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <span>{dist.count.toLocaleString('en-IN')}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openTerritoryDetailsModal({
+                                stateName: dist.state_name || selectedState,
+                                clusterName: dist.cluster_name || selectedCluster,
+                                districtName: dist.name,
+                                label: `${dist.state_name || ''} / ${dist.name}`
+                              });
+                            }}
+                            className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700 cursor-pointer"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            title={`Run campaign in ${dist.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRunCampaign({
+                                stateName: dist.state_name || selectedState,
+                                clusterName: dist.cluster_name || selectedCluster,
+                                districtName: dist.name
+                              });
+                            }}
+                            className="p-1 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white cursor-pointer"
+                          >
+                            <FaBullhorn className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
 
-          {/* Active Area / Cluster Focus Notification */}
-          {(selectedState !== 'ALL' || selectedCluster !== 'ALL' || selectedGroup !== 'ALL' || selectedKitGroup !== 'ALL') && (
-            <div className="flex items-center justify-between bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl px-4 py-2.5 text-xs shadow-xs">
-              <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-semibold">
-                <FiMapPin className="text-indigo-600 dark:text-indigo-400" />
-                <span>
-                  Active Filter: <strong>{selectedCluster !== 'ALL' ? selectedCluster : selectedState !== 'ALL' ? selectedState : 'All India'}</strong>
-                  {selectedGroup !== 'ALL' && ` • Category: ${selectedGroup}`}
-                  {selectedKitGroup !== 'ALL' && ` • Group: ${selectedKitGroup}`}
-                </span>
-                <span className="text-[11px] bg-indigo-200 dark:bg-indigo-900/60 text-indigo-900 dark:text-indigo-200 px-2 py-0.5 rounded-full font-bold">
-                  {filteredAudiences.length} EPC{filteredAudiences.length === 1 ? '' : 's'}
-                </span>
-              </div>
-              <button
-                onClick={() => {
-                  setSelectedState('ALL');
+          {/* Right: Interactive India Choropleth Map */}
+          <div className="lg:col-span-7 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden h-[440px] bg-slate-50 dark:bg-slate-900">
+            <IndiaChoroplethMap
+              districtsData={audienceMapDistrictsData}
+              clustersList={
+                selectedState !== 'ALL'
+                  ? (liveClusters || []).filter((c) => clean(c.state_name) === clean(selectedState))
+                  : (liveClusters || [])
+              }
+              mapViewMode="clusters"
+              selectedState={selectedState !== 'ALL' ? selectedState : ''}
+              selectedCluster={selectedCluster !== 'ALL' ? selectedCluster : ''}
+              searchDistrict={selectedDistrict !== 'ALL' ? selectedDistrict : ''}
+              showTerritoryCounts={true}
+              countLabel="EPCs"
+              stateCounts={audienceStateCounts}
+              clusterCounts={audienceClusterCounts}
+              activeTerritoryTab={mapTerritoryTab}
+              onDistrictClick={(distInfo) => {
+                const stName = distInfo?.state_name || '';
+                const dName = distInfo?.district_name || distInfo?.name || '';
+                const clName = distInfo?.cluster_name || '';
+                if (dName) {
+                  if (stName) setSelectedState(stName);
+                  if (clName) setSelectedCluster(clName);
+                  setSelectedDistrict(dName);
+                  setMapTerritoryTab('districts');
+                } else if (clName) {
+                  if (stName) setSelectedState(stName);
+                  setSelectedCluster(clName);
+                  setSelectedDistrict('ALL');
+                  setMapTerritoryTab('districts');
+                } else if (stName) {
+                  setSelectedState(stName);
                   setSelectedCluster('ALL');
-                  setSelectedGroup('ALL');
-                  setSelectedKitGroup('ALL');
-                  setSelectedWarehouse('ALL');
-                }}
-                className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 text-xs font-bold underline cursor-pointer"
-              >
-                Clear Area Filter ✕
-              </button>
-            </div>
-          )}
+                  setSelectedDistrict('ALL');
+                  setMapTerritoryTab('clusters');
+                }
+              }}
+            />
+          </div>
+        </div>
+      </div>
 
-          {/* Banners */}
-          {errorMessage && (
-            <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-semibold flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2"><FaExclamationTriangle /> {errorMessage}</span>
-              <button onClick={() => setErrorMessage(null)} className="cursor-pointer"><FaTimes /></button>
-            </div>
-          )}
-          {actionBanner && (
-            <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 font-semibold flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2"><FaCheckCircle /> {actionBanner}</span>
-              <button onClick={() => setActionBanner(null)} className="cursor-pointer"><FaTimes /></button>
-            </div>
-          )}
-
-          {/* CRM View Tabs: Contacts | Suppression List */}
-          <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs text-xs font-bold">
+      {/* ── BELOW MAP: Full-Width CRM View Tabs & Contact Audience Table (20k+ EPCs) ── */}
+      <div ref={contactsTableRef} className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-800 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs text-xs font-bold">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setActiveTab('contacts')}
-              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${activeTab === 'contacts'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                }`}
+              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'contacts'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
               <FaUsers />
-              <span>Active Contacts ({filteredAudiences.length})</span>
+              <span>Active Contacts ({filteredAudiences.length.toLocaleString('en-IN')})</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('unsubscribed')}
-              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${activeTab === 'unsubscribed'
-                ? 'bg-rose-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                }`}
+              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'unsubscribed'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
               <FaShieldAlt />
               <span>Unsubscribed / Suppressed ({unsubscribedList.length})</span>
             </button>
           </div>
 
-          {/* Audience Table */}
-          {activeTab === 'contacts' && (
-            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  Displaying <strong>{filteredAudiences.length}</strong> matching EPC partners
-                </span>
+          {hasActiveFilter && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[11px]">
+              <FiMapPin />
+              <span>
+                {[
+                  selectedState !== 'ALL' ? selectedState : 'All India',
+                  selectedCluster !== 'ALL' ? selectedCluster : null,
+                  selectedDistrict !== 'ALL' ? selectedDistrict : null,
+                  selectedGroup !== 'ALL' ? selectedGroup : null
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
+              </span>
+              <button type="button" onClick={resetAllFilters} className="font-black underline cursor-pointer ml-1">
+                Reset
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Full-Width Audience Table */}
+        {activeTab === 'contacts' && (
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs overflow-hidden">
+            <div className="p-3.5 border-b border-slate-100 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Displaying <strong>{filteredAudiences.length.toLocaleString('en-IN')}</strong> matching EPC partners
+              </span>
+              <div className="flex items-center gap-3">
                 <button
+                  type="button"
                   onClick={fetchAudience}
                   className="text-xs text-blue-600 dark:text-blue-400 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
                 >
                   <FaSyncAlt className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Refresh Database
                 </button>
               </div>
-
-              <div className="overflow-x-auto max-h-[500px]">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase tracking-wider font-bold sticky top-0 z-10 backdrop-blur-xs">
-                    <tr>
-                      <th className="p-3 pl-4">EPC Company & Contact</th>
-                      <th className="p-3">Cluster & State</th>
-                      <th className="p-3">Category</th>
-                      <th className="p-3">GSTIN</th>
-                      <th className="p-3">Lifetime Orders</th>
-                      <th className="p-3">Channels</th>
-                      <th className="p-3">Last Active</th>
-                      <th className="p-3 pr-4 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50 font-medium">
-                    {filteredAudiences.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="p-10 text-center">
-                          <div className="flex flex-col items-center justify-center gap-2">
-                            <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center text-xl">
-                              <FiMapPin />
-                            </div>
-                            <div className="font-bold text-sm text-slate-800 dark:text-slate-200">
-                              {selectedCluster !== 'ALL'
-                                ? `No EPC Partners in ${selectedCluster}`
-                                : (selectedState !== 'ALL'
-                                  ? `No EPC Partners in ${selectedState}`
-                                  : 'No EPC Partners matching your search / filters')}
-                            </div>
-                            <p className="text-xs text-slate-400 max-w-sm">
-                              {selectedCluster !== 'ALL' || selectedState !== 'ALL'
-                                ? 'There are currently no active EPC contractors registered in this specific area in the database.'
-                                : 'Try adjusting your search query, or clear your filters to view all partners.'}
-                            </p>
-                            {(selectedCluster !== 'ALL' || selectedState !== 'ALL' || selectedGroup !== 'ALL' || search) && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedCluster('ALL');
-                                  setSelectedState('ALL');
-                                  setSelectedGroup('ALL');
-                                  setSelectedWarehouse('ALL');
-                                  setSearch('');
-                                }}
-                                className="mt-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer shadow-xs inline-flex items-center gap-1.5"
-                              >
-                                <FiRefreshCw className="text-xs" />
-                                <span>Show All Areas & Reset Filters</span>
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ) : (
-                      paginatedAudiences.map((item) => {
-                        const computedType = item.type || classifyEpc(item);
-
-                        return (
-                          <tr key={item._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/20 transition-colors">
-                            <td className="p-3 pl-4">
-                              <div className="font-bold text-slate-800 dark:text-slate-100">{item.name}</div>
-                              <div className="text-[11px] text-slate-500">{item.contactPerson} • {item.phone}</div>
-                              <div className="text-[10px] text-slate-400">{item.email}</div>
-                              {Array.isArray(item.group_names) && item.group_names.length > 0 && (
-                                <div className="flex flex-wrap gap-1 mt-1">
-                                  {item.group_names.map((gn) => (
-                                    <span key={gn} className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
-                                      {gn}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                            <td className="p-3">
-                              <div className="font-semibold text-slate-700 dark:text-slate-200">{item.cluster}</div>
-                              <div className="text-[11px] text-slate-400">{item.state}</div>
-                            </td>
-                            <td className="p-3">
-                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${computedType === 'Buyer EPC'
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
-                                : computedType === 'Verified EPC'
-                                  ? 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30'
-                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
-                                }`}>
-                                <span className={`w-1.5 h-1.5 rounded-full ${computedType === 'Buyer EPC' ? 'bg-emerald-500' : (computedType === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
-                                  }`} />
-                                {computedType}
-                              </span>
-                            </td>
-                            <td className="p-3 font-mono text-[11px]">
-                              {item.gstin ? (
-                                <span className="text-slate-700 dark:text-slate-300 font-semibold">{item.gstin}</span>
-                              ) : (
-                                <span className="text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded text-[10px] font-bold">
-                                  Awaiting GSTIN
-                                </span>
-                              )}
-                            </td>
-                            <td className="p-3">
-                              <span className="font-extrabold text-slate-900 dark:text-white">
-                                {item.lifetimeOrders || 0} Kits
-                              </span>
-                            </td>
-                            <td className="p-3">
-                              <div className="flex items-center gap-1.5">
-                                <span className={`p-1 rounded-full ${item.whatsappOptIn ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-200 text-slate-400'}`} title="WhatsApp Opted In">
-                                  <FaWhatsapp className="w-3 h-3" />
-                                </span>
-                                <span className={`p-1 rounded-full ${item.emailVerified ? 'bg-blue-500/10 text-blue-600' : 'bg-slate-200 text-slate-400'}`} title="Email Verified">
-                                  <FaEnvelope className="w-3 h-3" />
-                                </span>
-                              </div>
-                            </td>
-                            <td className="p-3 text-[11px] text-slate-500">
-                              {item.lastActive || 'Recent'}
-                            </td>
-                            <td className="p-3 pr-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleSuppressContact({ email: item.email, phone: item.phone, channel: 'all', reason: `Manual suppression for ${item.name}` })}
-                                className="px-3 py-1 rounded-lg bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 text-[11px] font-bold cursor-pointer transition-colors"
-                                title="Add contact to Do-Not-Contact suppression list"
-                              >
-                                Suppress
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {filteredAudiences.length > PAGE_SIZE && (
-                <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50/60 dark:bg-slate-900/30">
-                  <span>
-                    Showing <strong>{(currentPage - 1) * PAGE_SIZE + 1}</strong>–
-                    <strong>{Math.min(currentPage * PAGE_SIZE, filteredAudiences.length)}</strong> of{' '}
-                    <strong>{filteredAudiences.length}</strong> partners
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentPage <= 1}
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
-                    >
-                      Prev
-                    </button>
-                    <span className="font-bold">
-                      Page {currentPage} / {totalPages}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={currentPage >= totalPages}
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
-          )}
 
-          {activeTab === 'unsubscribed' && (
-            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs overflow-hidden p-4 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-5 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 text-xs">
-                <input
-                  type="email"
-                  value={suppressForm.email}
-                  onChange={(e) => setSuppressForm((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="Email to suppress"
-                  className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                />
-                <input
-                  type="text"
-                  value={suppressForm.phone}
-                  onChange={(e) => setSuppressForm((p) => ({ ...p, phone: e.target.value }))}
-                  placeholder="Phone / WhatsApp (+91...)"
-                  className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                />
-                <select
-                  value={suppressForm.channel}
-                  onChange={(e) => setSuppressForm((p) => ({ ...p, channel: e.target.value }))}
-                  className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                >
-                  <option value="all">All Channels</option>
-                  <option value="email">Email Only</option>
-                  <option value="whatsapp">WhatsApp Only</option>
-                </select>
-                <input
-                  type="text"
-                  value={suppressForm.reason}
-                  onChange={(e) => setSuppressForm((p) => ({ ...p, reason: e.target.value }))}
-                  placeholder="Reason"
-                  className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                />
-                <button
-                  type="button"
-                  disabled={suppressSubmitting}
-                  onClick={() => handleSuppressContact(suppressForm)}
-                  className="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {suppressSubmitting ? 'Saving...' : 'Add Suppression'}
-                </button>
-              </div>
-
-              <div className="overflow-x-auto max-h-[420px]">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase font-bold">
+            <div className="overflow-x-auto max-h-[560px]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase tracking-wider font-bold sticky top-0 z-10 backdrop-blur-xs">
+                  <tr>
+                    <th className="p-3 pl-4">EPC Company &amp; Contact</th>
+                    <th className="p-3">Cluster, District &amp; State</th>
+                    <th className="p-3">Category</th>
+                    <th className="p-3">GSTIN</th>
+                    <th className="p-3">Lifetime Orders</th>
+                    <th className="p-3">Channels</th>
+                    <th className="p-3">Last Active</th>
+                    <th className="p-3 pr-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50 font-medium">
+                  {filteredAudiences.length === 0 ? (
                     <tr>
-                      <th className="p-3">Contact</th>
-                      <th className="p-3">Channel</th>
-                      <th className="p-3">Source</th>
-                      <th className="p-3">Reason</th>
-                      <th className="p-3">Opted Out At</th>
-                      <th className="p-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                    {unsubscribedList.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="p-8 text-center text-slate-500">
-                          No contacts are currently suppressed or unsubscribed.
-                        </td>
-                      </tr>
-                    ) : (
-                      unsubscribedList.map((u) => (
-                        <tr key={u._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-700/20">
-                          <td className="p-3">
-                            <div className="font-bold">{u.email || '—'}</div>
-                            <div className="text-[11px] text-slate-500">{u.phone || '—'}</div>
-                          </td>
-                          <td className="p-3 uppercase font-bold text-[10px]">{u.channel || 'all'}</td>
-                          <td className="p-3 text-[11px] text-slate-500">{u.source || 'link'}</td>
-                          <td className="p-3 text-[11px]">{u.reason || 'User opt-out'}</td>
-                          <td className="p-3 text-[11px] text-slate-500">
-                            {u.unsubscribed_at ? new Date(u.unsubscribed_at).toLocaleString('en-IN') : '—'}
-                          </td>
-                          <td className="p-3 text-right">
+                      <td colSpan={8} className="p-10 text-center">
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center text-xl">
+                            <FiMapPin />
+                          </div>
+                          <div className="font-bold text-sm text-slate-800 dark:text-slate-200">
+                            No EPC Partners matching your current territory / filters
+                          </div>
+                          <p className="text-xs text-slate-400 max-w-sm">
+                            Try adjusting your search query, or clear your filters to view all partners across India.
+                          </p>
+                          {hasActiveFilter && (
                             <button
                               type="button"
-                              onClick={() => handleResubscribeContact(u)}
-                              className="px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-[11px] font-bold cursor-pointer"
+                              onClick={resetAllFilters}
+                              className="mt-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer shadow-xs inline-flex items-center gap-1.5"
                             >
-                              Restore / Resubscribe
+                              <FiRefreshCw className="text-xs" />
+                              <span>Show All Areas &amp; Reset Filters</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedAudiences.map((item) => {
+                      const computedType = item.type || classifyEpc(item);
+                      return (
+                        <tr key={item._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/20 transition-colors">
+                          <td className="p-3 pl-4">
+                            <div className="font-bold text-slate-800 dark:text-slate-100">{item.name}</div>
+                            <div className="text-[11px] text-slate-500">{item.contactPerson} • {item.phone}</div>
+                            <div className="text-[10px] text-slate-400">{item.email}</div>
+                            {Array.isArray(item.group_names) && item.group_names.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {item.group_names.map((gn) => (
+                                  <span key={gn} className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
+                                    {gn}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="font-semibold text-slate-700 dark:text-slate-200">{item.cluster}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {[item.district, item.state].filter(Boolean).join(', ')}
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
+                                computedType === 'Buyer EPC'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
+                                  : computedType === 'Verified EPC'
+                                  ? 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  computedType === 'Buyer EPC' ? 'bg-emerald-500' : computedType === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500'
+                                }`}
+                              />
+                              {computedType}
+                            </span>
+                          </td>
+                          <td className="p-3 font-mono text-[11px]">
+                            {item.gstin ? (
+                              <span className="text-slate-700 dark:text-slate-300 font-semibold">{item.gstin}</span>
+                            ) : (
+                              <span className="text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded text-[10px] font-bold">
+                                Awaiting GSTIN
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <span className="font-extrabold text-slate-900 dark:text-white">
+                              {item.lifetimeOrders || 0} Kits
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`p-1 rounded-full ${item.whatsappOptIn ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-200 text-slate-400'}`} title="WhatsApp Opted In">
+                                <FaWhatsapp className="w-3 h-3" />
+                              </span>
+                              <span className={`p-1 rounded-full ${item.emailVerified ? 'bg-blue-500/10 text-blue-600' : 'bg-slate-200 text-slate-400'}`} title="Email Verified">
+                                <FaEnvelope className="w-3 h-3" />
+                              </span>
+                            </div>
+                          </td>
+                          <td className="p-3 text-[11px] text-slate-500">
+                            {item.lastActive || 'Recent'}
+                          </td>
+                          <td className="p-3 pr-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleSuppressContact({ email: item.email, phone: item.phone, channel: 'all', reason: `Manual suppression for ${item.name}` })}
+                              className="px-3 py-1 rounded-lg bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 text-[11px] font-bold cursor-pointer transition-colors"
+                              title="Add contact to Do-Not-Contact suppression list"
+                            >
+                              Suppress
                             </button>
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {filteredAudiences.length > PAGE_SIZE && (
-                <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50/60 dark:bg-slate-900/30">
-                  <span>
-                    Showing <strong>{(currentPage - 1) * PAGE_SIZE + 1}</strong>–
-                    <strong>{Math.min(currentPage * PAGE_SIZE, filteredAudiences.length)}</strong> of{' '}
-                    <strong>{filteredAudiences.length}</strong> partners
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentPage <= 1}
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
-                    >
-                      Prev
-                    </button>
-                    <span className="font-bold">
-                      Page {currentPage} / {totalPages}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={currentPage >= totalPages}
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
-              )}
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
-          )}
 
-        </div>
+            {filteredAudiences.length > PAGE_SIZE && (
+              <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50/60 dark:bg-slate-900/30">
+                <span>
+                  Showing <strong>{(currentPage - 1) * PAGE_SIZE + 1}</strong>–
+                  <strong>{Math.min(currentPage * PAGE_SIZE, filteredAudiences.length)}</strong> of{' '}
+                  <strong>{filteredAudiences.length.toLocaleString('en-IN')}</strong> partners
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                  >
+                    Prev
+                  </button>
+                  <span className="font-bold">
+                    Page {currentPage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
+        {/* Unsubscribed / Suppressed Tab */}
+        {activeTab === 'unsubscribed' && (
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs overflow-hidden p-4 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 text-xs">
+              <input
+                type="email"
+                value={suppressForm.email}
+                onChange={(e) => setSuppressForm((p) => ({ ...p, email: e.target.value }))}
+                placeholder="Email to suppress"
+                className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+              />
+              <input
+                type="text"
+                value={suppressForm.phone}
+                onChange={(e) => setSuppressForm((p) => ({ ...p, phone: e.target.value }))}
+                placeholder="Phone / WhatsApp (+91...)"
+                className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+              />
+              <select
+                value={suppressForm.channel}
+                onChange={(e) => setSuppressForm((p) => ({ ...p, channel: e.target.value }))}
+                className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+              >
+                <option value="all">All Channels</option>
+                <option value="email">Email Only</option>
+                <option value="whatsapp">WhatsApp Only</option>
+              </select>
+              <input
+                type="text"
+                value={suppressForm.reason}
+                onChange={(e) => setSuppressForm((p) => ({ ...p, reason: e.target.value }))}
+                placeholder="Reason"
+                className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+              />
+              <button
+                type="button"
+                disabled={suppressSubmitting}
+                onClick={() => handleSuppressContact(suppressForm)}
+                className="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {suppressSubmitting ? 'Saving...' : 'Add Suppression'}
+              </button>
+            </div>
+
+            <div className="overflow-x-auto max-h-[420px]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase font-bold">
+                  <tr>
+                    <th className="p-3">Contact</th>
+                    <th className="p-3">Channel</th>
+                    <th className="p-3">Source</th>
+                    <th className="p-3">Reason</th>
+                    <th className="p-3">Opted Out At</th>
+                    <th className="p-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
+                  {unsubscribedList.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-500">
+                        No contacts are currently suppressed or unsubscribed.
+                      </td>
+                    </tr>
+                  ) : (
+                    unsubscribedList.map((u) => (
+                      <tr key={u._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-700/20">
+                        <td className="p-3">
+                          <div className="font-bold">{u.email || '—'}</div>
+                          <div className="text-[11px] text-slate-500">{u.phone || '—'}</div>
+                        </td>
+                        <td className="p-3 uppercase font-bold text-[10px]">{u.channel || 'all'}</td>
+                        <td className="p-3 text-[11px] text-slate-500">{u.source || 'link'}</td>
+                        <td className="p-3 text-[11px]">{u.reason || 'User opt-out'}</td>
+                        <td className="p-3 text-[11px] text-slate-500">
+                          {u.unsubscribed_at ? new Date(u.unsubscribed_at).toLocaleString('en-IN') : '—'}
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleResubscribeContact(u)}
+                            className="px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-[11px] font-bold cursor-pointer"
+                          >
+                            Restore / Resubscribe
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* ── Territory EPC Details Modal (View button / View All EPC Details) ── */}
+      {detailsModal.open && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-5xl max-h-[86vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  EPC Details — {detailsModal.title}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Showing {Math.min(200, modalMatchingRows.length)} of {modalMatchingRows.length.toLocaleString('en-IN')} matching EPC records (CSV downloads all)
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { stateName, clusterName, districtName } = detailsModal;
+                    setDetailsModal((p) => ({ ...p, open: false }));
+                    handleRunCampaign({ stateName, clusterName, districtName });
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FaBullhorn className="w-3 h-3" /> Run Campaign
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadModalCsv}
+                  disabled={modalMatchingRows.length === 0}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                >
+                  <FaDownload className="w-3 h-3" /> Download CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (detailsModal.stateName && detailsModal.stateName !== 'ALL') setSelectedState(detailsModal.stateName);
+                    if (detailsModal.clusterName && detailsModal.clusterName !== 'ALL') setSelectedCluster(detailsModal.clusterName);
+                    if (detailsModal.districtName && detailsModal.districtName !== 'ALL') setSelectedDistrict(detailsModal.districtName);
+                    setActiveTab('contacts');
+                    setDetailsModal((p) => ({ ...p, open: false }));
+                    setTimeout(() => contactsTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700"
+                >
+                  Filter Table Below
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailsModal((p) => ({ ...p, open: false }))}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <FaTimes />
+                </button>
+              </div>
+            </div>
+
+            <div className="px-5 py-2.5 border-b border-slate-100 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40">
+              <input
+                type="text"
+                value={detailsModal.search}
+                onChange={(e) => setDetailsModal((p) => ({ ...p, search: e.target.value }))}
+                placeholder="Quick search inside this territory by company, contact, mobile, email, GSTIN, or district..."
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
+            </div>
+
+            <div className="overflow-auto flex-1">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase font-bold text-slate-500 sticky top-0">
+                  <tr>
+                    <th className="p-2.5 pl-4">EPC Company / Contact</th>
+                    <th className="p-2.5">Mobile / Email</th>
+                    <th className="p-2.5">State / Cluster / District</th>
+                    <th className="p-2.5">Category</th>
+                    <th className="p-2.5">GSTIN</th>
+                    <th className="p-2.5 pr-4 text-right">Orders</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                  {modalMatchingRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        No EPC records found for this selection.
+                      </td>
+                    </tr>
+                  ) : (
+                    modalMatchingRows.slice(0, 200).map((row) => {
+                      const cType = row.type || classifyEpc(row);
+                      return (
+                        <tr key={row._id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <td className="p-2.5 pl-4">
+                            <div className="font-bold text-slate-900 dark:text-white">{row.name}</div>
+                            <div className="text-[10.5px] text-slate-500">{row.contactPerson || '—'}</div>
+                          </td>
+                          <td className="p-2.5 font-mono text-[11px]">
+                            <div>{row.phone || '—'}</div>
+                            <div className="text-slate-500">{row.email || '—'}</div>
+                          </td>
+                          <td className="p-2.5 text-[11px]">
+                            <div className="font-semibold">{row.state}</div>
+                            <div className="text-slate-500">
+                              {[row.cluster, row.district].filter(Boolean).join(' • ') || '—'}
+                            </div>
+                          </td>
+                          <td className="p-2.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                cType === 'Buyer EPC'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : cType === 'Verified EPC'
+                                  ? 'bg-blue-100 text-blue-700'
+                                  : 'bg-amber-100 text-amber-700'
+                              }`}
+                            >
+                              {cType}
+                            </span>
+                          </td>
+                          <td className="p-2.5 font-mono text-[11px]">{row.gstin || '—'}</td>
+                          <td className="p-2.5 pr-4 text-right font-bold">{row.lifetimeOrders || 0}</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       <DynamicBulkUploadModal
         isOpen={showImportModal}
@@ -1506,7 +1794,6 @@ export default function AudienceManagementPage() {
         submitLabel="Import Leads"
         onSubmitImport={handleBulkAudienceImport}
       />
-
     </div>
   );
 }

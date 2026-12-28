@@ -297,10 +297,13 @@ const listWarehouseMappings = async (req, res) => {
 const upsertWarehouseMapping = async (req, res) => {
     try {
         const actor = getActor(req);
-        const { warehouse_id, supplier_id, role_in_warehouse, allowed_order_types, priority, supply_capacity, lead_time_days, allow_cross_region, is_active = true, notes = null } = req.body || {};
+        const { warehouse_id, supplier_id, role_in_warehouse, allowed_order_types, priority, supply_capacity, lead_time_days, allow_cross_region, district_names = [], is_active = true, notes = null } = req.body || {};
         if (!warehouse_id || !supplier_id || !role_in_warehouse) {
             return res.status(400).json({ success: false, message: 'warehouse_id, supplier_id and role_in_warehouse are required' });
         }
+        const cleanDistricts = Array.isArray(district_names)
+            ? district_names.map((d) => String(d || '').trim()).filter(Boolean)
+            : String(district_names || '').split(',').map((d) => d.trim()).filter(Boolean);
         const doc = await SupplierWarehouseMapping.findOneAndUpdate(
             { warehouse_id, supplier_id },
             {
@@ -311,6 +314,7 @@ const upsertWarehouseMapping = async (req, res) => {
                     supply_capacity: Number(supply_capacity || 0),
                     lead_time_days: Number(lead_time_days || 0),
                     allow_cross_region: Boolean(allow_cross_region),
+                    district_names: cleanDistricts,
                     is_active: Boolean(is_active),
                     notes,
                     updated_by: actor.id,
@@ -388,14 +392,35 @@ const updateSupplierPartnerType = async (req, res) => {
 };
 
 // ── 5. Rate Cards + Live Benchmark Highlight ─────────────────────────────────
+const normalizeQuantitySlabs = (rawSlabs) => {
+    if (!Array.isArray(rawSlabs)) return [];
+    const cleaned = [];
+    for (const s of rawSlabs) {
+        const minQty = Number(s?.min_qty);
+        const maxQty = s?.max_qty === '' || s?.max_qty === null || s?.max_qty === undefined ? null : Number(s.max_qty);
+        const asking = Number(s?.asking_rate);
+        const agreed = s?.agreed_rate === '' || s?.agreed_rate === null || s?.agreed_rate === undefined ? null : Number(s.agreed_rate);
+        if (!Number.isFinite(minQty) || minQty < 1 || !Number.isFinite(asking) || asking < 0) continue;
+        if (maxQty !== null && (!Number.isFinite(maxQty) || maxQty < minQty)) continue;
+        cleaned.push({
+            min_qty: Math.round(minQty),
+            max_qty: maxQty !== null ? Math.round(maxQty) : null,
+            asking_rate: asking,
+            agreed_rate: agreed !== null && Number.isFinite(agreed) && agreed >= 0 ? agreed : null
+        });
+    }
+    return cleaned.sort((a, b) => a.min_qty - b.min_qty);
+};
+
 const listRateCards = async (req, res) => {
     try {
-        const { supplier_id, warehouse_id, project_type, product_type, above_benchmark_only } = req.query;
+        const { supplier_id, warehouse_id, project_type, product_type, above_benchmark_only, approval_status } = req.query;
         const query = { is_active: true };
         if (supplier_id && mongoose.Types.ObjectId.isValid(supplier_id)) query.supplier_id = supplier_id;
         if (warehouse_id && mongoose.Types.ObjectId.isValid(warehouse_id)) query.warehouse_id = warehouse_id;
         if (project_type) query.project_type = project_type;
         if (product_type) query.product_type = product_type;
+        if (approval_status && approval_status !== 'all') query.approval_status = approval_status;
         if (above_benchmark_only === 'true') query.is_above_benchmark = true;
 
         const cards = await SupplierRateCard.find(query)
@@ -404,18 +429,31 @@ const listRateCards = async (req, res) => {
             .lean();
         const supIds = [...new Set(cards.map(c => c.supplier_id?.toString()).filter(Boolean))];
         const whIds = [...new Set(cards.map(c => c.warehouse_id?.toString()).filter(Boolean))];
+        const allSkuIds = [...new Set(cards.filter(c => c.sku_id).map(c => c.sku_id.toString()))];
         const missingSkuIds = [...new Set(cards.filter(c => c.sku_id && !c.sku_code).map(c => c.sku_id.toString()))];
         const missingKitIds = [...new Set(cards.filter(c => c.combo_kit_id && !c.kit_name).map(c => c.combo_kit_id.toString()))];
 
-        const [suppliers, whMap, extraSkus, extraKits] = await Promise.all([
+        const [suppliers, whMap, extraSkus, extraKits, recentPos] = await Promise.all([
             supIds.length ? Supplier.find({ _id: { $in: supIds } }).select('company_name brand_name partner_type').lean() : [],
             whIds.length ? buildWarehouseMap(whIds) : new Map(),
             missingSkuIds.length ? ProductSku.find({ _id: { $in: missingSkuIds } }).select('sku_code').lean().catch(() => []) : [],
-            missingKitIds.length ? ProductTemplate.db.db.collection('pc_comobo_kit').find({ _id: { $in: missingKitIds.map(id => new mongoose.Types.ObjectId(id)) } }).project({ name: 1 }).toArray().catch(() => []) : []
+            missingKitIds.length ? ProductTemplate.db.db.collection('pc_comobo_kit').find({ _id: { $in: missingKitIds.map(id => new mongoose.Types.ObjectId(id)) } }).project({ name: 1 }).toArray().catch(() => []) : [],
+            allSkuIds.length ? PurchaseOrder.find({ 'items.sku_id': { $in: allSkuIds }, status: { $ne: 'cancelled' } }).sort({ created_at: -1 }).limit(300).select('items.sku_id items.order_price created_at').lean().catch(() => []) : []
         ]);
         const supMap = new Map(suppliers.map(s => [s._id.toString(), s]));
         const skuCodeMap = new Map(extraSkus.map(s => [s._id.toString(), s.sku_code]));
         const kitNameMap = new Map(extraKits.map(k => [k._id.toString(), k.name]));
+
+        // Latest PO purchase rate per SKU
+        const lastPoRateMap = new Map();
+        for (const po of recentPos) {
+            for (const it of (po.items || [])) {
+                const sid = it.sku_id?.toString();
+                if (sid && !lastPoRateMap.has(sid) && Number(it.order_price) > 0) {
+                    lastPoRateMap.set(sid, Number(it.order_price));
+                }
+            }
+        }
 
         const enriched = await Promise.all(cards.map(async (c) => {
             let bench = c.benchmark_rate;
@@ -426,15 +464,24 @@ const listRateCards = async (req, res) => {
                     templateId: c.template_id || null
                 });
             }
-            const variance = bench ? computeBenchmarkVariance(c.asking_rate, bench) : {
+            // Compare agreed_rate (when negotiated/approved) else asking_rate
+            const effectiveRate = c.agreed_rate !== null && c.agreed_rate !== undefined && Number(c.agreed_rate) > 0
+                ? Number(c.agreed_rate)
+                : Number(c.asking_rate);
+            const variance = bench ? computeBenchmarkVariance(effectiveRate, bench) : {
                 benchmark_rate: c.benchmark_rate ?? null,
-                variance_amount: c.variance_amount ?? 0,
-                variance_percent: c.variance_percent ?? 0,
-                is_above_benchmark: Boolean(c.is_above_benchmark)
+                variance_amount: 0,
+                variance_percent: 0,
+                is_above_benchmark: false
             };
+            const lastPoRate = (c.sku_id && lastPoRateMap.get(c.sku_id.toString())) || c.last_purchase_rate || null;
+            const savingsVsLastPo = lastPoRate && effectiveRate > 0 ? Math.round((lastPoRate - effectiveRate) * 100) / 100 : null;
             return {
                 ...c,
                 ...variance,
+                effective_rate: effectiveRate,
+                last_purchase_rate: lastPoRate,
+                savings_vs_last_po: savingsVsLastPo,
                 sku_code: c.sku_code || (c.sku_id ? skuCodeMap.get(c.sku_id.toString()) || null : null),
                 kit_name: c.kit_name || (c.combo_kit_id ? kitNameMap.get(c.combo_kit_id.toString()) || null : null),
                 supplier: supMap.get(c.supplier_id?.toString()) || null,
@@ -460,8 +507,10 @@ const createOrUpdateRateCard = async (req, res) => {
         const {
             id, supplier_id, warehouse_id, sku_id = null,
             industry_type_id = null, category_id = null, subcategory_id = null, system_type_id = null,
-            project_type, product_type, capacity_kw = null, asking_rate, agreed_rate = null, benchmark_rate = null,
-            product_name = null, rate_mode = 'fixed', gst_percent = null, freight_charge = 0, other_charges = 0,
+            project_type, product_type, capacity_kw = null, asking_rate, agreed_rate = null,
+            benchmark_rate = null, target_rate = null, market_reference_rate = null,
+            product_name = null, rate_mode = 'fixed', quantity_slabs = [],
+            gst_percent = null, freight_charge = 0, other_charges = 0,
             delivery_conditions = null, valid_from = null, valid_to = null, remarks = null
         } = req.body || {};
 
@@ -469,6 +518,7 @@ const createOrUpdateRateCard = async (req, res) => {
             return res.status(400).json({ success: false, message: 'supplier_id, warehouse_id, project_type, product_type and asking_rate are required' });
         }
 
+        const cleanSlabs = normalizeQuantitySlabs(quantity_slabs);
         const cleanSkuId = toOidOrNull(sku_id);
         const effectiveBenchmark = await resolveLiveBenchmarkRate({ skuId: cleanSkuId, explicitBenchmarkRate: benchmark_rate });
         const rateToCompare = agreed_rate !== null && agreed_rate !== '' ? Number(agreed_rate) : Number(asking_rate);
@@ -486,9 +536,12 @@ const createOrUpdateRateCard = async (req, res) => {
             product_type,
             product_name: product_name || null,
             capacity_kw: capacity_kw !== null && capacity_kw !== '' ? Number(capacity_kw) : null,
-            rate_mode: rate_mode || 'fixed',
+            rate_mode: rate_mode || (cleanSlabs.length ? 'quantity_slab' : 'fixed'),
+            quantity_slabs: cleanSlabs,
             asking_rate: Number(asking_rate),
             agreed_rate: agreed_rate !== null && agreed_rate !== '' ? Number(agreed_rate) : null,
+            target_rate: target_rate !== null && target_rate !== '' ? Number(target_rate) : null,
+            market_reference_rate: market_reference_rate !== null && market_reference_rate !== '' ? Number(market_reference_rate) : null,
             gst_percent: gst_percent !== null && gst_percent !== '' ? Number(gst_percent) : null,
             freight_charge: Number(freight_charge || 0),
             other_charges: Number(other_charges || 0),
@@ -500,9 +553,25 @@ const createOrUpdateRateCard = async (req, res) => {
             submitted_by_id: actor.id
         };
 
-        const doc = id && mongoose.Types.ObjectId.isValid(id)
-            ? await SupplierRateCard.findByIdAndUpdate(id, { $set: payload }, { new: true }).lean()
-            : await SupplierRateCard.create({
+        let doc;
+        if (id && mongoose.Types.ObjectId.isValid(id)) {
+            const existing = await SupplierRateCard.findById(id);
+            if (!existing) return res.status(404).json({ success: false, message: 'Rate card not found' });
+            const oldRate = existing.agreed_rate ?? existing.asking_rate;
+            Object.assign(existing, payload);
+            existing.approval_history.push({
+                action: 'revised',
+                actor_type: 'admin',
+                actor_id: actor.id,
+                actor_name: actor.name,
+                old_rate: oldRate,
+                new_rate: rateToCompare,
+                remarks: remarks || 'Updated by Admin'
+            });
+            await existing.save();
+            doc = existing;
+        } else {
+            doc = await SupplierRateCard.create({
                 ...payload,
                 approval_history: [{
                     action: 'submitted',
@@ -513,6 +582,7 @@ const createOrUpdateRateCard = async (req, res) => {
                     remarks: remarks || null
                 }]
             });
+        }
 
         return res.json({ success: true, data: doc });
     } catch (err) { return handleErr(res, 'createOrUpdateRateCard', err); }
@@ -521,9 +591,9 @@ const createOrUpdateRateCard = async (req, res) => {
 const reviewRateCard = async (req, res) => {
     try {
         const { id } = req.params;
-        const { approval_status, agreed_rate = null, remarks = null } = req.body || {};
-        if (!['approved', 'rejected'].includes(approval_status)) {
-            return res.status(400).json({ success: false, message: 'approval_status must be approved or rejected' });
+        const { approval_status, agreed_rate = null, remarks = null, send_to_director = false } = req.body || {};
+        if (!['approved', 'rejected', 'returned'].includes(approval_status)) {
+            return res.status(400).json({ success: false, message: 'approval_status must be approved, rejected, or returned' });
         }
         const card = await SupplierRateCard.findById(id);
         if (!card) return res.status(404).json({ success: false, message: 'Rate card not found' });
@@ -537,6 +607,52 @@ const reviewRateCard = async (req, res) => {
             card.variance_percent = variance.variance_percent;
             card.is_above_benchmark = variance.is_above_benchmark;
         }
+
+        if (send_to_director && approval_status === 'approved') {
+            const CommercialApproval = require('../models/management/commercial_approval.schema');
+            const approvalDoc = await CommercialApproval.create({
+                supplier_id: card.supplier_id,
+                warehouse_id: card.warehouse_id || null,
+                action_type: card.rate_mode === 'quantity_slab' ? 'bulk_rate' : 'rate',
+                title: `Rate Approval: ${card.sku_code || card.product_name || card.product_type}`,
+                reference_id: card._id,
+                old_value: { asking_rate: card.asking_rate, agreed_rate: oldRate, rate_mode: card.rate_mode, slabs: card.quantity_slabs },
+                new_value: { agreed_rate: card.agreed_rate ?? card.asking_rate, rate_mode: card.rate_mode, slabs: card.quantity_slabs },
+                remarks: remarks || 'Escalated for Director approval',
+                proposed_by: actor.id,
+                proposed_by_name: actor.name,
+                history: [{
+                    action: 'proposed',
+                    actor_id: actor.id,
+                    actor_name: actor.name,
+                    actor_role: actor.role,
+                    old_value: oldRate,
+                    new_value: card.agreed_rate ?? card.asking_rate,
+                    remarks: remarks || 'Sent from Rates & Benchmark tab'
+                }]
+            });
+            card.approval_status = 'pending_approval';
+            card.approval_history.push({
+                action: 'director_escalated',
+                actor_type: 'admin',
+                actor_id: actor.id,
+                actor_name: actor.name,
+                old_rate: oldRate,
+                new_rate: card.agreed_rate ?? card.asking_rate,
+                remarks: remarks || `Escalated to Director (${approvalDoc._id})`
+            });
+            await card.save();
+            await emitNotification({
+                recipient_type: 'supplier',
+                supplier_id: card.supplier_id,
+                event_key: 'director_approval_pending',
+                title: `Director Approval Pending: ${card.sku_code || card.product_type}`,
+                message: `Commercial rate proposal escalated for Director review.`,
+                meta: { rate_card_id: card._id, approval_id: approvalDoc._id }
+            });
+            return res.json({ success: true, data: card, director_approval_id: approvalDoc._id });
+        }
+
         card.approval_status = approval_status;
         card.approval_history.push({
             action: approval_status,
@@ -553,11 +669,43 @@ const reviewRateCard = async (req, res) => {
             supplier_id: card.supplier_id,
             event_key: 'rate_reviewed',
             title: `Rate Proposal ${approval_status.toUpperCase()}`,
-            message: `Your rate for ${card.project_type} / ${card.product_type} was ${approval_status}.`,
+            message: `Your rate for ${card.sku_code || `${card.project_type} / ${card.product_type}`} was ${approval_status}${remarks ? `: ${remarks}` : '.'}`,
             meta: { rate_card_id: card._id, approval_status, agreed_rate: card.agreed_rate }
         });
         return res.json({ success: true, data: card });
     } catch (err) { return handleErr(res, 'reviewRateCard', err); }
+};
+
+const negotiateRateCard = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { message, proposed_rate = null, visibility = 'shared' } = req.body || {};
+        if (!message || !String(message).trim()) {
+            return res.status(400).json({ success: false, message: 'Negotiation message is required' });
+        }
+        const card = await SupplierRateCard.findById(id);
+        if (!card) return res.status(404).json({ success: false, message: 'Rate card not found' });
+        const actor = getActor(req);
+        card.negotiation_notes.push({
+            sender_role: 'admin',
+            sender_name: actor.name,
+            proposed_rate: proposed_rate !== null && proposed_rate !== '' ? Number(proposed_rate) : null,
+            message: String(message).trim(),
+            visibility: visibility === 'admin_only' ? 'admin_only' : 'shared'
+        });
+        await card.save();
+        if (visibility !== 'admin_only') {
+            await emitNotification({
+                recipient_type: 'supplier',
+                supplier_id: card.supplier_id,
+                event_key: 'rate_negotiation',
+                title: `Rate Message: ${card.sku_code || card.product_type}`,
+                message: `Admin sent a note on your rate proposal${proposed_rate ? ` (counter: ₹${Number(proposed_rate).toLocaleString('en-IN')})` : ''}.`,
+                meta: { rate_card_id: card._id }
+            });
+        }
+        return res.json({ success: true, data: card });
+    } catch (err) { return handleErr(res, 'negotiateRateCard', err); }
 };
 
 // ── 6. General + Supplier-Wise Payment Settings ──────────────────────────────
@@ -1095,6 +1243,7 @@ module.exports = {
     listRateCards,
     createOrUpdateRateCard,
     reviewRateCard,
+    negotiateRateCard,
     getGeneralPaymentSettings,
     saveGeneralPaymentSettings,
     listSupplierPaymentOverrides,

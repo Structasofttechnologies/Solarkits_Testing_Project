@@ -32,6 +32,7 @@ const runTatChecks = async () => {
 
     const alertsEmitted = [];
     const delayCountsBySupplier = new Map();
+    const todayKey = new Date().toISOString().slice(0, 10);
 
     for (const po of openPos) {
         const cfg = resolveTatConfig(configs, po);
@@ -56,6 +57,7 @@ const runTatChecks = async () => {
                 event_key: 'acceptance_pending',
                 title: `Acceptance Pending: ${po.po_number}`,
                 message: `PO ${po.po_number} has been waiting for acceptance for ${Math.round(ageHours)} hours.`,
+                dedup_key: `acceptance_pending:${po._id}:${todayKey}`,
                 meta: { po_id: po._id, po_number: po.po_number }
             });
         }
@@ -71,6 +73,7 @@ const runTatChecks = async () => {
                 event_key: 'dispatch_approaching',
                 title: `Dispatch Deadline Approaching: ${po.po_number}`,
                 message: `Dispatch for ${po.po_number} is due in ${Math.round(hoursToDeliv)} hours.`,
+                dedup_key: `dispatch_approaching:${po._id}:${todayKey}`,
                 meta: { po_id: po._id, po_number: po.po_number }
             });
         }
@@ -90,6 +93,7 @@ const runTatChecks = async () => {
                     event_key: overdueKey,
                     title: `TAT Overdue (${delayDays}d): ${po.po_number}`,
                     message: `PO ${po.po_number} is ${delayDays} day(s) overdue (${overdueKey.replace('_', ' ')}).`,
+                    dedup_key: `${overdueKey}:${po._id}:${todayKey}`,
                     meta: { po_id: po._id, po_number: po.po_number, delay_days: delayDays }
                 });
             }
@@ -113,6 +117,7 @@ const runTatChecks = async () => {
                 event_key: 'repeated_delay_escalation',
                 title: `Repeated Delay Escalation (${count} POs)`,
                 message: `Supplier ${sid} currently has ${count} overdue purchase orders.`,
+                dedup_key: `repeated_delay:${sid}:${todayKey}`,
                 meta: { supplier_id: sid, delayed_count: count }
             });
         }
@@ -131,6 +136,7 @@ const runTatChecks = async () => {
                 event_key: 'service_tat_overdue',
                 title: `Service TAT Overdue: ${t.ticket_number}`,
                 message: `Service ticket ${t.ticket_number} has crossed its SLA resolution deadline.`,
+                dedup_key: `service_tat_overdue:${t._id}:${todayKey}`,
                 meta: { ticket_id: t._id, ticket_number: t.ticket_number }
             });
         }

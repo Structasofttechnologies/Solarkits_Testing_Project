@@ -71,11 +71,17 @@ const get_sidebar_counts = async (req, res) => {
       EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending', created_at: { $gte: todayStart } }).catch(() => 0),
       WebsiteEpcLead.countDocuments({
         deleted_at: null,
+        source_panel: { $ne: 'epc_marketing' },
+        lead_source: { $ne: 'audience_dynamic_import' },
+        lead_id: { $not: /^IMP-/i },
         status: { $nin: ['onboarded', 'converted'] },
         lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
       }).catch(() => 0),
       WebsiteEpcLead.countDocuments({
         deleted_at: null,
+        source_panel: { $ne: 'epc_marketing' },
+        lead_source: { $ne: 'audience_dynamic_import' },
+        lead_id: { $not: /^IMP-/i },
         status: { $nin: ['onboarded', 'converted'] },
         lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
         created_at: { $gte: todayStart },

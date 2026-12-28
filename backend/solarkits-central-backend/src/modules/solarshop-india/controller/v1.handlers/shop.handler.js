@@ -1570,6 +1570,9 @@ const get_combo_kits_by_district = async (req, res) => {
     const flashSaleBulkFilter = {
       offer_type: 'sales_day',
       is_active: true,
+      status: { $ne: 'disabled' },
+      is_campaign_only: { $ne: true },
+      source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
       start_date: { $lte: nowFlash },
       end_date: { $gte: nowFlash },
       deleted_at: null
@@ -3034,6 +3037,9 @@ const get_active_offers = async (req, res) => {
 
     const filter = {
       is_active: true,
+      status: { $ne: 'disabled' },
+      is_campaign_only: { $ne: true },
+      source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
       start_date: { $lte: now },
       end_date: { $gte: now },
       deleted_at: null,
@@ -5311,7 +5317,8 @@ const create_epc_offline_checkout = async (req, res) => {
           order_subtotal: orderSubtotal,
           total_qty: totalQty,
           kit_ids: (items || []).map((it) => it.kit_id || it.product_id || it.id).filter(Boolean),
-          variant_ids: (items || []).map((it) => it.variant_id).filter(Boolean)
+          variant_ids: (items || []).map((it) => it.variant_id).filter(Boolean),
+          campaign_id: body.campaign_id || req.query?.campaign_id || null
         });
         if (!couponEval.valid) {
           return res.status(couponEval.statusCode || 400).json({
@@ -8032,6 +8039,9 @@ const get_my_offers = async (req, res) => {
       OfferMaster.find({
         deleted_at: null,
         is_active: true,
+        status: { $ne: 'disabled' },
+        is_campaign_only: { $ne: true },
+        source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
         start_date: { $lte: now },
         end_date: { $gte: now },
         $or: [
@@ -8200,6 +8210,9 @@ const get_my_profile_completion = async (req, res) => {
       OfferMaster.find({
         deleted_at: null,
         is_active: true,
+        status: { $ne: 'disabled' },
+        is_campaign_only: { $ne: true },
+        source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
         offer_type: { $in: ['profile_completion_coupon', 'welcome_coupon'] },
         start_date: { $lte: now },
         end_date: { $gte: now }

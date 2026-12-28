@@ -21,7 +21,12 @@ const REPORT_LIST = [
   { key: "oem_replacement_inventory", label: "OEM Replacement Inventory" },
   { key: "service_tickets", label: "Supplier Service Tickets" },
   { key: "qr_service_history", label: "QR-Based Service History" },
-  { key: "supplier_scorecard", label: "Supplier Allocation & Scorecard" }
+  { key: "supplier_scorecard", label: "Supplier Allocation & Scorecard" },
+  { key: "oem_procurement", label: "OEM-Wise Product Procurement" },
+  { key: "state_cluster_allocation", label: "State & Cluster Allocation Matrix" },
+  { key: "kit_order_type_supply", label: "Kit & Order-Type Supply" },
+  { key: "inverter_profitability", label: "Inverter Type & Capacity Profitability" },
+  { key: "service_resolution_tat", label: "Service Resolution TAT" }
 ];
 
 function Modal({ open, onClose, title, subtitle, maxW = "max-w-3xl", children }) {

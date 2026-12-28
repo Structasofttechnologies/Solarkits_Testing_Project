@@ -26,6 +26,8 @@ const schema = new mongoose.Schema({
   customer_type:       { type: String, enum: ['all', 'epc', 'verified_epc', 'new_epc', 'epc_buyer', 'registered_no_gstin', 'lead'], default: 'all' },
   customer_category:   { type: String, default: 'all' },
   coupon_code:         { type: String, default: null, trim: true, uppercase: true },
+  source_panel:        { type: String, enum: ['admin_store', 'epc_marketing', 'lead_marketing'], default: 'admin_store' },
+  is_campaign_only:    { type: Boolean, default: false },
   cluster_id:          { type: mongoose.Schema.Types.ObjectId, ref: 'franchisee_clusters', default: null },
   priority:            { type: Number, default: 3 }, // 1: Flash Sale, 2: Bundle Offer, 3: Coupon, 4: Standard Discount
   stackable:           { type: Boolean, default: false },
@@ -125,6 +127,7 @@ const schema = new mongoose.Schema({
 }, { collection: 'offer_masters', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
 schema.index({ deleted_at: 1, is_active: 1, offer_type: 1 });
+schema.index({ deleted_at: 1, is_campaign_only: 1, source_panel: 1 });
 schema.index({ coupon_code: 1 }, { sparse: true });
 schema.index({ start_date: 1, end_date: 1 });
 schema.index({ target_epc_ids: 1, is_personal_epc_offer: 1 });

@@ -47,6 +47,43 @@ export const normalizeGeoKey = (val) =>
     .replace(/\b(district|dist|state|region|cluster|division|india)\b/g, '')
     .replace(/[^a-z0-9]/g, '');
 
+// Canonical Indian district aliases so GeoJSON boundaries match MongoDB names 1:1
+const DISTRICT_GEO_ALIASES = {
+  ahmadabad: 'ahmedabad',
+  baroda: 'vadodara',
+  broach: 'bharuch',
+  dohad: 'dahod',
+  thedangs: 'dang',
+  dangs: 'dang',
+  panchmahals: 'panchmahal',
+  kutch: 'kachchh',
+  mahesana: 'mehsana',
+  arvalli: 'aravalli',
+  chhotaudepur: 'chhotaudaipur',
+  aurangabad: 'chhatrapatisambhajinagar',
+  osmanabad: 'dharashiv',
+  ahilyanagar: 'ahmednagar',
+  parbani: 'parbhani',
+  poonah: 'pune',
+  poona: 'pune',
+  bombay: 'mumbai',
+  gondiya: 'gondia',
+  bangalore: 'bengaluruurban',
+  bengaluru: 'bengaluruurban',
+  belgaum: 'belagavi',
+  mysore: 'mysuru',
+  gulbarga: 'kalaburagi',
+  hubli: 'dharwad',
+  hubballi: 'dharwad',
+  gurgaon: 'gurugram',
+  noida: 'gautambuddhanagar',
+};
+
+export const normalizeDistrictGeoKey = (val) => {
+  const base = normalizeGeoKey(val).replace(/bhoomi/g, 'bhumi');
+  return DISTRICT_GEO_ALIASES[base] || base;
+};
+
 export function loadSavedPaletteId() {
   try {
     const saved = localStorage.getItem(STORAGE_PALETTE_KEY);

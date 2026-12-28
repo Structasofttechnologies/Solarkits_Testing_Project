@@ -4015,10 +4015,13 @@ export default function EmailStudio({
                             </td>
                             <td className="px-3 py-2 text-slate-600 dark:text-slate-300">
                               <div>{comp.brand_name || '-'}</div>
-                              {comp.sku && <div className="text-[10px] font-mono text-slate-400">{comp.sku}</div>}
+                              {(comp.sku_code || comp.sku) && (
+                                <div className="text-[10px] font-mono text-slate-400">{comp.sku_code || comp.sku}</div>
+                              )}
                             </td>
-                            <td className="px-3 py-2 text-right font-black text-slate-900 dark:text-white">
-                              {comp.qty ?? 1}
+                            <td className="px-3 py-2 text-right font-black text-slate-900 dark:text-white whitespace-nowrap">
+                              {comp.quantity ?? comp.qty ?? 1}
+                              {comp.unit_symbol ? ` ${comp.unit_symbol}` : ''}
                             </td>
                           </tr>
                         ))}
@@ -4052,14 +4055,22 @@ export default function EmailStudio({
                         <div className="min-w-0 flex-1 space-y-0.5 text-[11px]">
                           <div className="font-bold text-slate-900 dark:text-white truncate">{bos.name || `BOS Kit #${bIdx + 1}`}</div>
                           <div className="text-slate-500 truncate">
-                            {[bos.brand_name, bos.sku].filter(Boolean).join(' • ') || 'Standard BOS Package'}
+                            {[bos.brand_name, bos.sku_code || bos.sku].filter(Boolean).join(' • ') || 'Standard BOS Package'}
                           </div>
-                          {(bos.templates || bos.subtypes) && (
-                            <div className="text-[10px] text-slate-400 truncate">
-                              {[bos.templates, bos.subtypes].filter(Boolean).join(' — ')}
-                            </div>
-                          )}
-                          <div className="text-[10px] font-black text-teal-700">Qty: {bos.qty ?? 1}</div>
+                          {(() => {
+                            const tplText = Array.isArray(bos.template_names) && bos.template_names.length > 0
+                              ? bos.template_names.join(', ')
+                              : (bos.templates || '');
+                            const subText = Array.isArray(bos.subtype_names) && bos.subtype_names.length > 0
+                              ? bos.subtype_names.join(', ')
+                              : (bos.subtypes || '');
+                            return (tplText || subText) ? (
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {[tplText, subText].filter(Boolean).join(' — ')}
+                              </div>
+                            ) : null;
+                          })()}
+                          <div className="text-[10px] font-black text-teal-700">Qty: {bos.quantity ?? bos.qty ?? 1}</div>
                         </div>
                       </div>
                     ))}

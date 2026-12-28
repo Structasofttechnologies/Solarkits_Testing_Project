@@ -344,9 +344,15 @@ export async function fetchLiveQueueStatus() {
   }
 }
 
-// ── Live MongoDB Coupons (OfferMaster) ──
-export async function fetchLiveCoupons() {
-  const res = await marketingHttp.get('/coupons');
+// ── Live MongoDB Campaign-Only Coupons (OfferMaster, Hidden from Main Store) ──
+export async function fetchCouponCatalog() {
+  const res = await marketingHttp.get('/coupon-catalog');
+  return res.data?.data || { states: [], warehouses: [], clusters: [], kits: [], variants: [] };
+}
+
+export async function fetchLiveCoupons(sourcePanel = '') {
+  const qs = sourcePanel ? `?source_panel=${encodeURIComponent(sourcePanel)}` : '';
+  const res = await marketingHttp.get(`/coupons${qs}`);
   return res.data?.data || [];
 }
 

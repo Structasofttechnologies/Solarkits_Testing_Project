@@ -28,8 +28,14 @@ const schema = new mongoose.Schema({
         required: true,
         index: true
     },
-    is_active: { type: Boolean, default: true, index: true },
-    notes:     { type: String, trim: true, default: null }
+    is_active:             { type: Boolean, default: true, index: true },
+    can_login:             { type: Boolean, default: true },
+    passcode:              { type: String, default: null }, // bcrypt hashed PIN/passcode for staff login
+    token_version:         { type: Number, default: 0 },
+    failed_login_attempts: { type: Number, default: 0 },
+    last_failed_login_at:  { type: Date, default: null },
+    last_login_at:         { type: Date, default: null },
+    notes:                 { type: String, trim: true, default: null }
 }, {
     collection: 'supplier_staff',
     timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
