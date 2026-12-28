@@ -1378,9 +1378,10 @@ export default function SegmentGroupsPage() {
           field_definitions: cleanFields,
           source_file_name: modalCsvFileName
         });
-        const skippedTotal = Number(importRes?.duplicates_skipped || 0) + Number(importRes?.skipped_verified_epcs || 0);
-        uploadNotice = ` Imported ${importRes?.imported || 0} leads across States & Clusters (Skipped existing/duplicate: ${skippedTotal}).`;
-        if ((importRes?.skipped_details?.length > 0) || skippedTotal > 0) {
+        const skippedDupCount = Number(importRes?.duplicates_skipped || 0);
+        const skippedInvalidCount = Number(importRes?.skipped_invalid || 0);
+        uploadNotice = ` Imported ${importRes?.imported || 0} leads across States & Clusters${skippedDupCount > 0 ? ` (Same-segment duplicates skipped: ${skippedDupCount})` : ''}${skippedInvalidCount > 0 ? ` (Invalid: ${skippedInvalidCount})` : ''}.`;
+        if (importRes?.skipped_details?.length > 0) {
           setDuplicateModalData({
             segmentName: payload.name,
             ...importRes
@@ -1522,14 +1523,15 @@ export default function SegmentGroupsPage() {
 
     await loadSegmentsAndSummary();
 
-    const skippedTotal = Number(res?.duplicates_skipped || 0) + Number(res?.skipped_verified_epcs || 0);
-    const msg = `Imported ${res?.imported || 0} lead(s) across States & Clusters. Skipped ${res?.skipped_verified_epcs || 0} platform account(s) & ${res?.duplicates_skipped || 0} duplicate(s).`;
+    const skippedDupCount = Number(res?.duplicates_skipped || 0);
+    const skippedInvalidCount = Number(res?.skipped_invalid || 0);
+    const msg = `Imported ${res?.imported || 0} lead(s) across States & Clusters${skippedDupCount > 0 ? `. Skipped ${skippedDupCount} duplicate(s) in same segment` : ''}${skippedInvalidCount > 0 ? `. Skipped ${skippedInvalidCount} invalid row(s)` : ''}.`;
     setFeedback({ type: 'success', text: msg });
 
     return {
       success: true,
       message: msg,
-      skippedDetails: res?.skipped_details || (skippedTotal > 0 ? [] : []),
+      skippedDetails: res?.skipped_details || [],
     };
   };
 
@@ -2454,7 +2456,7 @@ export default function SegmentGroupsPage() {
                 </div>
                 <div>
                   <h2 className="text-base font-black text-slate-900 dark:text-white">
-                    Duplicate / Already Registered Leads Blocked
+                    Same-Segment Duplicates / Invalid Rows Skipped
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     <strong>{duplicateModalData.imported || 0}</strong> unique lead(s) were uploaded to{' '}

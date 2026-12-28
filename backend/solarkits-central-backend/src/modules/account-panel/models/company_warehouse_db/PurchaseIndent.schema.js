@@ -365,6 +365,29 @@ const schema = new mongoose.Schema({
     default: 'Draft'
   },
 
+  // Supplier Ready-to-Dispatch gate (unlocks 70% Balance Payment Request in Accounts Panel)
+  po_id: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'purchase_orders',
+    default: null,
+    index: true
+  },
+  po_number: {
+    type: String,
+    default: null,
+    trim: true,
+    uppercase: true,
+    index: true
+  },
+  ready_to_dispatch: {
+    type: Boolean,
+    default: false
+  },
+  ready_to_dispatch_at: {
+    type: Date,
+    default: null
+  },
+
   audit_history: [{
     action: { type: String, required: true },
     performed_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
@@ -386,6 +409,11 @@ const schema = new mongoose.Schema({
   toJSON: { virtuals: true },
   toObject: { virtuals: true }
 });
+
+schema.index({ order_group_id: 1 });
+schema.index({ 'payment.advance_payment.utr_number': 1 }, { sparse: true });
+schema.index({ 'payment.balance_payment.utr_number': 1 }, { sparse: true });
+schema.index({ 'payment.actual_payment.utr_number': 1 }, { sparse: true });
 
 schema.virtual('id').get(function () { return this._id; });
 

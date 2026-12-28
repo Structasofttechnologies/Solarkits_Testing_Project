@@ -15,8 +15,19 @@ import {
   FaTrash,
   FaSave,
   FaUsers,
-  FaCheckDouble
+  FaCheckDouble,
+  FaTimes,
+  FaTools,
+  FaFileInvoiceDollar,
+  FaClipboardCheck,
+  FaChartBar,
+  FaUserPlus,
+  FaTachometerAlt,
+  FaFileContract
 } from "react-icons/fa";
+import PlanAExtensionsPanel from "./PlanAExtensionsPanel";
+import SupplierV4Panels from "./SupplierV4Panels";
+import OemAgreementsTab from "./OemAgreementsTab";
 import { authHeaderObj } from "@/app/authHeader";
 import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
@@ -31,12 +42,20 @@ const fmtINR = (val) =>
     : `₹${Number(val).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const TABS = [
+  { id: "v4_dashboard", label: "Supplier Dashboard", icon: FaTachometerAlt },
+  { id: "v4_onboarding", label: "Supplier Onboarding", icon: FaUserPlus },
+  { id: "oem_agreements", label: "OEM Agreements", icon: FaFileContract },
   { id: "alerts", label: "Demand & Supply Alerts", icon: FaBell },
   { id: "warehouse", label: "WH Suppliers & Eligibility", icon: FaWarehouse },
   { id: "rates", label: "Rates & Benchmark", icon: FaRupeeSign },
-  { id: "payments", label: "Payment Settings", icon: FaCreditCard },
+  { id: "payments", label: "Payment & TAT Terms", icon: FaCreditCard },
   { id: "tat", label: "TAT Triggers", icon: FaClock },
   { id: "profit", label: "Profit % (Admin Only)", icon: FaChartLine },
+  { id: "v4_profit", label: "Kit Blended Profit %", icon: FaChartBar },
+  { id: "service", label: "Service & QR Hub", icon: FaTools },
+  { id: "approvals", label: "Approvals", icon: FaClipboardCheck },
+  { id: "billing", label: "Billing & Payments", icon: FaFileInvoiceDollar },
+  { id: "reports", label: "Reports", icon: FaChartBar },
   { id: "auth", label: "Auth & OTP Settings", icon: FaShieldAlt },
   { id: "staff", label: "Supplier Staff", icon: FaUsers },
   { id: "notifications", label: "Notifications", icon: FaBell }
@@ -101,6 +120,8 @@ export default function SupplierOemManagementHub() {
   // Rates
   const [rateCards, setRateCards] = useState([]);
   const [rateSummary, setRateSummary] = useState({ total: 0, above_benchmark_count: 0 });
+  const [masterBenchmarks, setMasterBenchmarks] = useState([]);
+  const [ratesView, setRatesView] = useState("supplier_rates"); // 'supplier_rates' | 'master_benchmarks'
   const [rateForm, setRateForm] = useState({
     supplier_id: "",
     warehouse_id: "",
@@ -134,10 +155,11 @@ export default function SupplierOemManagementHub() {
   });
   const [selectedPaySupplier, setSelectedPaySupplier] = useState("");
   const [supplierPay, setSupplierPay] = useState({ use_general_defaults: true, credit_period_days: "", advance_percent: "", tds_percent: "", special_terms_notes: "" });
+  const [paymentOverrides, setPaymentOverrides] = useState([]);
 
   // TAT configs
   const [tatConfigs, setTatConfigs] = useState([]);
-  const [tatForm, setTatForm] = useState({ scope: "global", order_type: "all", expected_tat_days: 7, triggers: DEFAULT_TAT_TRIGGERS });
+  const [tatForm, setTatForm] = useState({ id: null, scope: "global", supplier_id: "", warehouse_id: "", order_type: "all", expected_tat_days: 7, triggers: DEFAULT_TAT_TRIGGERS });
 
   // Profitability (Admin only)
   const [profitRows, setProfitRows] = useState([]);
@@ -152,8 +174,33 @@ export default function SupplierOemManagementHub() {
   });
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [adminUnread, setAdminUnread] = useState(0);
+  const [oemAgrReviewCount, setOemAgrReviewCount] = useState(0);
   const [allStaff, setAllStaff] = useState([]);
   const [staffCounts, setStaffCounts] = useState({});
+
+  // Unified enterprise filters (State-wise / Supplier-wise / Warehouse-wise) + Form Toggles
+  const [filterState, setFilterState] = useState("");
+  const [filterSupplier, setFilterSupplier] = useState("");
+  const [filterWarehouse, setFilterWarehouse] = useState("");
+  const [showMappingForm, setShowMappingForm] = useState(false);
+  const [showRateForm, setShowRateForm] = useState(false);
+  const [showPaymentForm, setShowPaymentForm] = useState(false);
+  const [showTatForm, setShowTatForm] = useState(false);
+  // Stage 1: Alert -> Create PO modal & Profit -> Set Net Sales modal
+  const [poModalAlert, setPoModalAlert] = useState(null);
+  const [eligibleForAlert, setEligibleForAlert] = useState([]);
+  const [poAllocSupplier, setPoAllocSupplier] = useState("");
+  const [poAllocQty, setPoAllocQty] = useState("");
+  const [poAllocPrice, setPoAllocPrice] = useState("");
+  const [poDeliveryDays, setPoDeliveryDays] = useState("7");
+  const [poNotes, setPoNotes] = useState("");
+  const [poNetSalesInput, setPoNetSalesInput] = useState("");
+  const [netSalesTarget, setNetSalesTarget] = useState(null);
+  const [netSalesValue, setNetSalesValue] = useState("");
+  const [rateReviewTarget, setRateReviewTarget] = useState(null); // { card, status: 'approved' | 'rejected' }
+  const [rateReviewAgreed, setRateReviewAgreed] = useState("");
+  const [rateReviewRemarks, setRateReviewRemarks] = useState("");
+  const [rateReviewBusy, setRateReviewBusy] = useState(false);
 
   const notify = (msg, type = "success") => {
     setToast({ msg, type });
@@ -162,16 +209,18 @@ export default function SupplierOemManagementHub() {
 
   const loadBase = useCallback(async () => {
     const headers = authHeaderObj();
-    const [whRes, supRes, catRes, mapRes] = await Promise.allSettled([
+    const [whRes, supRes, catRes, mapRes, agrRes] = await Promise.allSettled([
       axios.get(`${MGMT_API}/warehouses`, { headers }),
       axios.get(`${MGMT_API}/suppliers-lite`, { headers }),
       axios.get(`${MGMT_API}/product-catalog`, { headers }),
-      axios.get(`${MGMT_API}/warehouse-mappings`, { headers })
+      axios.get(`${MGMT_API}/warehouse-mappings`, { headers }),
+      axios.get(`${MGMT_API}/oem-agreements`, { headers, params: { status: "signed_by_supplier" } })
     ]);
     if (whRes.status === "fulfilled") setWarehouses(whRes.value?.data?.data || []);
     if (supRes.status === "fulfilled") setSuppliers(supRes.value?.data?.data || []);
     if (catRes.status === "fulfilled" && catRes.value?.data?.data) setCatalog(catRes.value.data.data);
     if (mapRes.status === "fulfilled") setWhMappings(mapRes.value?.data?.data || []);
+    if (agrRes.status === "fulfilled") setOemAgrReviewCount(agrRes.value?.data?.summary?.signed_by_supplier || 0);
   }, []);
 
   const loadTabData = useCallback(async (tab) => {
@@ -194,12 +243,20 @@ export default function SupplierOemManagementHub() {
         setWhMappings(mRes.data?.data || []);
         setEligibilityRules(eRes.data?.data || []);
       } else if (tab === "rates") {
-        const rRes = await axios.get(`${MGMT_API}/rate-cards`, { headers });
+        const [rRes, bRes] = await Promise.all([
+          axios.get(`${MGMT_API}/rate-cards`, { headers }),
+          axios.get(`${MGMT_API}/benchmarks/master`, { headers })
+        ]);
         setRateCards(rRes.data?.data || []);
         setRateSummary(rRes.data?.summary || { total: 0, above_benchmark_count: 0 });
+        setMasterBenchmarks(bRes.data?.data || []);
       } else if (tab === "payments") {
-        const gRes = await axios.get(`${MGMT_API}/payment-settings/general`, { headers });
+        const [gRes, oRes] = await Promise.all([
+          axios.get(`${MGMT_API}/payment-settings/general`, { headers }),
+          axios.get(`${MGMT_API}/payment-settings/overrides`, { headers })
+        ]);
         if (gRes.data?.data) setGeneralPay((p) => ({ ...p, ...gRes.data.data }));
+        setPaymentOverrides(oRes.data?.data || []);
       } else if (tab === "tat") {
         const tRes = await axios.get(`${MGMT_API}/tat-configs`, { headers });
         setTatConfigs(tRes.data?.data || []);
@@ -269,6 +326,7 @@ export default function SupplierOemManagementHub() {
     try {
       await axios.post(`${MGMT_API}/warehouse-mappings`, mappingForm, { headers: authHeaderObj() });
       notify("Warehouse supplier mapping saved");
+      setShowMappingForm(false);
       await loadTabData("warehouse");
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to save mapping", "error");
@@ -302,9 +360,49 @@ export default function SupplierOemManagementHub() {
       await axios.post(`${MGMT_API}/rate-cards`, rateForm, { headers: authHeaderObj() });
       notify("Rate card saved & benchmark variance computed");
       setRateForm((p) => ({ ...p, asking_rate: "", agreed_rate: "", benchmark_rate: "" }));
+      setShowRateForm(false);
       await loadTabData("rates");
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to save rate card", "error");
+    }
+  };
+
+  const handleReviewRate = (card, approvalStatus) => {
+    const defaultAgreed = card.approval_status === "approved" && card.agreed_rate
+      ? card.agreed_rate
+      : card.asking_rate;
+    setRateReviewTarget({ card, status: approvalStatus });
+    setRateReviewAgreed(defaultAgreed !== null && defaultAgreed !== undefined ? String(defaultAgreed) : "");
+    setRateReviewRemarks("");
+  };
+
+  const handleConfirmRateReview = async (e) => {
+    e.preventDefault();
+    if (!rateReviewTarget) return;
+    const { card, status: approvalStatus } = rateReviewTarget;
+    let agreedRate = card.agreed_rate ?? card.asking_rate;
+    if (approvalStatus === "approved") {
+      const num = Number(rateReviewAgreed);
+      if (!Number.isFinite(num) || num <= 0) {
+        notify("Please enter a valid positive agreed rate", "error");
+        return;
+      }
+      agreedRate = num;
+    }
+    setRateReviewBusy(true);
+    try {
+      await axios.patch(
+        `${MGMT_API}/rate-cards/${card._id}/review`,
+        { approval_status: approvalStatus, agreed_rate: agreedRate, remarks: rateReviewRemarks.trim() || null },
+        { headers: authHeaderObj() }
+      );
+      notify(`Rate ${approvalStatus} (Supplier notified via live SSE)`);
+      setRateReviewTarget(null);
+      await loadTabData("rates");
+    } catch (err) {
+      notify(err?.response?.data?.message || "Failed to review rate", "error");
+    } finally {
+      setRateReviewBusy(false);
     }
   };
 
@@ -313,6 +411,7 @@ export default function SupplierOemManagementHub() {
     try {
       await axios.put(`${MGMT_API}/payment-settings/general`, generalPay, { headers: authHeaderObj() });
       notify("General payment settings saved");
+      await loadTabData("payments");
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to save payment settings", "error");
     }
@@ -337,7 +436,9 @@ export default function SupplierOemManagementHub() {
     if (!selectedPaySupplier) return;
     try {
       await axios.put(`${MGMT_API}/payment-settings/suppliers/${selectedPaySupplier}`, supplierPay, { headers: authHeaderObj() });
-      notify("Supplier-wise payment override saved");
+      notify("Supplier-wise payment rule saved");
+      setShowPaymentForm(false);
+      await loadTabData("payments");
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to save supplier override", "error");
     }
@@ -348,10 +449,30 @@ export default function SupplierOemManagementHub() {
     try {
       await axios.post(`${MGMT_API}/tat-configs`, tatForm, { headers: authHeaderObj() });
       notify("Dynamic TAT trigger configuration saved");
+      setShowTatForm(false);
+      setTatForm({ id: null, scope: "global", supplier_id: "", warehouse_id: "", order_type: "all", expected_tat_days: 7, triggers: DEFAULT_TAT_TRIGGERS });
       await loadTabData("tat");
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to save TAT config", "error");
     }
+  };
+
+  const openNewTatModal = () => {
+    setTatForm({ id: null, scope: "global", supplier_id: "", warehouse_id: "", order_type: "all", expected_tat_days: 7, triggers: DEFAULT_TAT_TRIGGERS.map((t) => ({ ...t })) });
+    setShowTatForm(true);
+  };
+
+  const openEditTatModal = (cfg) => {
+    setTatForm({
+      id: cfg._id,
+      scope: cfg.scope || "global",
+      supplier_id: cfg.supplier_id ? String(cfg.supplier_id) : "",
+      warehouse_id: cfg.warehouse_id ? String(cfg.warehouse_id) : "",
+      order_type: cfg.order_type || "all",
+      expected_tat_days: cfg.expected_tat_days ?? 7,
+      triggers: Array.isArray(cfg.triggers) && cfg.triggers.length > 0 ? cfg.triggers : DEFAULT_TAT_TRIGGERS.map((t) => ({ ...t }))
+    });
+    setShowTatForm(true);
   };
 
   const handleSaveAuthSettings = async (e) => {
@@ -365,6 +486,78 @@ export default function SupplierOemManagementHub() {
     }
   };
 
+  const handleOpenPoModal = async (alert) => {
+    setPoModalAlert(alert);
+    setPoAllocQty(String(Math.max(1, Number(alert.net_shortfall_qty || alert.last_order_qty || 1))));
+    setPoAllocSupplier("");
+    setPoAllocPrice("");
+    setPoDeliveryDays("7");
+    setPoNotes("");
+    setPoNetSalesInput("");
+    try {
+      const res = await axios.get(`${MGMT_API}/demand-alerts/${alert._id}/eligible-suppliers`, { headers: authHeaderObj() });
+      const list = res.data?.data || [];
+      setEligibleForAlert(list);
+      if (list.length > 0) {
+        setPoAllocSupplier(list[0].supplier_id);
+        setPoAllocPrice(list[0].approved_rate?.unit_price ?? "");
+        setPoDeliveryDays(String(list[0].lead_time_days > 0 ? list[0].lead_time_days : 7));
+      }
+    } catch {
+      setEligibleForAlert([]);
+      notify("Failed to load eligible suppliers for alert", "error");
+    }
+  };
+
+  const handleCreatePoFromAlert = async (e) => {
+    e.preventDefault();
+    if (!poModalAlert || !poAllocSupplier) return;
+    try {
+      await axios.post(
+        `${MGMT_API}/demand-alerts/${poModalAlert._id}/create-po`,
+        {
+          allocations: [{ supplier_id: poAllocSupplier, qty: Number(poAllocQty), unit_price: poAllocPrice !== "" ? Number(poAllocPrice) : undefined }],
+          expected_delivery_days: Number(poDeliveryDays) || 7,
+          notes: poNotes.trim() || null,
+          net_sales_value_excl_gst: poNetSalesInput !== "" ? Number(poNetSalesInput) : null
+        },
+        { headers: authHeaderObj() }
+      );
+      notify("Supply PO created with locked rate & payment snapshot");
+      setPoModalAlert(null);
+      await loadTabData("alerts");
+    } catch (err) {
+      notify(err?.response?.data?.message || "Failed to create PO from alert", "error");
+    }
+  };
+
+  const handleUpdateNetSales = async (e) => {
+    e.preventDefault();
+    if (!netSalesTarget) return;
+    try {
+      await axios.patch(
+        `${MGMT_API}/profitability/orders/${netSalesTarget.po_id}/net-sales`,
+        { net_sales_value_excl_gst: Number(netSalesValue) },
+        { headers: authHeaderObj() }
+      );
+      notify("Net Sales saved & Profit % recalculated");
+      setNetSalesTarget(null);
+      await loadTabData("profit");
+    } catch (err) {
+      notify(err?.response?.data?.message || "Failed to update net sales", "error");
+    }
+  };
+
+  const handleRunTatCheck = async () => {
+    try {
+      const res = await axios.post(`${MGMT_API}/tat/run-check`, {}, { headers: authHeaderObj() });
+      const d = res.data?.data || {};
+      notify(`TAT Check done: ${d.checked_pos || 0} POs, ${d.checked_tickets || 0} tickets · ${d.alerts_emitted || 0} alerts emitted`);
+    } catch {
+      notify("Failed to run TAT check", "error");
+    }
+  };
+
   const handleMarkAdminRead = async () => {
     try {
       await axios.post(`${MGMT_API}/notifications/mark-read`, {}, { headers: authHeaderObj() });
@@ -373,6 +566,144 @@ export default function SupplierOemManagementHub() {
       notify("Failed to mark notifications read", "error");
     }
   };
+
+  // Derived filter options (100% live from warehouses & suppliers)
+  const stateOptions = [...new Set(warehouses.map((w) => w.state_name).filter(Boolean))].sort();
+  const hasActiveFilters = Boolean(filterState || filterSupplier || filterWarehouse);
+  const clearFilters = () => {
+    setFilterState("");
+    setFilterSupplier("");
+    setFilterWarehouse("");
+  };
+
+  // Map supplierId -> Set of states from assigned warehouses (used for Payment Rules state filter)
+  const supplierStatesMap = {};
+  const supplierWhsMap = {};
+  for (const m of whMappings) {
+    const sid = String(m.supplier_id);
+    if (!supplierStatesMap[sid]) supplierStatesMap[sid] = new Set();
+    if (!supplierWhsMap[sid]) supplierWhsMap[sid] = new Set();
+    if (m.warehouse?.state_name) supplierStatesMap[sid].add(m.warehouse.state_name);
+    if (m.warehouse_id) supplierWhsMap[sid].add(String(m.warehouse_id));
+  }
+
+  const filteredMappings = whMappings.filter((m) => {
+    if (filterState && m.warehouse?.state_name !== filterState) return false;
+    if (filterSupplier && String(m.supplier_id) !== filterSupplier) return false;
+    if (filterWarehouse && String(m.warehouse_id) !== filterWarehouse) return false;
+    return true;
+  });
+
+  const filteredRates = rateCards.filter((c) => {
+    if (filterState && c.warehouse?.state_name !== filterState) return false;
+    if (filterSupplier && String(c.supplier_id) !== filterSupplier) return false;
+    if (filterWarehouse && String(c.warehouse_id) !== filterWarehouse) return false;
+    return true;
+  });
+
+  const filteredPaymentOverrides = paymentOverrides.filter((ov) => {
+    const sid = String(ov.supplier_id);
+    if (filterSupplier && sid !== filterSupplier) return false;
+    if (filterState && !(supplierStatesMap[sid]?.has(filterState))) return false;
+    if (filterWarehouse && !(supplierWhsMap[sid]?.has(filterWarehouse))) return false;
+    return true;
+  });
+
+  const filteredTatConfigs = tatConfigs.filter((cfg) => {
+    if (cfg.scope === "global" && !hasActiveFilters) return true;
+    const sid = cfg.supplier_id ? String(cfg.supplier_id) : "";
+    const wid = cfg.warehouse_id ? String(cfg.warehouse_id) : "";
+    if (filterSupplier && sid !== filterSupplier) return false;
+    if (filterWarehouse && wid !== filterWarehouse) return false;
+    if (filterState) {
+      const whMatch = cfg.warehouse?.state_name === filterState;
+      const supMatch = sid && supplierStatesMap[sid]?.has(filterState);
+      if (!whMatch && !supMatch) return false;
+    }
+    return true;
+  });
+
+  const renderModalShell = (isOpen, onClose, title, subtitle, maxWidthClass, children) => {
+    if (!isOpen) return null;
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-3 sm:p-6"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className={`bg-white border border-slate-200 rounded-2xl shadow-2xl w-full ${maxWidthClass} max-h-[90vh] flex flex-col overflow-hidden`}>
+          <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 bg-slate-50/80">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">{title}</h2>
+              {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close popup"
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition cursor-pointer"
+            >
+              <FaTimes className="text-sm" />
+            </button>
+          </div>
+          <div className="p-6 overflow-y-auto flex-1 space-y-5 bg-white">
+            {children}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderFilterBar = (primaryBtnLabel, _isOpen, onOpen) => (
+    <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2.5 flex-1">
+        <select
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500"
+          value={filterState}
+          onChange={(e) => setFilterState(e.target.value)}
+        >
+          <option value="">All States ({stateOptions.length})</option>
+          {stateOptions.map((st) => <option key={st} value={st}>{st}</option>)}
+        </select>
+        <select
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500"
+          value={filterSupplier}
+          onChange={(e) => setFilterSupplier(e.target.value)}
+        >
+          <option value="">All Partners ({suppliers.length})</option>
+          {suppliers.map((s) => <option key={s._id} value={s._id}>{s.company_name}</option>)}
+        </select>
+        <select
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500"
+          value={filterWarehouse}
+          onChange={(e) => setFilterWarehouse(e.target.value)}
+        >
+          <option value="">All Warehouses ({warehouses.length})</option>
+          {warehouses
+            .filter((w) => !filterState || w.state_name === filterState)
+            .map((w) => <option key={w._id} value={w._id}>{w.name}{w.state_name ? ` (${w.state_name})` : ""}</option>)}
+        </select>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="px-2.5 py-2 rounded-xl text-xs font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+          >
+            Clear Filters
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer bg-indigo-600 text-white hover:bg-indigo-700"
+      >
+        <FaPlus />
+        {primaryBtnLabel}
+      </button>
+    </div>
+  );
 
   return (
     <div className="p-4 md:p-6 space-y-5 bg-slate-50 min-h-screen">
@@ -412,6 +743,7 @@ export default function SupplierOemManagementHub() {
         {TABS.map(({ id, label, icon: Icon }) => {
           const badgeCount =
             id === "alerts" ? alertSummary.open
+            : id === "oem_agreements" ? oemAgrReviewCount
             : id === "warehouse" ? whMappings.length
             : id === "rates" ? rateSummary.above_benchmark_count || rateSummary.total
             : id === "tat" ? tatConfigs.length
@@ -498,7 +830,10 @@ export default function SupplierOemManagementHub() {
                     <tr><td colSpan={10} className="p-6 text-center text-slate-400">No live demand alerts generated yet. Click &ldquo;Recalculate From Live Orders&rdquo; to evaluate current orders &amp; stock.</td></tr>
                   ) : alerts.map((a) => (
                     <tr key={a._id} className="border-t border-slate-100 hover:bg-slate-50">
-                      <td className="p-2.5 font-medium">{a.warehouse_name || a.warehouse_id}</td>
+                      <td className="p-2.5">
+                        <p className="font-semibold text-slate-900">{a.warehouse_name || a.warehouse_id}</p>
+                        {a.warehouse_state && <p className="text-[10px] text-slate-500">{a.warehouse_state}</p>}
+                      </td>
                       <td className="p-2.5 uppercase">{a.order_type}</td>
                       <td className="p-2.5">
                         <span className={`px-2 py-0.5 rounded-full font-semibold ${
@@ -513,13 +848,186 @@ export default function SupplierOemManagementHub() {
                       <td className="p-2.5 text-right">{a.available_stock_qty + a.in_transit_po_qty}</td>
                       <td className="p-2.5 text-right font-bold text-red-700">{a.net_shortfall_qty}</td>
                       <td className="p-2.5">{a.matched_partner_ids?.length || 0}</td>
-                      <td className="p-2.5 uppercase font-semibold">{a.status}</td>
+                      <td className="p-2.5 uppercase font-semibold whitespace-nowrap">
+                        <span className="mr-2">{a.status}</span>
+                        {a.status === "open" && (
+                          <button type="button" onClick={() => handleOpenPoModal(a)} className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold cursor-pointer hover:bg-indigo-700">
+                            Create PO
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
+
+          {renderModalShell(
+            Boolean(poModalAlert),
+            () => setPoModalAlert(null),
+            "Create Supply PO from Demand Alert",
+            poModalAlert ? `${poModalAlert.warehouse_name || "Warehouse"}${poModalAlert.warehouse_state ? ` (${poModalAlert.warehouse_state})` : ""} · ${poModalAlert.item_name}` : "",
+            "max-w-3xl",
+            (() => {
+              const selectedEl = eligibleForAlert.find((x) => x.supplier_id === poAllocSupplier) || null;
+              const estPoValue = (Number(poAllocQty) || 0) * (Number(poAllocPrice) || 0);
+              const netSalesNum = poNetSalesInput !== "" ? Number(poNetSalesInput) : 0;
+              const estProfitPct = netSalesNum > 0 && estPoValue > 0
+                ? (((netSalesNum - estPoValue) / netSalesNum) * 100).toFixed(2)
+                : null;
+              const hasApprovedRate = Boolean(selectedEl?.approved_rate?.unit_price);
+              return (
+                <form onSubmit={handleCreatePoFromAlert} className="space-y-4">
+                  {/* 1. Alert Context Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Order Type</p>
+                      <p className="text-xs font-black text-indigo-700 uppercase mt-0.5">{(poModalAlert?.order_type || "").replace("_", " ")}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Last Order</p>
+                      <p className="text-xs font-black text-slate-900 mt-0.5">{poModalAlert?.last_order_qty ?? 0}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Live Open</p>
+                      <p className="text-xs font-black text-slate-900 mt-0.5">{poModalAlert?.live_open_qty ?? 0}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Stock + PO</p>
+                      <p className="text-xs font-black text-slate-900 mt-0.5">{(poModalAlert?.available_stock_qty || 0) + (poModalAlert?.in_transit_po_qty || 0)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Shortfall</p>
+                      <p className="text-xs font-black text-rose-700 mt-0.5">{poModalAlert?.net_shortfall_qty ?? 0}</p>
+                    </div>
+                  </div>
+
+                  {/* 2. Supplier Selection */}
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">1. Select Eligible Warehouse-Mapped Supplier *</label>
+                    {eligibleForAlert.length === 0 ? (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold">
+                        Is warehouse par abhi koi active Supplier/OEM linked nahi hai. Pehle <strong>WH Suppliers &amp; Eligibility</strong> tab mein supplier link karein.
+                      </div>
+                    ) : (
+                      <select
+                        required
+                        className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none"
+                        value={poAllocSupplier}
+                        onChange={(e) => {
+                          setPoAllocSupplier(e.target.value);
+                          const found = eligibleForAlert.find((x) => x.supplier_id === e.target.value);
+                          setPoAllocPrice(found?.approved_rate?.unit_price ?? "");
+                          setPoDeliveryDays(String(found?.lead_time_days > 0 ? found.lead_time_days : 7));
+                        }}
+                      >
+                        <option value="">Choose supplier...</option>
+                        {eligibleForAlert.map((el) => (
+                          <option key={el.supplier_id} value={el.supplier_id}>
+                            {el.supplier?.company_name} · {el.role_in_warehouse.replace("_", " ").toUpperCase()}{el.is_preferred ? " ★ Preferred" : ""}{el.approved_rate ? ` · Approved ₹${Number(el.approved_rate.unit_price).toLocaleString("en-IN")}` : " · No Approved Rate"}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  {/* 3. Selected Supplier Commercial Snapshot (Read-Only preview of what gets LOCKED on PO) */}
+                  {selectedEl && (
+                    <div className={`rounded-xl p-3.5 border space-y-2.5 text-xs ${hasApprovedRate ? "bg-emerald-50/60 border-emerald-200" : "bg-amber-50/70 border-amber-200"}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-bold uppercase text-indigo-700">
+                            {selectedEl.role_in_warehouse.replace("_", " ")}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-bold uppercase text-slate-700">
+                            {selectedEl.priority} priority
+                          </span>
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            Capacity: <strong>{selectedEl.supply_capacity || 0}</strong> · Lead Time: <strong>{selectedEl.lead_time_days || 7}d</strong>
+                          </span>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${hasApprovedRate ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                          {hasApprovedRate ? "Approved Rate Auto-Loaded" : "Manual Rate Required"}
+                        </span>
+                      </div>
+
+                      {!hasApprovedRate && (
+                        <p className="text-[11px] text-amber-900 font-medium">
+                          Is supplier &amp; warehouse ke liye abhi <strong>Rates &amp; Benchmark</strong> tab mein koi <strong>Approved Rate Card</strong> nahi hai — isliye Unit Price blank hai. Aap neeche final agreed rate enter karke PO lock kar sakte hain.
+                        </p>
+                      )}
+
+                      {hasApprovedRate && selectedEl.approved_rate.is_above_benchmark && (
+                        <p className="text-[11px] text-rose-700 font-bold">
+                          ⚠ Above Benchmark by +{selectedEl.approved_rate.variance_percent}% (Benchmark: {fmtINR(selectedEl.approved_rate.benchmark_rate)})
+                        </p>
+                      )}
+
+                      <div className="pt-2 border-t border-slate-200/70 flex flex-wrap gap-4 text-[11px] text-slate-700">
+                        <span><strong>Payment Terms (Locked on PO):</strong> {selectedEl.effective_payment_terms?.credit_period_days ?? 0} days credit</span>
+                        <span>Advance: <strong>{selectedEl.effective_payment_terms?.advance_percent ?? 0}%</strong></span>
+                        <span>TDS: <strong>{selectedEl.effective_payment_terms?.tds_percent ?? 0}%</strong></span>
+                        <span className="uppercase text-[10px] font-bold text-slate-500">({selectedEl.effective_payment_terms?.source === "supplier_override" ? "Custom Override" : "Global Default"})</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 4. Order Quantity, Price & Delivery Inputs */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">PO Quantity *</label>
+                      <input required type="number" min="1" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none" value={poAllocQty} onChange={(e) => setPoAllocQty(e.target.value)} />
+                      <p className="text-[10px] text-slate-400 mt-0.5">Suggested: {poModalAlert?.net_shortfall_qty ?? 0} units</p>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">Unit Price (₹ excl. GST) *</label>
+                      <input required type="number" min="1" step="0.01" placeholder={hasApprovedRate ? "Auto-loaded" : "e.g. 28500"} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none" value={poAllocPrice} onChange={(e) => setPoAllocPrice(e.target.value)} />
+                      <p className="text-[10px] text-slate-400 mt-0.5">Locks permanently on PO</p>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">Delivery Timeline (Days)</label>
+                      <input type="number" min="1" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none" value={poDeliveryDays} onChange={(e) => setPoDeliveryDays(e.target.value)} />
+                      <p className="text-[10px] text-slate-400 mt-0.5">Used for TAT tracking</p>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">Net Sales (₹ excl. GST)</label>
+                      <input type="number" min="0" step="0.01" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none" placeholder="Optional — for Profit %" value={poNetSalesInput} onChange={(e) => setPoNetSalesInput(e.target.value)} />
+                      <p className="text-[10px] text-slate-400 mt-0.5">Admin-only (hidden from supplier)</p>
+                    </div>
+                  </div>
+
+                  {/* 5. Supplier Note */}
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">Notes / Dispatch Instructions (Optional)</label>
+                    <input className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:border-indigo-500 outline-none" placeholder="e.g. Urgent repeat stock required for Surat region" value={poNotes} onChange={(e) => setPoNotes(e.target.value)} />
+                  </div>
+
+                  {/* 6. Live Calculation Preview Bar */}
+                  <div className="rounded-xl bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-5 text-xs">
+                      <div>
+                        <p className="text-[10px] uppercase text-slate-400 font-bold">Est. PO Value (excl. GST)</p>
+                        <p className="text-base font-black">{fmtINR(estPoValue)}</p>
+                      </div>
+                      {estProfitPct !== null && (
+                        <div>
+                          <p className="text-[10px] uppercase text-slate-400 font-bold">Est. Profit % (Admin Only)</p>
+                          <p className={`text-base font-black ${Number(estProfitPct) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{estProfitPct}%</p>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => setPoModalAlert(null)} className="px-4 py-2 rounded-xl border border-slate-600 text-slate-200 text-xs font-bold cursor-pointer hover:bg-slate-800">Cancel</button>
+                      <button type="submit" disabled={!poAllocSupplier || eligibleForAlert.length === 0} className="px-5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5">
+                        <FaSave /> Create PO &amp; Lock Snapshot
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              );
+            })()
+          )}
 
           <form onSubmit={handleSaveRule} className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
             <div className="md:col-span-2">
@@ -556,128 +1064,245 @@ export default function SupplierOemManagementHub() {
       {/* TAB 2: WAREHOUSE-FIRST SUPPLIER MAPPING & ELIGIBILITY */}
       {activeTab === "warehouse" && (
         <div className="space-y-4">
-          <form onSubmit={handleSaveMapping} className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <h2 className="font-bold text-slate-800 text-sm">Warehouse-Wise Supplier Assignment (Admin-Only Role Control)</h2>
-            <div className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Warehouse</label>
-                <select required className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={mappingForm.warehouse_id} onChange={(e) => setMappingForm({ ...mappingForm, warehouse_id: e.target.value })}>
-                  <option value="">Select Warehouse</option>
-                  {warehouses.map((w) => <option key={w._id} value={w._id}>{w.name} {w.state_name ? `(${w.state_name})` : ""}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Supplier / OEM</label>
-                <select required className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={mappingForm.supplier_id} onChange={(e) => setMappingForm({ ...mappingForm, supplier_id: e.target.value })}>
-                  <option value="">Select Supplier</option>
-                  {suppliers.map((s) => <option key={s._id} value={s._id}>{s.company_name} ({s.brand_name})</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Role in Warehouse</label>
-                <select className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={mappingForm.role_in_warehouse} onChange={(e) => setMappingForm({ ...mappingForm, role_in_warehouse: e.target.value })}>
-                  <option value="supplier">Supplier (Own Brand)</option>
-                  <option value="oem_partner">OEM Partner (SOLARKITS)</option>
-                  <option value="both">Both</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Priority</label>
-                <select className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={mappingForm.priority} onChange={(e) => setMappingForm({ ...mappingForm, priority: e.target.value })}>
-                  <option value="primary">Primary</option>
-                  <option value="secondary">Secondary</option>
-                  <option value="backup">Backup</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Capacity</label>
-                <input type="number" min="0" className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={mappingForm.supply_capacity} onChange={(e) => setMappingForm({ ...mappingForm, supply_capacity: Number(e.target.value) })} />
-              </div>
-              <button type="submit" className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">
-                <FaSave /> Link Supplier
-              </button>
-            </div>
-          </form>
+          {renderFilterBar("Link Supplier & Eligibility", showMappingForm, () => setShowMappingForm(true))}
 
-          <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="bg-slate-100 text-slate-600 uppercase">
-                  <th className="p-2.5">Warehouse</th>
-                  <th className="p-2.5">Supplier</th>
-                  <th className="p-2.5">Role (Admin-Set)</th>
-                  <th className="p-2.5">Priority</th>
-                  <th className="p-2.5">Capacity</th>
-                  <th className="p-2.5">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {whMappings.length === 0 ? (
-                  <tr><td colSpan={6} className="p-6 text-center text-slate-400">No warehouse-supplier mappings configured yet.</td></tr>
-                ) : whMappings.map((m) => (
-                  <tr key={m._id} className="border-t border-slate-100">
-                    <td className="p-2.5 font-medium">{m.warehouse?.name || m.warehouse_id}</td>
-                    <td className="p-2.5">{m.supplier?.company_name || m.supplier_id}</td>
-                    <td className="p-2.5 uppercase font-semibold">{m.role_in_warehouse}</td>
-                    <td className="p-2.5 uppercase">{m.priority}</td>
-                    <td className="p-2.5">{m.supply_capacity}</td>
-                    <td className="p-2.5">
-                      <button onClick={() => handleDeleteMapping(m._id)} className="text-red-600 hover:text-red-800 cursor-pointer"><FaTrash /></button>
-                    </td>
+          {renderModalShell(
+            showMappingForm,
+            () => setShowMappingForm(false),
+            "Link Supplier & Order-Type Eligibility",
+            "Assign a Supplier/OEM to a warehouse and configure order-type eligibility (Loose vs Bulk PO).",
+            "max-w-4xl",
+            <div className="space-y-5">
+              <form onSubmit={handleSaveMapping} className="bg-slate-50/70 border border-slate-200 rounded-2xl p-5 space-y-4">
+                <h3 className="font-bold text-slate-900 text-sm">1. Warehouse-Wise Supplier Assignment (Admin-Only Role Control)</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Warehouse *</label>
+                    <select required className="w-full mt-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold" value={mappingForm.warehouse_id} onChange={(e) => setMappingForm({ ...mappingForm, warehouse_id: e.target.value })}>
+                      <option value="">Select Warehouse</option>
+                      {warehouses.map((w) => <option key={w._id} value={w._id}>{w.name} {w.state_name ? `(${w.state_name})` : ""}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Supplier / OEM *</label>
+                    <select
+                      required
+                      className="w-full mt-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold"
+                      value={mappingForm.supplier_id}
+                      onChange={(e) => {
+                        const sid = e.target.value;
+                        const sup = suppliers.find((x) => String(x._id) === String(sid));
+                        setMappingForm({
+                          ...mappingForm,
+                          supplier_id: sid,
+                          role_in_warehouse: sup?.partner_type || "supplier",
+                          supply_capacity: Number(sup?.supply_capacity || 0)
+                        });
+                      }}
+                    >
+                      <option value="">Select Supplier</option>
+                      {suppliers.map((s) => <option key={s._id} value={s._id}>{s.company_name} ({s.brand_name})</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Role in Warehouse (Locked)</label>
+                    <select
+                      disabled
+                      className="w-full mt-1 px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-indigo-700 cursor-not-allowed"
+                      value={mappingForm.role_in_warehouse}
+                    >
+                      <option value="supplier">Supplier (Own Brand)</option>
+                      <option value="oem_partner">OEM Partner (SOLARKITS)</option>
+                      <option value="both">Both (OEM + Own Brand)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Linked Brand (Locked)</label>
+                    <input
+                      readOnly
+                      disabled
+                      className="w-full mt-1 px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-not-allowed"
+                      value={suppliers.find((x) => String(x._id) === String(mappingForm.supplier_id))?.brand_name || "Select Supplier First"}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Priority</label>
+                    <select className="w-full mt-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold" value={mappingForm.priority} onChange={(e) => setMappingForm({ ...mappingForm, priority: e.target.value })}>
+                      <option value="primary">Primary</option>
+                      <option value="secondary">Secondary</option>
+                      <option value="backup">Backup</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Linked Capacity (Locked)</label>
+                    <input
+                      readOnly
+                      disabled
+                      type="number"
+                      className="w-full mt-1 px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-not-allowed"
+                      value={mappingForm.supply_capacity}
+                    />
+                  </div>
+                  <div className="sm:col-span-2 md:col-span-3 flex items-center justify-between pt-1">
+                    <span className="text-[10px] font-semibold text-slate-500">Role, Brand &amp; Capacity auto-sync from Supplier Onboarding (read-only here).</span>
+                    <button type="submit" className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">
+                      <FaSave /> Save &amp; Link Supplier
+                    </button>
+                  </div>
+                </div>
+              </form>
+
+              <form onSubmit={handleSaveEligibility} className="bg-slate-50/70 border border-slate-200 rounded-2xl p-5 space-y-4">
+                <h3 className="font-bold text-slate-900 text-sm">2. Order-Type Eligibility (Loose vs Bulk PO)</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Order Type</label>
+                    <select className="w-full mt-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold" value={eligForm.order_type} onChange={(e) => setEligForm({ ...eligForm, order_type: e.target.value })}>
+                      <option value="loose">Loose Qty Orders</option>
+                      <option value="bulk_po">Bulk PO Orders</option>
+                      <option value="regular">Regular</option>
+                      <option value="project">Project</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Preferred Supplier Type</label>
+                    <select className="w-full mt-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold" value={eligForm.preferred_supplier_type} onChange={(e) => setEligForm({ ...eligForm, preferred_supplier_type: e.target.value })}>
+                      <option value="supplier">Regular Supplier (Own Brand)</option>
+                      <option value="oem_partner">OEM Partner (SOLARKITS)</option>
+                      <option value="both">Both</option>
+                    </select>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 pb-2 cursor-pointer">
+                    <input type="checkbox" className="w-4 h-4 accent-emerald-600" checked={eligForm.allow_multi_brand} onChange={(e) => setEligForm({ ...eligForm, allow_multi_brand: e.target.checked })} />
+                    Allow Multi-Brand
+                  </label>
+                  <button type="submit" className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
+                    <FaSave /> Save Eligibility ({eligibilityRules.length})
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Warehouse-Supplier Mappings</h3>
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">{filteredMappings.length} Shown</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
+                    <th className="px-5 py-3">Warehouse</th>
+                    <th className="px-4 py-3">State</th>
+                    <th className="px-4 py-3">Supplier</th>
+                    <th className="px-4 py-3">Role (Admin-Set)</th>
+                    <th className="px-4 py-3">Priority</th>
+                    <th className="px-4 py-3 text-right">Capacity</th>
+                    <th className="px-5 py-3 text-right">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <form onSubmit={handleSaveEligibility} className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <h2 className="font-bold text-slate-800 text-sm">Order-Type Eligibility (Loose vs Bulk PO)</h2>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Order Type</label>
-                <select className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={eligForm.order_type} onChange={(e) => setEligForm({ ...eligForm, order_type: e.target.value })}>
-                  <option value="loose">Loose Qty Orders</option>
-                  <option value="bulk_po">Bulk PO Orders</option>
-                  <option value="regular">Regular</option>
-                  <option value="project">Project</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Preferred Supplier Type</label>
-                <select className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={eligForm.preferred_supplier_type} onChange={(e) => setEligForm({ ...eligForm, preferred_supplier_type: e.target.value })}>
-                  <option value="supplier">Regular Supplier (Own Brand)</option>
-                  <option value="oem_partner">OEM Partner (SOLARKITS)</option>
-                  <option value="both">Both</option>
-                </select>
-              </div>
-              <label className="flex items-center gap-2 text-xs font-medium pb-2">
-                <input type="checkbox" checked={eligForm.allow_multi_brand} onChange={(e) => setEligForm({ ...eligForm, allow_multi_brand: e.target.checked })} />
-                Allow Multi-Brand
-              </label>
-              <button type="submit" className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
-                <FaSave /> Save Eligibility ({eligibilityRules.length})
-              </button>
+                </thead>
+                <tbody>
+                  {filteredMappings.length === 0 ? (
+                    <tr><td colSpan={7} className="px-5 py-8 text-center text-slate-400">No warehouse-supplier mappings match the current filters.</td></tr>
+                  ) : filteredMappings.map((m) => (
+                    <tr key={m._id} className="border-t border-slate-100 hover:bg-slate-50/70">
+                      <td className="px-5 py-3 font-bold text-slate-900">{m.warehouse?.name || m.warehouse_id}</td>
+                      <td className="px-4 py-3 text-slate-600">{m.warehouse?.state_name || "—"}</td>
+                      <td className="px-4 py-3 font-medium">{m.supplier?.company_name || m.supplier_id}</td>
+                      <td className="px-4 py-3 uppercase font-bold text-indigo-700">{m.role_in_warehouse}</td>
+                      <td className="px-4 py-3 uppercase text-slate-600">{m.priority}</td>
+                      <td className="px-4 py-3 text-right font-semibold">{m.supply_capacity}</td>
+                      <td className="px-5 py-3 text-right">
+                        <button onClick={() => handleDeleteMapping(m._id)} className="text-rose-600 hover:text-rose-800 cursor-pointer"><FaTrash /></button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </form>
+          </div>
         </div>
       )}
 
       {/* TAB 3: RATES & BENCHMARK HIGHLIGHT */}
       {activeTab === "rates" && (
         <div className="space-y-4">
-          <div className="flex items-center gap-3 text-xs">
-            <span className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 font-semibold">Total Rate Cards: {rateSummary.total}</span>
-            <span className="px-3 py-1.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 font-bold inline-flex items-center gap-1.5">
-              <FaExclamationTriangle /> Above Benchmark: {rateSummary.above_benchmark_count}
-            </span>
+          {renderFilterBar("Add / Compare Rate", showRateForm, () => setShowRateForm(true))}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRatesView("supplier_rates")}
+                className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer border transition ${ratesView === "supplier_rates" ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"}`}
+              >
+                Supplier Rates vs Benchmark ({filteredRates.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRatesView("master_benchmarks")}
+                className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer border transition ${ratesView === "master_benchmarks" ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"}`}
+              >
+                Master Benchmark Prices ({masterBenchmarks.length})
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 font-semibold">Shown Rate Cards: {filteredRates.length} / {rateSummary.total}</span>
+              <span className="px-3 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 font-bold inline-flex items-center gap-1.5">
+                <FaExclamationTriangle /> Above Benchmark: {filteredRates.filter((r) => r.is_above_benchmark).length}
+              </span>
+            </div>
           </div>
 
-          <form onSubmit={handleSaveRate} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Add / Compare Supplier Rate</h3>
-                <p className="text-[11px] text-slate-500">Select Supplier &amp; Warehouse first, then Active Industry/Category and Product Configuration.</p>
+          {ratesView === "master_benchmarks" && (
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+              <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Live Master Benchmark Prices (from SKU Master / Product Configuration)</h3>
+                  <p className="text-[11px] text-slate-500">Single source of truth (`core_db.product_sku_prices`). Any supplier rate above these values is automatically highlighted red.</p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">{masterBenchmarks.length} Active SKUs</span>
               </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
+                      <th className="px-5 py-3">Template</th>
+                      <th className="px-4 py-3">Product Name</th>
+                      <th className="px-4 py-3">SKU Code</th>
+                      <th className="px-4 py-3 text-right">Benchmark Price</th>
+                      <th className="px-4 py-3 text-right">Base Price</th>
+                      <th className="px-5 py-3">Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {masterBenchmarks.length === 0 ? (
+                      <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-400">No active benchmark prices found in product_sku_prices yet.</td></tr>
+                    ) : masterBenchmarks.map((b) => (
+                      <tr key={b._id} className="border-t border-slate-100 hover:bg-slate-50/70">
+                        <td className="px-5 py-2.5 font-semibold text-indigo-700">{b.template_name}</td>
+                        <td className="px-4 py-2.5 font-semibold text-slate-900">{b.product_name}</td>
+                        <td className="px-4 py-2.5 font-mono text-slate-600">{b.sku_code}</td>
+                        <td className="px-4 py-2.5 text-right font-black text-slate-900">{fmtINR(b.benchmark_price)}</td>
+                        <td className="px-4 py-2.5 text-right text-slate-500">{fmtINR(b.base_price)}</td>
+                        <td className="px-5 py-2.5 text-slate-500">{b.updated_at ? new Date(b.updated_at).toLocaleDateString("en-IN") : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {renderModalShell(
+            showRateForm,
+            () => setShowRateForm(false),
+            "Add / Compare Supplier Rate",
+            "Select Supplier & Warehouse first, then Active Industry/Category and Product Configuration.",
+            "max-w-4xl",
+          <form onSubmit={handleSaveRate} className="space-y-4">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                 Active Masters Only
               </span>
@@ -862,33 +1487,44 @@ export default function SupplierOemManagementHub() {
               </button>
             </div>
           </form>
+          )}
 
-          <div className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
-                <tr className="bg-slate-100 text-slate-600 uppercase">
+                <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
                   <th className="p-2.5">Supplier</th>
                   <th className="p-2.5">Warehouse</th>
                   <th className="p-2.5">Project / Product</th>
+                  <th className="p-2.5">SKU / Kit</th>
                   <th className="p-2.5 text-right">Asking</th>
                   <th className="p-2.5 text-right">Agreed</th>
                   <th className="p-2.5 text-right">Benchmark</th>
                   <th className="p-2.5 text-right">Variance</th>
+                  <th className="p-2.5">Status</th>
+                  <th className="p-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {rateCards.length === 0 ? (
-                  <tr><td colSpan={7} className="p-6 text-center text-slate-400">No rate cards added yet.</td></tr>
-                ) : rateCards.map((c) => (
+                {filteredRates.length === 0 ? (
+                  <tr><td colSpan={10} className="p-6 text-center text-slate-400">No rate cards match the current filters.</td></tr>
+                ) : filteredRates.map((c) => (
                   <tr key={c._id} className={`border-t ${c.is_above_benchmark ? "bg-amber-50/90 border-amber-200" : "border-slate-100"}`}>
                     <td className="p-2.5 font-medium">{c.supplier?.company_name || c.supplier_id}</td>
                     <td className="p-2.5">{c.warehouse?.name || c.warehouse_id}</td>
                     <td className="p-2.5">{c.project_type} / {c.product_type}</td>
+                    <td className="p-2.5">
+                      {c.sku_code ? <span className="font-mono font-bold text-slate-800">{c.sku_code}</span> : <span className="text-slate-400">—</span>}
+                      {c.kit_name && <p className="text-[10px] text-indigo-700 font-semibold">{c.kit_name}</p>}
+                    </td>
                     <td className="p-2.5 text-right">{fmtINR(c.asking_rate)}</td>
-                    <td className="p-2.5 text-right">{fmtINR(c.agreed_rate)}</td>
+                    <td className="p-2.5 text-right font-semibold">{fmtINR(c.agreed_rate)}</td>
                     <td className="p-2.5 text-right">{fmtINR(c.benchmark_rate)}</td>
                     <td className="p-2.5 text-right font-bold">
-                      {c.is_above_benchmark ? (
+                      {!c.benchmark_rate ? (
+                        <span className="text-slate-400 text-[11px] font-semibold">No Benchmark</span>
+                      ) : c.is_above_benchmark ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-700">
                           <FaExclamationTriangle /> +{c.variance_percent}% ({fmtINR(c.variance_amount)})
                         </span>
@@ -896,114 +1532,558 @@ export default function SupplierOemManagementHub() {
                         <span className="text-emerald-700 inline-flex items-center gap-1"><FaCheckCircle /> Within Benchmark</span>
                       )}
                     </td>
+                    <td className="p-2.5">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        c.approval_status === "approved" ? "bg-emerald-100 text-emerald-700"
+                          : c.approval_status === "rejected" ? "bg-rose-100 text-rose-700"
+                          : "bg-amber-100 text-amber-800"
+                      }`}>
+                        {c.approval_status}
+                      </span>
+                    </td>
+                    <td className="p-2.5 text-right whitespace-nowrap">
+                      {c.approval_status === "approved" ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                          <FaCheckCircle /> Approved
+                        </span>
+                      ) : c.approval_status === "rejected" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleReviewRate(c, "approved")}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewRate(c, "approved")}
+                            className="px-2.5 py-1 mr-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewRate(c, "rejected")}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 4: GENERAL + SUPPLIER-WISE PAYMENT SETTINGS */}
+      {renderModalShell(
+        Boolean(rateReviewTarget),
+        () => !rateReviewBusy && setRateReviewTarget(null),
+        rateReviewTarget?.status === "approved" ? "Approve Supplier Rate" : "Reject Supplier Rate",
+        `${rateReviewTarget?.card?.supplier?.company_name || "Supplier"} · ${rateReviewTarget?.card?.warehouse?.name || ""}`,
+        "max-w-lg",
+        rateReviewTarget && (() => {
+          const rc = rateReviewTarget.card;
+          const isApprove = rateReviewTarget.status === "approved";
+          const bench = Number(rc.benchmark_rate || 0);
+          const entered = Number(rateReviewAgreed || 0);
+          const diff = bench > 0 && entered > 0 ? entered - bench : 0;
+          const diffPct = bench > 0 && entered > 0 ? ((diff / bench) * 100).toFixed(1) : null;
+          return (
+            <form onSubmit={handleConfirmRateReview} className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Product / Kit</p>
+                  <p className="font-bold text-slate-900 mt-0.5">{rc.project_type} / {rc.product_type}</p>
+                  {rc.sku_code && <p className="font-mono text-[10px] font-bold text-[#1e3a8a] mt-0.5">{rc.sku_code}</p>}
+                </div>
+                <div className="text-right space-y-1">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Asking / Benchmark</p>
+                  <p className="font-black text-slate-900">{fmtINR(rc.asking_rate)}</p>
+                  <p className="text-[10px] font-semibold text-slate-500">Benchmark: {bench > 0 ? fmtINR(bench) : "Not Set"}</p>
+                </div>
+              </div>
+
+              {isApprove && (
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-slate-700">Final Agreed Rate (₹) *</label>
+                  <input
+                    required
+                    autoFocus
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={rateReviewAgreed}
+                    onChange={(e) => setRateReviewAgreed(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border-2 border-slate-200 focus:border-[#1e3a8a] rounded-xl text-sm font-black text-slate-900 outline-none"
+                  />
+                  {bench > 0 && entered > 0 && (
+                    <p className={`text-[11px] font-bold flex items-center gap-1 ${diff > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                      {diff > 0 ? <><FaExclamationTriangle /> +{diffPct}% above benchmark ({fmtINR(diff)})</> : <><FaCheckCircle /> Within benchmark ({fmtINR(Math.abs(diff))} below/at target)</>}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700">Remarks (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={rateReviewRemarks}
+                  onChange={(e) => setRateReviewRemarks(e.target.value)}
+                  placeholder={isApprove ? "Any approval note..." : "Reason for rejection..."}
+                  className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-[#1e3a8a]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" disabled={rateReviewBusy} onClick={() => setRateReviewTarget(null)} className="px-4 py-2 rounded-xl border border-slate-200 bg-white font-bold text-slate-700 cursor-pointer disabled:opacity-50">
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={rateReviewBusy}
+                  className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-white font-black cursor-pointer disabled:opacity-60 ${
+                    isApprove ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"
+                  }`}
+                >
+                  {rateReviewBusy ? <FaSyncAlt className="animate-spin" /> : (isApprove ? <FaCheckCircle /> : <FaTimes />)}
+                  {rateReviewBusy ? "Saving..." : (isApprove ? "Confirm & Approve" : "Confirm Reject")}
+                </button>
+              </div>
+            </form>
+          );
+        })()
+      )}
+
+      {/* TAB 4: GENERAL + SUPPLIER-WISE PAYMENT SETTINGS (ENTERPRISE UI + LIVE LIST) */}
       {activeTab === "payments" && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <form onSubmit={handleSaveGeneralPay} className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <h2 className="font-bold text-slate-800 text-sm">General Payment Settings (Global Defaults)</h2>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Credit Days</label>
-                <input type="number" min="0" className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={generalPay.credit_period_days} onChange={(e) => setGeneralPay({ ...generalPay, credit_period_days: Number(e.target.value) })} />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Advance %</label>
-                <input type="number" min="0" max="100" className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={generalPay.advance_percent} onChange={(e) => setGeneralPay({ ...generalPay, advance_percent: Number(e.target.value) })} />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600">Default TDS %</label>
-                <input type="number" min="0" max="100" className="w-full mt-1 px-2.5 py-1.5 border rounded-lg text-xs" value={generalPay.tds_percent_default} onChange={(e) => setGeneralPay({ ...generalPay, tds_percent_default: Number(e.target.value) })} />
-              </div>
-            </div>
-            <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">
-              <FaSave /> Save General Defaults
-            </button>
-          </form>
+        <div className="space-y-4">
+          {renderFilterBar("Configure Payment Rules", showPaymentForm, () => setShowPaymentForm(true))}
 
-          <form onSubmit={handleSaveSupplierPay} className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <h2 className="font-bold text-slate-800 text-sm">Supplier-Wise Payment Override</h2>
-            <select className="w-full px-2.5 py-1.5 border rounded-lg text-xs" value={selectedPaySupplier} onChange={(e) => handleLoadSupplierPay(e.target.value)}>
-              <option value="">Select Supplier to Override</option>
-              {suppliers.map((s) => <option key={s._id} value={s._id}>{s.company_name}</option>)}
-            </select>
-            <label className="flex items-center gap-2 text-xs font-medium">
-              <input type="checkbox" checked={supplierPay.use_general_defaults} onChange={(e) => setSupplierPay({ ...supplierPay, use_general_defaults: e.target.checked })} />
-              Inherit General Defaults
-            </label>
-            {!supplierPay.use_general_defaults && (
-              <div className="grid grid-cols-3 gap-3">
-                <input type="number" placeholder="Credit Days" className="px-2.5 py-1.5 border rounded-lg text-xs" value={supplierPay.credit_period_days ?? ""} onChange={(e) => setSupplierPay({ ...supplierPay, credit_period_days: Number(e.target.value) })} />
-                <input type="number" placeholder="Advance %" className="px-2.5 py-1.5 border rounded-lg text-xs" value={supplierPay.advance_percent ?? ""} onChange={(e) => setSupplierPay({ ...supplierPay, advance_percent: Number(e.target.value) })} />
-                <input type="number" placeholder="TDS %" className="px-2.5 py-1.5 border rounded-lg text-xs" value={supplierPay.tds_percent ?? ""} onChange={(e) => setSupplierPay({ ...supplierPay, tds_percent: Number(e.target.value) })} />
+          {/* Active Global Default Summary Strip */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Global Credit Period</p>
+              <p className="text-xl font-black text-slate-900 mt-1">{generalPay.credit_period_days ?? 0} <span className="text-xs font-semibold text-slate-500">days</span></p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Global Advance</p>
+              <p className="text-xl font-black text-slate-900 mt-1">{generalPay.advance_percent ?? 0}<span className="text-xs font-semibold text-slate-500">%</span></p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Global Default TDS</p>
+              <p className="text-xl font-black text-slate-900 mt-1">{generalPay.tds_percent_default ?? 0}<span className="text-xs font-semibold text-slate-500">%</span></p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Custom Overrides</p>
+              <p className="text-xl font-black text-indigo-700 mt-1">{paymentOverrides.filter((o) => !o.use_general_defaults).length}</p>
+            </div>
+          </div>
+
+          {/* 2 Configuration Cards inside Centered Popup Modal */}
+          {renderModalShell(
+            showPaymentForm,
+            () => setShowPaymentForm(false),
+            "Configure Payment Rules",
+            "Set global default payment terms or configure a supplier-specific credit, advance & TDS override.",
+            "max-w-5xl",
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <form onSubmit={handleSaveGeneralPay} className="bg-slate-50/70 border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="font-bold text-slate-900 text-sm">General Payment Settings</h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Default commercial terms inherited by all suppliers without a custom rule.</p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold uppercase">Global Default</span>
               </div>
-            )}
-            <button type="submit" disabled={!selectedPaySupplier} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer">
-              <FaSave /> Save Supplier Override
-            </button>
-          </form>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Credit Days</label>
+                  <input type="number" min="0" className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none" value={generalPay.credit_period_days} onChange={(e) => setGeneralPay({ ...generalPay, credit_period_days: Number(e.target.value) })} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Advance %</label>
+                  <input type="number" min="0" max="100" className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none" value={generalPay.advance_percent} onChange={(e) => setGeneralPay({ ...generalPay, advance_percent: Number(e.target.value) })} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Default TDS %</label>
+                  <input type="number" min="0" max="100" className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-indigo-500 outline-none" value={generalPay.tds_percent_default} onChange={(e) => setGeneralPay({ ...generalPay, tds_percent_default: Number(e.target.value) })} />
+                </div>
+              </div>
+              <div className="pt-1">
+                <button type="submit" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs cursor-pointer">
+                  <FaSave /> Save General Defaults
+                </button>
+              </div>
+            </form>
+
+            <form onSubmit={handleSaveSupplierPay} className="bg-slate-50/70 border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="font-bold text-slate-900 text-sm">Supplier-Wise Payment Override</h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Configure custom credit, advance &amp; TDS terms for a specific supplier.</p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">Per Supplier</span>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Select Supplier *</label>
+                <select className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 outline-none" value={selectedPaySupplier} onChange={(e) => handleLoadSupplierPay(e.target.value)}>
+                  <option value="">Choose a supplier to configure...</option>
+                  {suppliers.map((s) => <option key={s._id} value={s._id}>{s.company_name}{s.brand_name ? ` (${s.brand_name})` : ""}</option>)}
+                </select>
+              </div>
+              <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input type="checkbox" className="w-4 h-4 accent-emerald-600" checked={supplierPay.use_general_defaults} onChange={(e) => setSupplierPay({ ...supplierPay, use_general_defaults: e.target.checked })} />
+                Inherit General Defaults ({generalPay.credit_period_days ?? 0}d / {generalPay.advance_percent ?? 0}% / {generalPay.tds_percent_default ?? 0}%)
+              </label>
+              {!supplierPay.use_general_defaults && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Credit Days</label>
+                    <input type="number" min="0" placeholder="e.g. 45" className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 outline-none" value={supplierPay.credit_period_days ?? ""} onChange={(e) => setSupplierPay({ ...supplierPay, credit_period_days: Number(e.target.value) })} />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Advance %</label>
+                    <input type="number" min="0" max="100" placeholder="e.g. 10" className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 outline-none" value={supplierPay.advance_percent ?? ""} onChange={(e) => setSupplierPay({ ...supplierPay, advance_percent: Number(e.target.value) })} />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">TDS %</label>
+                    <input type="number" min="0" max="100" placeholder="e.g. 2" className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 outline-none" value={supplierPay.tds_percent ?? ""} onChange={(e) => setSupplierPay({ ...supplierPay, tds_percent: Number(e.target.value) })} />
+                  </div>
+                </div>
+              )}
+              <div className="pt-1">
+                <button type="submit" disabled={!selectedPaySupplier} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 shadow-xs cursor-pointer">
+                  <FaSave /> Save Supplier Rule
+                </button>
+              </div>
+            </form>
+          </div>
+          )}
+
+          {/* Live Saved Payment Rules List */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Saved Supplier Payment Rules</h3>
+                <p className="text-[11px] text-slate-500">Live view of every configured supplier rule and its effective terms.</p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">{filteredPaymentOverrides.length} Shown</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
+                    <th className="px-5 py-3">Supplier</th>
+                    <th className="px-4 py-3">Rule Type</th>
+                    <th className="px-4 py-3 text-right">Credit Days</th>
+                    <th className="px-4 py-3 text-right">Advance %</th>
+                    <th className="px-4 py-3 text-right">TDS %</th>
+                    <th className="px-4 py-3">Last Updated</th>
+                    <th className="px-5 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredPaymentOverrides.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-5 py-8 text-center text-slate-400">
+                        No supplier-specific payment rules match the current filters. All other suppliers inherit the Global Defaults above.
+                      </td>
+                    </tr>
+                  ) : filteredPaymentOverrides.map((ov) => (
+                    <tr key={ov._id} className="border-t border-slate-100 hover:bg-slate-50/70 transition">
+                      <td className="px-5 py-3">
+                        <p className="font-bold text-slate-900">{ov.supplier?.company_name || ov.supplier_id}</p>
+                        {ov.supplier?.brand_name && <p className="text-[10px] text-slate-500">{ov.supplier.brand_name}</p>}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                          ov.use_general_defaults
+                            ? "bg-slate-100 text-slate-600"
+                            : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        }`}>
+                          {ov.use_general_defaults ? "Global Default" : "Custom Override"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-800">{ov.effective_credit_days} days</td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-800">{ov.effective_advance_percent}%</td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-800">{ov.effective_tds_percent}%</td>
+                      <td className="px-4 py-3 text-slate-500">{ov.updated_at ? new Date(ov.updated_at).toLocaleString("en-IN") : "—"}</td>
+                      <td className="px-5 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPaymentForm(true);
+                            handleLoadSupplierPay(String(ov.supplier_id));
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-bold text-[11px] cursor-pointer"
+                        >
+                          Edit Rule
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* TAB 5: DYNAMIC TAT TRIGGERS */}
+      {/* TAB 5: DYNAMIC TAT TRIGGERS (LIST-FIRST + FILTER BAR + POPUP MODAL) */}
       {activeTab === "tat" && (
-        <form onSubmit={handleSaveTat} className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-bold text-slate-800 text-sm">Dynamic TAT Tracker &amp; Trigger Settings ({tatConfigs.length} saved configs)</h2>
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold">Expected TAT Days:</label>
-              <input type="number" min="0" className="w-20 px-2 py-1 border rounded-lg text-xs" value={tatForm.expected_tat_days} onChange={(e) => setTatForm({ ...tatForm, expected_tat_days: Number(e.target.value) })} />
-              <button type="submit" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white cursor-pointer">
-                <FaSave /> Save Config
-              </button>
+        <div className="space-y-4">
+          {renderFilterBar("Configure TAT Rules", showTatForm, openNewTatModal)}
+          <div className="flex justify-end">
+            <button type="button" onClick={handleRunTatCheck} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer">
+              <FaSyncAlt /> Run TAT Check Now
+            </button>
+          </div>
+
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Saved TAT Configs</p>
+              <p className="text-xl font-black text-slate-900 mt-1">{tatConfigs.length}</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Global Defaults</p>
+              <p className="text-xl font-black text-indigo-700 mt-1">{tatConfigs.filter((c) => c.scope === "global").length}</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Warehouse Rules</p>
+              <p className="text-xl font-black text-emerald-700 mt-1">{tatConfigs.filter((c) => c.scope === "warehouse").length}</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Supplier Overrides</p>
+              <p className="text-xl font-black text-amber-700 mt-1">{tatConfigs.filter((c) => c.scope === "supplier").length}</p>
             </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="bg-slate-100 text-slate-600 uppercase">
-                  <th className="p-2.5">Enabled</th>
-                  <th className="p-2.5">Trigger Event</th>
-                  <th className="p-2.5">Threshold</th>
-                  <th className="p-2.5">Unit</th>
-                  <th className="p-2.5">Notify Roles</th>
-                  <th className="p-2.5">Channels</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tatForm.triggers.map((t, idx) => (
-                  <tr key={t.event_key} className="border-t border-slate-100">
-                    <td className="p-2.5">
-                      <input type="checkbox" checked={t.is_enabled} onChange={(e) => {
-                        const next = [...tatForm.triggers];
-                        next[idx] = { ...t, is_enabled: e.target.checked };
-                        setTatForm({ ...tatForm, triggers: next });
-                      }} />
-                    </td>
-                    <td className="p-2.5 font-medium">{t.label}</td>
-                    <td className="p-2.5">
-                      <input type="number" min="0" className="w-20 px-2 py-1 border rounded text-xs" value={t.threshold_value} onChange={(e) => {
-                        const next = [...tatForm.triggers];
-                        next[idx] = { ...t, threshold_value: Number(e.target.value) };
-                        setTatForm({ ...tatForm, triggers: next });
-                      }} />
-                    </td>
-                    <td className="p-2.5 uppercase">{t.threshold_unit}</td>
-                    <td className="p-2.5 text-slate-600">{(t.notify_roles || []).join(", ")}</td>
-                    <td className="p-2.5 uppercase text-slate-600">{(t.channels || []).join(", ")}</td>
+
+          {/* Centered Popup Modal for Adding / Editing TAT Rules */}
+          {renderModalShell(
+            showTatForm,
+            () => setShowTatForm(false),
+            tatForm.id ? "Edit TAT & Alert Trigger Rule" : "Configure TAT & Alert Trigger Rules",
+            "Define expected turnaround days and automated alert triggers globally, by warehouse, or per supplier.",
+            "max-w-5xl",
+            <form onSubmit={handleSaveTat} className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 bg-slate-50/70 border border-slate-200 rounded-2xl p-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Rule Scope *</label>
+                  <select
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-indigo-500"
+                    value={tatForm.scope}
+                    onChange={(e) => setTatForm({ ...tatForm, scope: e.target.value, supplier_id: "", warehouse_id: "" })}
+                  >
+                    <option value="global">Global Default</option>
+                    <option value="warehouse">Warehouse-Wise</option>
+                    <option value="supplier">Supplier-Wise</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Order Type</label>
+                  <select
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-indigo-500"
+                    value={tatForm.order_type}
+                    onChange={(e) => setTatForm({ ...tatForm, order_type: e.target.value })}
+                  >
+                    <option value="all">All Order Types</option>
+                    <option value="loose">Loose Qty Orders</option>
+                    <option value="bulk_po">Bulk PO Orders</option>
+                    <option value="regular">Regular</option>
+                    <option value="project">Project</option>
+                    <option value="emergency">Emergency</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Expected TAT Days *</label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-indigo-500"
+                    value={tatForm.expected_tat_days}
+                    onChange={(e) => setTatForm({ ...tatForm, expected_tat_days: Number(e.target.value) })}
+                  />
+                </div>
+                {tatForm.scope === "supplier" && (
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">Supplier *</label>
+                    <select
+                      required
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-indigo-500"
+                      value={tatForm.supplier_id}
+                      onChange={(e) => setTatForm({ ...tatForm, supplier_id: e.target.value })}
+                    >
+                      <option value="">Select Supplier</option>
+                      {suppliers.map((s) => <option key={s._id} value={s._id}>{s.company_name}</option>)}
+                    </select>
+                  </div>
+                )}
+                {(tatForm.scope === "warehouse" || tatForm.scope === "supplier") && (
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                      Warehouse {tatForm.scope === "warehouse" ? "*" : "(Optional)"}
+                    </label>
+                    <select
+                      required={tatForm.scope === "warehouse"}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-indigo-500"
+                      value={tatForm.warehouse_id}
+                      onChange={(e) => setTatForm({ ...tatForm, warehouse_id: e.target.value })}
+                    >
+                      <option value="">{tatForm.scope === "warehouse" ? "Select Warehouse" : "All Warehouses"}</option>
+                      {warehouses.map((w) => <option key={w._id} value={w._id}>{w.name}{w.state_name ? ` (${w.state_name})` : ""}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
+                        <th className="px-4 py-3">Enabled</th>
+                        <th className="px-4 py-3">Trigger Event</th>
+                        <th className="px-4 py-3">Threshold</th>
+                        <th className="px-4 py-3">Unit</th>
+                        <th className="px-4 py-3">Notify Roles</th>
+                        <th className="px-4 py-3">Channels</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tatForm.triggers.map((t, idx) => (
+                        <tr key={t.event_key} className="border-t border-slate-100 hover:bg-slate-50/70">
+                          <td className="px-4 py-2.5">
+                            <input type="checkbox" className="w-4 h-4 accent-indigo-600 cursor-pointer" checked={t.is_enabled} onChange={(e) => {
+                              const next = [...tatForm.triggers];
+                              next[idx] = { ...t, is_enabled: e.target.checked };
+                              setTatForm({ ...tatForm, triggers: next });
+                            }} />
+                          </td>
+                          <td className="px-4 py-2.5 font-semibold text-slate-800">{t.label}</td>
+                          <td className="px-4 py-2.5">
+                            <input type="number" min="0" className="w-20 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold" value={t.threshold_value} onChange={(e) => {
+                              const next = [...tatForm.triggers];
+                              next[idx] = { ...t, threshold_value: Number(e.target.value) };
+                              setTatForm({ ...tatForm, triggers: next });
+                            }} />
+                          </td>
+                          <td className="px-4 py-2.5 uppercase font-bold text-slate-500">{t.threshold_unit}</td>
+                          <td className="px-4 py-2.5 text-slate-600">{(t.notify_roles || []).join(", ")}</td>
+                          <td className="px-4 py-2.5 uppercase text-slate-600">{(t.channels || []).join(", ")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowTatForm(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs cursor-pointer"
+                >
+                  <FaSave /> {tatForm.id ? "Update TAT Rule" : "Save TAT Rule"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Saved TAT Configurations List */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Saved TAT Configurations</h3>
+                <p className="text-[11px] text-slate-500">Live list of active turnaround time and alert trigger rules.</p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">{filteredTatConfigs.length} Shown</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] tracking-wider border-b border-slate-200">
+                    <th className="px-5 py-3">Scope</th>
+                    <th className="px-4 py-3">Partner / Warehouse</th>
+                    <th className="px-4 py-3">State</th>
+                    <th className="px-4 py-3">Order Type</th>
+                    <th className="px-4 py-3 text-right">Expected TAT</th>
+                    <th className="px-4 py-3 text-center">Active Triggers</th>
+                    <th className="px-4 py-3">Last Updated</th>
+                    <th className="px-5 py-3 text-right">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {filteredTatConfigs.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-5 py-8 text-center text-slate-400">
+                        No TAT configurations saved yet. Click &ldquo;Configure TAT Rules&rdquo; to create your first rule.
+                      </td>
+                    </tr>
+                  ) : filteredTatConfigs.map((cfg) => (
+                    <tr key={cfg._id} className="border-t border-slate-100 hover:bg-slate-50/70 transition">
+                      <td className="px-5 py-3">
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                          cfg.scope === "global"
+                            ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                            : cfg.scope === "warehouse"
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border border-amber-200"
+                        }`}>
+                          {cfg.scope}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        {cfg.scope === "global"
+                          ? "All Suppliers & Warehouses"
+                          : (
+                            <div>
+                              {cfg.supplier?.company_name && <p>{cfg.supplier.company_name}</p>}
+                              {cfg.warehouse?.name && <p className={cfg.supplier?.company_name ? "text-[10px] text-slate-500 font-medium" : ""}>{cfg.warehouse.name}</p>}
+                              {!cfg.supplier?.company_name && !cfg.warehouse?.name && "—"}
+                            </div>
+                          )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">{cfg.warehouse?.state_name || "—"}</td>
+                      <td className="px-4 py-3 uppercase font-semibold text-slate-700">{cfg.order_type || "all"}</td>
+                      <td className="px-4 py-3 text-right font-black text-slate-900">{cfg.expected_tat_days} days</td>
+                      <td className="px-4 py-3 text-center">
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px]">
+                          {(cfg.triggers || []).filter((t) => t.is_enabled).length} / {(cfg.triggers || []).length}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-slate-500">{cfg.updated_at ? new Date(cfg.updated_at).toLocaleString("en-IN") : "—"}</td>
+                      <td className="px-5 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => openEditTatModal(cfg)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-bold text-[11px] cursor-pointer"
+                        >
+                          Edit Rule
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </form>
+        </div>
       )}
 
       {/* TAB 6: ADMIN-ONLY PROFITABILITY */}
@@ -1053,13 +2133,60 @@ export default function SupplierOemManagementHub() {
                     <td className="p-2.5 text-right">{fmtINR(r.net_sales_value_excl_gst)}</td>
                     <td className="p-2.5 text-right">{fmtINR(r.total_landed_cost_excl_gst)}</td>
                     <td className="p-2.5 text-right">{fmtINR(r.weighted_avg_landed_unit_cost)}</td>
-                    <td className="p-2.5 text-right font-bold">{r.profit_percent !== null ? `${r.profit_percent}%` : "—"}</td>
+                    <td className="p-2.5 text-right font-bold">
+                      {r.profit_percent !== null ? `${r.profit_percent}%` : "—"}
+                      <button
+                        type="button"
+                        onClick={() => { setNetSalesTarget(r); setNetSalesValue(String(r.net_sales_value_excl_gst || "")); }}
+                        className="ml-2 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold cursor-pointer hover:bg-indigo-100"
+                      >
+                        Set Sales
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          {renderModalShell(
+            Boolean(netSalesTarget),
+            () => setNetSalesTarget(null),
+            `Set Net Sales Value — ${netSalesTarget?.po_number || ""}`,
+            "Enter Net Sales (excl. GST ITC) to calculate live Admin-only Profit %.",
+            "max-w-md",
+            <form onSubmit={handleUpdateNetSales} className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">Net Sales Value (excl. GST) (₹) *</label>
+                <input required type="number" min="0" step="0.01" className="w-full px-3 py-2 border rounded-xl text-xs font-semibold" value={netSalesValue} onChange={(e) => setNetSalesValue(e.target.value)} />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setNetSalesTarget(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Cancel</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer">Save &amp; Recalculate</button>
+              </div>
+            </form>
+          )}
         </div>
+      )}
+
+      {/* TAB: STANDALONE OEM PARTNER AGREEMENTS */}
+      {activeTab === "oem_agreements" && (
+        <OemAgreementsTab
+          suppliers={suppliers}
+          catalog={catalog}
+          notify={notify}
+          onCountChange={setOemAgrReviewCount}
+        />
+      )}
+
+      {/* TABS: V4 (Supplier Dashboard, Admin-Only Onboarding, Kit Blended Profit %) */}
+      {["v4_dashboard", "v4_onboarding", "v4_profit"].includes(activeTab) && (
+        <SupplierV4Panels section={activeTab} warehouses={warehouses} catalog={catalog} notify={notify} />
+      )}
+
+      {/* TABS: STAGE 2 & STAGE 3 EXTENSIONS (Service & QR, Approvals, Billing & Payments, Reports) */}
+      {["service", "approvals", "billing", "reports"].includes(activeTab) && (
+        <PlanAExtensionsPanel section={activeTab} suppliers={suppliers} warehouses={warehouses} notify={notify} />
       )}
 
       {/* TAB 7: DYNAMIC AUTH & OTP SETTINGS */}

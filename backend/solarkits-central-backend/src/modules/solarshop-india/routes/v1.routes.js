@@ -31,10 +31,16 @@ router.get("/sync-stream", (req, res) => {
     }
   }, 25000);
 
-  req.on("close", () => {
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
     clearInterval(heartbeat);
     unsubscribe();
-  });
+  };
+
+  req.on("close", cleanup);
+  res.on("close", cleanup);
 });
 
 router.use("/auth", require("./v1.routes/auth.route"));

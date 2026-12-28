@@ -7,11 +7,13 @@ const ctrl = require('../controller/supplier_mgmt.handler');
 router.use(check_auth);
 
 // Phase 0: Demand & Supply Alerts (Last-Order Baseline + Surge + No-Supplier)
-router.get('/demand-alerts',            ctrl.listDemandAlerts);
-router.post('/demand-alerts/recalculate', ctrl.recalculateAlerts);
-router.patch('/demand-alerts/:id/status', ctrl.updateAlertStatus);
-router.get('/demand-rules',             ctrl.listDemandRules);
-router.post('/demand-rules',            ctrl.upsertDemandRule);
+router.get('/demand-alerts',                        ctrl.listDemandAlerts);
+router.post('/demand-alerts/recalculate',           ctrl.recalculateAlerts);
+router.patch('/demand-alerts/:id/status',           ctrl.updateAlertStatus);
+router.get('/demand-alerts/:id/eligible-suppliers', ctrl.getEligibleSuppliersForAlert);
+router.post('/demand-alerts/:id/create-po',         ctrl.createPoFromAlert);
+router.get('/demand-rules',                         ctrl.listDemandRules);
+router.post('/demand-rules',                        ctrl.upsertDemandRule);
 
 // Order-Type Eligibility Matrix (Loose vs Bulk PO)
 router.get('/eligibility-rules',        ctrl.listEligibilityRules);
@@ -30,6 +32,7 @@ router.get('/warehouses/:warehouseId/kits',     ctrl.getWarehouseRegionalKits);
 router.patch('/suppliers/:id/partner-type',     ctrl.updateSupplierPartnerType);
 
 // Rate Cards + Live Benchmark Highlight (Boss SS 4)
+router.get('/benchmarks/master',        ctrl.getMasterBenchmarks);
 router.get('/rate-cards',               ctrl.listRateCards);
 router.post('/rate-cards',              ctrl.createOrUpdateRateCard);
 router.patch('/rate-cards/:id/review',  ctrl.reviewRateCard);
@@ -37,6 +40,7 @@ router.patch('/rate-cards/:id/review',  ctrl.reviewRateCard);
 // General + Supplier-Wise Payment Settings (Boss SS 1)
 router.get('/payment-settings/general',                 ctrl.getGeneralPaymentSettings);
 router.put('/payment-settings/general',                 ctrl.saveGeneralPaymentSettings);
+router.get('/payment-settings/overrides',               ctrl.listSupplierPaymentOverrides);
 router.get('/payment-settings/suppliers/:supplierId',   ctrl.getSupplierPaymentSettings);
 router.put('/payment-settings/suppliers/:supplierId',   ctrl.saveSupplierPaymentSettings);
 
@@ -45,8 +49,9 @@ router.get('/tat-configs',              ctrl.listTatConfigs);
 router.post('/tat-configs',             ctrl.upsertTatConfig);
 
 // ADMIN-ONLY Profitability % (Loose per-order + 3-Mo PO Weighted Avg) (Boss SS 5)
-router.get('/profitability/orders',             ctrl.getOrderProfitabilitySummary);
-router.post('/profitability/orders/:poId/batch', ctrl.addPoSupplyBatch);
+router.get('/profitability/orders',                  ctrl.getOrderProfitabilitySummary);
+router.post('/profitability/orders/:poId/batch',     ctrl.addPoSupplyBatch);
+router.patch('/profitability/orders/:poId/net-sales', ctrl.updatePoNetSalesValue);
 
 // Dynamic Auth & OTP Settings (Email / Phone toggles)
 router.get('/auth-settings',                    ctrl.getAuthSettings);

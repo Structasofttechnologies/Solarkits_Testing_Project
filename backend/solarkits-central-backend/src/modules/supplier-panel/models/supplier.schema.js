@@ -150,6 +150,47 @@ const supplierSchema = new mongoose.Schema({
         changed_at:         { type: Date, default: Date.now }
     }],
 
+    // ── Plan A v4: Admin-Only Onboarding, Multi-Select Active Hierarchy & Factory ──
+    onboarded_by_admin:      { type: Boolean, default: false },
+    requested_partner_type:  { type: String, enum: ['supplier', 'oem_partner', 'both', null], default: null },
+    oem_partner_status: {
+        type: String,
+        enum: ['not_oem', 'agreement_pending', 'sent_to_supplier', 'signed_pending_approval', 'confirmed_oem', 'rejected'],
+        default: 'not_oem',
+        index: true
+    },
+    active_oem_agreement_id: { type: mongoose.Schema.Types.ObjectId, ref: 'oem_partner_agreements', default: null },
+    allowed_order_types:     [{ type: String, enum: ['loose', 'bulk_po'] }],
+    industry_type_ids:       [{ type: mongoose.Schema.Types.ObjectId }],
+    project_category_ids:    [{ type: mongoose.Schema.Types.ObjectId }],
+    subcategory_ids:         [{ type: mongoose.Schema.Types.ObjectId }],
+    system_type_ids:         [{ type: mongoose.Schema.Types.ObjectId }],
+    capacity_range_ids:      [{ type: mongoose.Schema.Types.ObjectId }],
+    assigned_combo_kit_ids:  [{ type: mongoose.Schema.Types.ObjectId }],
+    assigned_template_ids:   [{ type: mongoose.Schema.Types.ObjectId }],
+    assigned_subtype_ids:    [{ type: mongoose.Schema.Types.ObjectId }],
+    assigned_product_ids:    [{ type: mongoose.Schema.Types.ObjectId }],
+    assigned_sku_ids:        [{ type: mongoose.Schema.Types.ObjectId }],
+    warehouse_kit_assignments: [{
+        warehouse_id:      { type: mongoose.Schema.Types.ObjectId, required: true },
+        combo_kit_ids:     [{ type: mongoose.Schema.Types.ObjectId }],
+        industry_type_ids: [{ type: mongoose.Schema.Types.ObjectId }]
+    }],
+    // Products & SKUs ticked by the Supplier in their 'My Products' tab (shown in 'Rates & Capacity')
+    selected_combo_kit_ids:  [{ type: mongoose.Schema.Types.ObjectId }],
+    selected_product_ids:    [{ type: mongoose.Schema.Types.ObjectId }],
+    selected_template_ids:   [{ type: mongoose.Schema.Types.ObjectId }],
+    selected_subtype_ids:    [{ type: mongoose.Schema.Types.ObjectId }],
+    selected_sku_ids:        [{ type: mongoose.Schema.Types.ObjectId }],
+    factory_addresses: [{
+        label:         { type: String, trim: true, default: 'Main Factory' },
+        address:       { type: String, trim: true, default: null },
+        city:          { type: String, trim: true, default: null },
+        state:         { type: String, trim: true, default: null },
+        pincode:       { type: String, trim: true, default: null },
+        contact_phone: { type: String, trim: true, default: null }
+    }],
+
     state_requests: [{
         state: { type: String, required: true },
         office_location: {

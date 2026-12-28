@@ -817,11 +817,25 @@ exports.update_lead = async (req, res) => {
             : `${cleanPhone}@epc.solarkits.in`;
 
           if (EpcAccount) {
+            const leadGstNormalized = lead.gst_number ? String(lead.gst_number).trim().toUpperCase() : null;
+            const hasCheckableGst = Boolean(leadGstNormalized && leadGstNormalized.length >= 10 && leadGstNormalized !== 'PENDING');
+            const phoneVariants = cleanPhone.length === 10
+              ? [cleanPhone, `+91${cleanPhone}`, `91${cleanPhone}`]
+              : (cleanPhone ? [cleanPhone] : []);
+            const epcDupOr = [{ email: epcEmail }];
+            if (phoneVariants.length > 0) {
+              epcDupOr.push(
+                { whatsapp: { $in: phoneVariants } },
+                { mobile: { $in: phoneVariants } },
+                { registered_whatsapp: { $in: phoneVariants } }
+              );
+            }
+            if (hasCheckableGst) {
+              epcDupOr.push({ gstin: leadGstNormalized });
+            }
+
             let existingAccount = await EpcAccount.findOne({
-              $or: [
-                { email: epcEmail },
-                { whatsapp: cleanPhone }
-              ],
+              $or: epcDupOr,
               deleted_at: null
             });
 
@@ -829,8 +843,8 @@ exports.update_lead = async (req, res) => {
             if (!existingAccount) {
               const defaultPassword = cleanPhone.slice(-4) || '1234';
               const passwordHash = await bcrypt.hash(defaultPassword, 10);
-              const leadGst = lead.gst_number ? String(lead.gst_number).trim().toUpperCase() : null;
-              const hasValidGst = Boolean(leadGst && leadGst.length >= 10 && leadGst !== 'PENDING');
+              const leadGst = hasCheckableGst ? leadGstNormalized : null;
+              const hasValidGst = hasCheckableGst;
               lead.gst_verification_status = hasValidGst ? 'pending_admin' : 'unverified';
               const createdAcc = await EpcAccount.create({
                 name: lead.name,

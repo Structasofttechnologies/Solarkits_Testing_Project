@@ -22,7 +22,7 @@ const { emitNotification } = require('../services/supplierNotification.service')
 const { buildWarehouseMap } = require('../services/warehouseLookup.service');
 const WarehouseKitPartnerMapping = require('../../admin-panel/models/core_db/warehouse_kit_partner_mapping.schema');
 const { recalculateDemandAlerts } = require('../services/demandSupplyEngine.service');
-const { computeBenchmarkVariance, resolveLiveBenchmarkRate } = require('../services/benchmark.service');
+const { computeBenchmarkVariance, resolveLiveBenchmarkRate, listMasterBenchmarks } = require('../services/benchmark.service');
 const { computeOrderProfitability } = require('../services/profitability.service');
 
 const getActor = (req) => ({
@@ -50,14 +50,25 @@ const listDemandAlerts = async (req, res) => {
             .limit(250)
             .lean();
 
+        const whIds = [...new Set(alerts.map(a => a.warehouse_id?.toString()).filter(Boolean))];
+        const whMap = whIds.length ? await buildWarehouseMap(whIds) : new Map();
+        const enriched = alerts.map(a => {
+            const wh = whMap.get(a.warehouse_id?.toString());
+            return {
+                ...a,
+                warehouse_name: wh?.name || a.warehouse_name || null,
+                warehouse_state: wh?.state_name || null
+            };
+        });
+
         const summary = {
-            total: alerts.length,
-            open: alerts.filter(a => a.status === 'open').length,
-            repeat_baseline_alert: alerts.filter(a => a.alert_type === 'repeat_baseline_alert').length,
-            demand_surge_alert: alerts.filter(a => a.alert_type === 'demand_surge_alert').length,
-            no_eligible_supplier_alert: alerts.filter(a => a.alert_type === 'no_eligible_supplier_alert').length
+            total: enriched.length,
+            open: enriched.filter(a => a.status === 'open').length,
+            repeat_baseline_alert: enriched.filter(a => a.alert_type === 'repeat_baseline_alert').length,
+            demand_surge_alert: enriched.filter(a => a.alert_type === 'demand_surge_alert').length,
+            no_eligible_supplier_alert: enriched.filter(a => a.alert_type === 'no_eligible_supplier_alert').length
         };
-        return res.json({ success: true, summary, data: alerts });
+        return res.json({ success: true, summary, data: enriched });
     } catch (err) { return handleErr(res, 'listDemandAlerts', err); }
 };
 
@@ -192,10 +203,10 @@ const getProductCatalog = async (_req, res) => {
             templates, subtypes, products, skus, prices,
             industryTypes, projectCategories, subcategories, systemTypes, capacityRanges
         ] = await Promise.all([
-            ProductTemplate.find({ deleted_at: null }).select('name').sort({ name: 1 }).lean(),
-            ProductSubtype.find({ deleted_at: null }).select('name template_id').sort({ name: 1 }).lean(),
-            Product.find({ deleted_at: null }).select('name template_id subtype_id brand_id').sort({ name: 1 }).lean(),
-            ProductSku.find({ deleted_at: null }).select('product_id sku_code').sort({ sku_code: 1 }).lean(),
+            ProductTemplate.find({ deleted_at: null, is_active: { $ne: false } }).select('name').sort({ name: 1 }).lean(),
+            ProductSubtype.find({ deleted_at: null, is_active: { $ne: false } }).select('name template_id').sort({ name: 1 }).lean(),
+            Product.find({ deleted_at: null, is_active: { $ne: false } }).select('name template_id subtype_id brand_id').sort({ name: 1 }).lean(),
+            ProductSku.find({ deleted_at: null, is_active: { $ne: false } }).select('product_id sku_code attributes').sort({ sku_code: 1 }).lean(),
             ProductSkuPrice.find({ is_active: { $ne: false } }).select('sku_id benchmark_price base_price price').lean().catch(() => []),
             // ONLY active & non-deleted records from Admin Product Configurations
             coreDb.collection('sys_industry_types').find(activeFilter).project({ name: 1, sort_order: 1 }).sort({ sort_order: 1, name: 1 }).toArray().catch(() => []),
@@ -247,7 +258,7 @@ const listSuppliersLite = async (req, res) => {
             ];
         }
         const data = await Supplier.find(filter)
-            .select('_id company_name brand_name partner_type status lifecycle_status')
+            .select('_id company_name brand_name partner_type supply_capacity status lifecycle_status')
             .sort({ company_name: 1 })
             .limit(200)
             .lean();
@@ -393,23 +404,48 @@ const listRateCards = async (req, res) => {
             .lean();
         const supIds = [...new Set(cards.map(c => c.supplier_id?.toString()).filter(Boolean))];
         const whIds = [...new Set(cards.map(c => c.warehouse_id?.toString()).filter(Boolean))];
+        const missingSkuIds = [...new Set(cards.filter(c => c.sku_id && !c.sku_code).map(c => c.sku_id.toString()))];
+        const missingKitIds = [...new Set(cards.filter(c => c.combo_kit_id && !c.kit_name).map(c => c.combo_kit_id.toString()))];
 
-        const [suppliers, whMap] = await Promise.all([
+        const [suppliers, whMap, extraSkus, extraKits] = await Promise.all([
             supIds.length ? Supplier.find({ _id: { $in: supIds } }).select('company_name brand_name partner_type').lean() : [],
-            whIds.length ? buildWarehouseMap(whIds) : new Map()
+            whIds.length ? buildWarehouseMap(whIds) : new Map(),
+            missingSkuIds.length ? ProductSku.find({ _id: { $in: missingSkuIds } }).select('sku_code').lean().catch(() => []) : [],
+            missingKitIds.length ? ProductTemplate.db.db.collection('pc_comobo_kit').find({ _id: { $in: missingKitIds.map(id => new mongoose.Types.ObjectId(id)) } }).project({ name: 1 }).toArray().catch(() => []) : []
         ]);
         const supMap = new Map(suppliers.map(s => [s._id.toString(), s]));
+        const skuCodeMap = new Map(extraSkus.map(s => [s._id.toString(), s.sku_code]));
+        const kitNameMap = new Map(extraKits.map(k => [k._id.toString(), k.name]));
 
-        const enriched = cards.map(c => ({
-            ...c,
-            supplier: supMap.get(c.supplier_id?.toString()) || null,
-            warehouse: whMap.get(c.warehouse_id?.toString()) || null
+        const enriched = await Promise.all(cards.map(async (c) => {
+            let bench = c.benchmark_rate;
+            if (!bench || Number(bench) <= 0) {
+                bench = await resolveLiveBenchmarkRate({
+                    skuId: c.sku_id,
+                    productId: c.product_id || null,
+                    templateId: c.template_id || null
+                });
+            }
+            const variance = bench ? computeBenchmarkVariance(c.asking_rate, bench) : {
+                benchmark_rate: c.benchmark_rate ?? null,
+                variance_amount: c.variance_amount ?? 0,
+                variance_percent: c.variance_percent ?? 0,
+                is_above_benchmark: Boolean(c.is_above_benchmark)
+            };
+            return {
+                ...c,
+                ...variance,
+                sku_code: c.sku_code || (c.sku_id ? skuCodeMap.get(c.sku_id.toString()) || null : null),
+                kit_name: c.kit_name || (c.combo_kit_id ? kitNameMap.get(c.combo_kit_id.toString()) || null : null),
+                supplier: supMap.get(c.supplier_id?.toString()) || null,
+                warehouse: whMap.get(c.warehouse_id?.toString()) || null
+            };
         }));
         return res.json({
             success: true,
             summary: {
                 total: enriched.length,
-                above_benchmark_count: enriched.filter(c => c.is_above_benchmark).length
+                above_benchmark_count: enriched.filter(x => x.is_above_benchmark).length
             },
             data: enriched
         });
@@ -544,6 +580,30 @@ const saveGeneralPaymentSettings = async (req, res) => {
     } catch (err) { return handleErr(res, 'saveGeneralPaymentSettings', err); }
 };
 
+const listSupplierPaymentOverrides = async (_req, res) => {
+    try {
+        const [overrides, general] = await Promise.all([
+            SupplierPaymentSettings.find({}).sort({ updated_at: -1 }).lean(),
+            GeneralPaymentSettings.findOne({ config_key: 'GLOBAL' }).lean()
+        ]);
+        const supIds = [...new Set(overrides.map(o => o.supplier_id?.toString()).filter(Boolean))];
+        const suppliers = supIds.length
+            ? await Supplier.find({ _id: { $in: supIds } }).select('company_name brand_name partner_type').lean()
+            : [];
+        const supMap = new Map(suppliers.map(s => [s._id.toString(), s]));
+
+        const data = overrides.map(o => ({
+            ...o,
+            supplier: supMap.get(o.supplier_id?.toString()) || null,
+            effective_source: o.use_general_defaults ? 'general' : 'supplier_override',
+            effective_credit_days: o.use_general_defaults ? (general?.credit_period_days ?? 0) : (o.credit_period_days ?? general?.credit_period_days ?? 0),
+            effective_advance_percent: o.use_general_defaults ? (general?.advance_percent ?? 0) : (o.advance_percent ?? general?.advance_percent ?? 0),
+            effective_tds_percent: o.use_general_defaults ? (general?.tds_percent_default ?? 0) : (o.tds_percent ?? general?.tds_percent_default ?? 0)
+        }));
+        return res.json({ success: true, data });
+    } catch (err) { return handleErr(res, 'listSupplierPaymentOverrides', err); }
+};
+
 const getSupplierPaymentSettings = async (req, res) => {
     try {
         const { supplierId } = req.params;
@@ -584,7 +644,19 @@ const saveSupplierPaymentSettings = async (req, res) => {
 // ── 7. Dynamic TAT Tracker & Triggers (Boss SS 3) ────────────────────────────
 const listTatConfigs = async (req, res) => {
     try {
-        const data = await SupplierTatConfig.find({}).sort({ scope: 1, updated_at: -1 }).lean();
+        const raw = await SupplierTatConfig.find({}).sort({ scope: 1, updated_at: -1 }).lean();
+        const whIds = [...new Set(raw.map(c => c.warehouse_id?.toString()).filter(Boolean))];
+        const supIds = [...new Set(raw.map(c => c.supplier_id?.toString()).filter(Boolean))];
+        const [whMap, suppliers] = await Promise.all([
+            whIds.length ? buildWarehouseMap(whIds) : Promise.resolve(new Map()),
+            supIds.length ? Supplier.find({ _id: { $in: supIds } }).select('company_name brand_name partner_type').lean() : Promise.resolve([])
+        ]);
+        const supMap = new Map(suppliers.map(s => [s._id.toString(), s]));
+        const data = raw.map(c => ({
+            ...c,
+            warehouse: c.warehouse_id ? (whMap.get(c.warehouse_id.toString()) || null) : null,
+            supplier: c.supplier_id ? (supMap.get(c.supplier_id.toString()) || null) : null
+        }));
         return res.json({ success: true, data });
     } catch (err) { return handleErr(res, 'listTatConfigs', err); }
 };
@@ -592,11 +664,20 @@ const listTatConfigs = async (req, res) => {
 const upsertTatConfig = async (req, res) => {
     try {
         const actor = getActor(req);
-        const { id, expected_tat_days, ...rest } = req.body || {};
+        const { id, expected_tat_days, warehouse_id, supplier_id, ...rest } = req.body || {};
         if (expected_tat_days === undefined) {
             return res.status(400).json({ success: false, message: 'expected_tat_days is required' });
         }
-        const payload = { ...rest, expected_tat_days: Number(expected_tat_days), updated_by: actor.id, updated_by_name: actor.name };
+        const safeWhId = warehouse_id && mongoose.Types.ObjectId.isValid(warehouse_id) ? warehouse_id : null;
+        const safeSupId = supplier_id && mongoose.Types.ObjectId.isValid(supplier_id) ? supplier_id : null;
+        const payload = {
+            ...rest,
+            warehouse_id: rest.scope === 'warehouse' || rest.scope === 'supplier' ? safeWhId : null,
+            supplier_id: rest.scope === 'supplier' ? safeSupId : null,
+            expected_tat_days: Number(expected_tat_days),
+            updated_by: actor.id,
+            updated_by_name: actor.name
+        };
         const doc = id && mongoose.Types.ObjectId.isValid(id)
             ? await SupplierTatConfig.findByIdAndUpdate(id, { $set: payload }, { new: true }).lean()
             : await SupplierTatConfig.create(payload);
@@ -759,10 +840,246 @@ const listAllSupplierStaff = async (req, res) => {
     } catch (err) { return handleErr(res, 'listAllSupplierStaff', err); }
 };
 
+// ── Stage 1: Alert → Eligible Suppliers → Create Supply PO w/ Snapshot Lock ──
+const getEligibleSuppliersForAlert = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const alert = await DemandAlert.findById(id).lean();
+        if (!alert) return res.status(404).json({ success: false, message: 'Alert not found' });
+
+        const [mappings, eligRules, generalPay] = await Promise.all([
+            SupplierWarehouseMapping.find({ warehouse_id: alert.warehouse_id, is_active: true }).lean(),
+            OrderTypeEligibility.find({ is_active: true }).lean(),
+            GeneralPaymentSettings.findOne({ config_key: 'GLOBAL' }).lean()
+        ]);
+
+        const whStr = alert.warehouse_id?.toString();
+        const elig = eligRules.find(e => e.order_type === alert.order_type && e.warehouse_id?.toString() === whStr)
+            || eligRules.find(e => e.order_type === alert.order_type && !e.warehouse_id)
+            || { preferred_supplier_type: alert.order_type === 'bulk_po' ? 'oem_partner' : 'supplier', allowed_supplier_types: ['supplier', 'oem_partner', 'both'] };
+
+        const supIds = [...new Set(mappings.map(m => m.supplier_id?.toString()).filter(Boolean))];
+        const [suppliers, rateCards, payOverrides] = await Promise.all([
+            supIds.length ? Supplier.find({ _id: { $in: supIds }, is_active: true }).select('company_name brand_name partner_type gst_number').lean() : [],
+            supIds.length ? SupplierRateCard.find({ supplier_id: { $in: supIds }, warehouse_id: alert.warehouse_id, approval_status: 'approved' }).sort({ updated_at: -1 }).lean() : [],
+            supIds.length ? SupplierPaymentSettings.find({ supplier_id: { $in: supIds } }).lean() : []
+        ]);
+
+        const supMap = new Map(suppliers.map(s => [s._id.toString(), s]));
+        const payMap = new Map(payOverrides.map(o => [o.supplier_id.toString(), o]));
+
+        const data = mappings.map(m => {
+            const sid = m.supplier_id?.toString();
+            const sup = supMap.get(sid);
+            if (!sup) return null;
+            const matchingRate = rateCards.find(rc =>
+                rc.supplier_id?.toString() === sid &&
+                (!alert.sku_id || !rc.sku_id || rc.sku_id.toString() === alert.sku_id.toString())
+            ) || rateCards.find(rc => rc.supplier_id?.toString() === sid) || null;
+            const ov = payMap.get(sid);
+            const effPay = ov && ov.use_general_defaults === false
+                ? { source: 'supplier_override', credit_period_days: ov.credit_period_days ?? 0, advance_percent: ov.advance_percent ?? 0, tds_percent: ov.tds_percent ?? 0 }
+                : { source: 'general', credit_period_days: generalPay?.credit_period_days ?? 0, advance_percent: generalPay?.advance_percent ?? 0, tds_percent: generalPay?.tds_percent_default ?? 0 };
+            const isPreferred = m.role_in_warehouse === elig.preferred_supplier_type || (m.role_in_warehouse === 'both');
+            return {
+                supplier_id: sid,
+                supplier: sup,
+                role_in_warehouse: m.role_in_warehouse,
+                priority: m.priority,
+                supply_capacity: m.supply_capacity,
+                lead_time_days: m.lead_time_days,
+                is_preferred: isPreferred,
+                approved_rate: matchingRate ? {
+                    rate_card_id: matchingRate._id,
+                    unit_price: matchingRate.agreed_rate ?? matchingRate.asking_rate,
+                    benchmark_rate: matchingRate.benchmark_rate ?? null,
+                    is_above_benchmark: Boolean(matchingRate.is_above_benchmark),
+                    variance_amount: matchingRate.variance_amount ?? 0,
+                    variance_percent: matchingRate.variance_percent ?? 0,
+                    rate_mode: matchingRate.rate_mode || 'fixed',
+                    project_type: matchingRate.project_type || null,
+                    product_type: matchingRate.product_type || null,
+                    capacity_kw: matchingRate.capacity_kw ?? null,
+                    quantity_slabs: matchingRate.quantity_slabs || []
+                } : null,
+                effective_payment_terms: effPay
+            };
+        }).filter(Boolean).sort((a, b) => Number(b.is_preferred) - Number(a.is_preferred));
+
+        return res.json({ success: true, alert, eligibility: elig, data });
+    } catch (err) { return handleErr(res, 'getEligibleSuppliersForAlert', err); }
+};
+
+const createPoFromAlert = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const actor = getActor(req);
+        const { allocations = [], expected_delivery_days = 7, net_sales_value_excl_gst = null, notes = null } = req.body || {};
+
+        const alert = await DemandAlert.findById(id).lean();
+        if (!alert) return res.status(404).json({ success: false, message: 'Alert not found' });
+        if (!Array.isArray(allocations) || allocations.length === 0) {
+            return res.status(400).json({ success: false, message: 'At least one supplier allocation is required' });
+        }
+
+        const generalPay = await GeneralPaymentSettings.findOne({ config_key: 'GLOBAL' }).lean();
+        const year = new Date().getFullYear();
+        let seq = await PurchaseOrder.countDocuments();
+        const createdPos = [];
+
+        for (const alloc of allocations) {
+            const supId = alloc.supplier_id;
+            const qty = Number(alloc.qty || 0);
+            if (!supId || !mongoose.Types.ObjectId.isValid(supId) || qty <= 0) continue;
+
+            const [sup, ov, rateCard] = await Promise.all([
+                Supplier.findById(supId).select('company_name gst_number').lean(),
+                SupplierPaymentSettings.findOne({ supplier_id: supId }).lean(),
+                alloc.rate_card_id && mongoose.Types.ObjectId.isValid(alloc.rate_card_id)
+                    ? SupplierRateCard.findById(alloc.rate_card_id).lean()
+                    : SupplierRateCard.findOne({ supplier_id: supId, warehouse_id: alert.warehouse_id, approval_status: 'approved' }).sort({ updated_at: -1 }).lean()
+            ]);
+            if (!sup) continue;
+
+            // Match quantity slab if configured
+            let unitPrice = Number(alloc.unit_price ?? rateCard?.agreed_rate ?? rateCard?.asking_rate ?? 0);
+            let rateMode = rateCard?.rate_mode || 'fixed';
+            if (rateCard && Array.isArray(rateCard.quantity_slabs) && rateCard.quantity_slabs.length > 0 && alloc.unit_price === undefined) {
+                const slab = rateCard.quantity_slabs.find(s => qty >= Number(s.min_qty || 0) && (!s.max_qty || qty <= Number(s.max_qty)));
+                if (slab && Number(slab.asking_rate) > 0) {
+                    unitPrice = Number(slab.agreed_rate || slab.asking_rate);
+                    rateMode = 'quantity_slab';
+                }
+            }
+            const benchmark = Number(rateCard?.benchmark_rate ?? alloc.benchmark_rate ?? unitPrice);
+            const variance = computeBenchmarkVariance({ asking_rate: unitPrice, benchmark_rate: benchmark });
+
+            const effPay = ov && ov.use_general_defaults === false
+                ? {
+                    source: 'supplier_override',
+                    credit_period_days: ov.credit_period_days ?? 0,
+                    advance_percent: ov.advance_percent ?? 0,
+                    tds_percent: ov.tds_percent ?? 0,
+                    captured_at: new Date()
+                }
+                : {
+                    source: 'general',
+                    credit_period_days: generalPay?.credit_period_days ?? 0,
+                    advance_percent: generalPay?.advance_percent ?? 0,
+                    tds_percent: generalPay?.tds_percent_default ?? 0,
+                    captured_at: new Date()
+                };
+
+            seq += 1;
+            const poNumber = `APO-${year}-${String(seq).padStart(5, '0')}`;
+            const timelineDate = new Date(Date.now() + Math.max(1, Number(expected_delivery_days || 7)) * 86400000);
+            const itemSkuId = (alert.sku_id && mongoose.Types.ObjectId.isValid(alert.sku_id))
+                ? alert.sku_id
+                : (rateCard?.sku_id && mongoose.Types.ObjectId.isValid(rateCard.sku_id))
+                    ? rateCard.sku_id
+                    : new mongoose.Types.ObjectId();
+
+            const po = await PurchaseOrder.create({
+                po_number: poNumber,
+                warehouse_id: alert.warehouse_id,
+                supplier_id: supId,
+                supplier_gst: sup.gst_number || null,
+                items: [{
+                    sku_id: itemSkuId,
+                    sku_code: alert.sku_code || alert.item_name || 'SUPPLY-ITEM',
+                    qty,
+                    benchmark_price: benchmark,
+                    order_price: unitPrice
+                }],
+                status: 'pending',
+                timeline: timelineDate,
+                expected_delivery_date: timelineDate,
+                created_by: actor.id || new mongoose.Types.ObjectId(),
+                order_type: ['loose', 'bulk_po', 'regular', 'project', 'emergency'].includes(alert.order_type) ? alert.order_type : 'regular',
+                source_type: 'demand_alert',
+                source_alert_id: alert._id,
+                total_target_qty: qty,
+                net_sales_value_excl_gst: net_sales_value_excl_gst !== null && net_sales_value_excl_gst !== '' ? Number(net_sales_value_excl_gst) : null,
+                rate_snapshot: {
+                    rate_card_id: rateCard?._id || null,
+                    rate_mode: rateMode,
+                    project_type: rateCard?.project_type || null,
+                    product_type: rateCard?.product_type || null,
+                    capacity_kw: rateCard?.capacity_kw ?? null,
+                    unit_price: unitPrice,
+                    benchmark_rate: benchmark,
+                    is_above_benchmark: variance.is_above_benchmark,
+                    variance_amount: variance.variance_amount,
+                    variance_percent: variance.variance_percent,
+                    gst_percent: rateCard?.gst_percent ?? null,
+                    freight_charge: Number(alloc.freight_charge ?? rateCard?.freight_charge ?? 0),
+                    other_charges: Number(alloc.other_charges ?? 0),
+                    discount: Number(alloc.discount ?? 0),
+                    captured_at: new Date()
+                },
+                payment_terms_snapshot: effPay,
+                profit_summary_status: net_sales_value_excl_gst ? (alert.order_type === 'bulk_po' ? 'provisional' : 'final') : 'pending'
+            });
+
+            createdPos.push(po);
+
+            await emitNotification({
+                recipient_type: 'supplier',
+                supplier_id: supId,
+                event_key: 'po_received',
+                title: `New Supply PO: ${poNumber}`,
+                message: `You received a new ${alert.order_type} supply PO (${qty} units) for ${alert.item_name}. Please review and accept.`,
+                meta: { po_id: po._id, po_number: poNumber, alert_id: alert._id, notes }
+            });
+        }
+
+        if (createdPos.length === 0) {
+            return res.status(400).json({ success: false, message: 'No valid supplier allocations provided' });
+        }
+
+        await DemandAlert.findByIdAndUpdate(alert._id, {
+            $set: { status: 'po_drafted', linked_po_id: createdPos[0]._id }
+        });
+
+        return res.status(201).json({ success: true, count: createdPos.length, data: createdPos });
+    } catch (err) { return handleErr(res, 'createPoFromAlert', err); }
+};
+
+const updatePoNetSalesValue = async (req, res) => {
+    try {
+        const { poId } = req.params;
+        const { net_sales_value_excl_gst, total_target_qty } = req.body || {};
+        if (net_sales_value_excl_gst === undefined || net_sales_value_excl_gst === null || Number(net_sales_value_excl_gst) < 0) {
+            return res.status(400).json({ success: false, message: 'Valid net_sales_value_excl_gst is required' });
+        }
+        const po = await PurchaseOrder.findById(poId);
+        if (!po) return res.status(404).json({ success: false, message: 'Purchase order not found' });
+        po.net_sales_value_excl_gst = Number(net_sales_value_excl_gst);
+        if (total_target_qty !== undefined && total_target_qty !== null && Number(total_target_qty) > 0) {
+            po.total_target_qty = Number(total_target_qty);
+        }
+        const prof = computeOrderProfitability(po.toObject());
+        po.profit_summary_status = prof?.profit_status || 'pending';
+        await po.save();
+        return res.json({ success: true, data: prof });
+    } catch (err) { return handleErr(res, 'updatePoNetSalesValue', err); }
+};
+
+const getMasterBenchmarks = async (_req, res) => {
+    try {
+        const data = await listMasterBenchmarks();
+        return res.json({ success: true, total: data.length, data });
+    } catch (err) { return handleErr(res, 'getMasterBenchmarks', err); }
+};
+
 module.exports = {
+    getMasterBenchmarks,
     listDemandAlerts,
     recalculateAlerts,
     updateAlertStatus,
+    getEligibleSuppliersForAlert,
+    createPoFromAlert,
+    updatePoNetSalesValue,
     listDemandRules,
     upsertDemandRule,
     listEligibilityRules,
@@ -780,6 +1097,7 @@ module.exports = {
     reviewRateCard,
     getGeneralPaymentSettings,
     saveGeneralPaymentSettings,
+    listSupplierPaymentOverrides,
     getSupplierPaymentSettings,
     saveSupplierPaymentSettings,
     listTatConfigs,

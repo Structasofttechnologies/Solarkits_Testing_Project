@@ -300,6 +300,9 @@ export default function CheckOut() {
 
   // Offers and Coupons
   const [activeOffers, setActiveOffers] = useState([]);
+  const [couponsLoading, setCouponsLoading] = useState(false);
+  const [couponsError, setCouponsError] = useState("");
+  const offersReqIdRef = useRef(0);
   const [couponCodeInput, setCouponCodeInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState("");
@@ -338,12 +341,19 @@ export default function CheckOut() {
 
   // Fetch dynamic Active Offers
   const refreshActiveOffers = async () => {
+    const reqId = ++offersReqIdRef.current;
+    setCouponsLoading(true);
+    setCouponsError("");
     try {
       const distId = selectedDistrict?._id || selectedDistrict?.id || "";
       const epcId = user?._id || user?.id || user?.account_id || "";
-      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`, { withCredentials: true });
+      const res = await axios.get(
+        `${API_URL}/india/v1/shop/active-offers?district_id=${encodeURIComponent(distId)}${epcId ? `&epc_id=${encodeURIComponent(epcId)}` : ""}`,
+        { withCredentials: true, timeout: 15000 }
+      );
+      if (reqId !== offersReqIdRef.current) return;
       if (res.data?.success) {
-        const offers = res.data.data || [];
+        const offers = Array.isArray(res.data.data) ? res.data.data : [];
         setActiveOffers(offers);
         const urlCoupon = new URLSearchParams(window.location.search).get("coupon");
         if (urlCoupon && !appliedCoupon && !isTrialOrder) {
@@ -357,9 +367,22 @@ export default function CheckOut() {
             setCouponCodeInput(urlCoupon.trim().toUpperCase());
           }
         }
+      } else {
+        setCouponsError(res.data?.message || "Failed to load coupons.");
       }
     } catch (error) {
+      if (reqId !== offersReqIdRef.current) return;
       console.error("Error loading offers in checkout:", error);
+      const isTimeout = error.code === "ECONNABORTED" || /timeout/i.test(error.message || "");
+      setCouponsError(
+        isTimeout
+          ? "Coupons request timed out. Please retry."
+          : error.response?.data?.message || "Failed to load coupons."
+      );
+    } finally {
+      if (reqId === offersReqIdRef.current) {
+        setCouponsLoading(false);
+      }
     }
   };
 
@@ -378,6 +401,7 @@ export default function CheckOut() {
 
   // Submission State
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [orderConfirmed, setOrderConfirmed] = useState(false);
   const [confirmedOrderData, setConfirmedOrderData] = useState(null);
 
@@ -674,18 +698,29 @@ export default function CheckOut() {
     return null;
   }, [deliveryAddress.pincode, deliveryAddress.state_name, deliveryAddress.district_name, selectedState?.name, selectedDistrict?.name, districtPincodeMeta]);
 
-  // Fetch ICICI Virtual Account details and listen for real-time payment confirmation
+  // Fetch ICICI Virtual Account details
   useEffect(() => {
     const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
     const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
     const userPhone = user?.whatsapp || user?.registered_whatsapp || user?.mobile || "7777939842";
 
-    axios.get(`${baseUrl}/api/v1/payments/icici/van-details?phone=${userPhone}`)
+    axios.get(`${baseUrl}/api/v1/payments/icici/van-details?phone=${userPhone}`, { timeout: 15000 })
       .then((res) => {
         if (res.data?.success) setIciciVanDetails(res.data.data);
       })
       .catch((err) => console.warn("Could not load ICICI VAN details:", err));
+  }, [user]);
 
+  // Listen for real-time ICICI payment confirmation ONLY when online payment mode is active
+  // (avoids holding an unnecessary persistent HTTP/1.1 SSE slot during offline bank transfer checkout)
+  const isOnlinePaymentActive =
+    effectivePaymentMode === "online" ||
+    (effectivePaymentMode === "both" && selectedPaymentMethod === "online");
+
+  useEffect(() => {
+    if (!isOnlinePaymentActive) return;
+    const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
+    const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
     const epcId = user?._id || user?.id;
     const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc&epc_id=${epcId || ""}`;
     const es = new EventSource(streamUrl);
@@ -733,7 +768,7 @@ export default function CheckOut() {
     };
 
     return () => es.close();
-  }, [user, dispatch]);
+  }, [isOnlinePaymentActive, user, dispatch]);
 
   // ── Fetch Region-wise Payment Gateway Configuration ───────────────────────
   useEffect(() => {
@@ -843,9 +878,9 @@ export default function CheckOut() {
   }, [checkoutItems]);
 
   const checkGstStatus = async () => {
-    const stateId = selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
+    const stateId = epcDeliveryStateId || selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
     try {
-      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${stateId}`, { withCredentials: true });
+      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${encodeURIComponent(stateId)}`, { withCredentials: true, timeout: 15000 });
       if (res.data?.success && !res.data.verified) {
         setGstStateId(stateId);
         if (res.data.pending_admin) {
@@ -912,18 +947,7 @@ export default function CheckOut() {
     }
   };
 
-  const fetchActiveOffers = async () => {
-    try {
-      const distId = selectedDistrict?._id || selectedDistrict?.id || "";
-      const epcId = user?._id || user?.id || user?.account_id || "";
-      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`, { withCredentials: true });
-      if (res.data?.success) {
-        setActiveOffers(res.data.data || []);
-      }
-    } catch (error) {
-      console.error("Error loading offers:", error);
-    }
-  };
+  const fetchActiveOffers = () => refreshActiveOffers();
 
   const fetchBankDetails = async () => {
     try {
@@ -1375,47 +1399,93 @@ export default function CheckOut() {
   // Submit Offline Bank Transfer Checkout
   const handleSubmitOfflineOrder = async (e) => {
     e.preventDefault();
+    setSubmitError("");
+
+    const failSubmit = (message) => {
+      setSubmitError(message);
+      dispatch(setAlert({ type: "error", message }));
+    };
+
+    if (user && !hasPermission(user, "can_checkout") && !approvedCheckout) {
+      failSubmit(t("co_err_sub_checkout"));
+      return;
+    }
+
+    if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
+      failSubmit(t("co_err_site_addr"));
+      return;
+    }
+
+    if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
+      failSubmit(pincodeValidationError || t("co_err_valid_pin"));
+      return;
+    }
+
+    if (!deliveryAddress.contact_phone || !deliveryAddress.contact_phone.trim()) {
+      failSubmit("Please enter a valid site contact phone number.");
+      return;
+    }
 
     if (!utrNumber.trim() || utrValidationError) {
-      dispatch(setAlert({ type: "error", message: utrValidationError || t("co_err_valid_utr") }));
+      failSubmit(utrValidationError || t("co_err_valid_utr"));
       return;
     }
 
     if (!amountPaid || Number(amountPaid) <= 0) {
-      dispatch(setAlert({ type: "error", message: t("co_err_valid_amt") }));
+      failSubmit(t("co_err_valid_amt"));
+      return;
+    }
+
+    if (!paymentDate) {
+      failSubmit("Please select the payment date.");
       return;
     }
 
     if (!receiptFile) {
-      dispatch(setAlert({ type: "error", message: t("co_err_upload_receipt") }));
+      failSubmit(t("co_err_upload_receipt"));
       return;
     }
 
-    // Re-verify GST status (fail-closed: never allow checkout when check fails or state is unverified)
-    const stateId = selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
-    try {
-      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${stateId}`, { withCredentials: true });
-      if (!res.data?.success || !res.data.verified) {
-        setGstStateId(stateId);
-        if (res.data?.pending_admin) {
-          setGstPendingAdmin(true);
-          setGstPendingMsg(res.data.message || t("co_gst_paused_default"));
-          setShowGstDialog(false);
-        } else {
-          setGstPendingAdmin(false);
-          setGstPendingMsg("");
-          setShowGstDialog(true);
-        }
-        return;
-      }
-    } catch (err) {
-      console.error("GST confirm re-check failed:", err);
-      dispatch(setAlert({ type: "error", message: t("co_err_gst_verify") }));
+    // Capacity Guard Validation
+    if (fulfillmentMode === "epc_warehouse" && capacityResult && capacityResult.allowed === false) {
+      failSubmit(t("co_err_wh_capacity"));
       return;
     }
 
     setSubmitting(true);
     try {
+      // Re-verify GST status (fail-closed: never allow checkout when check fails or state is unverified)
+      const stateId = epcDeliveryStateId || selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
+      try {
+        const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${encodeURIComponent(stateId)}`, {
+          withCredentials: true,
+          timeout: 20000,
+        });
+        if (!res.data?.success || !res.data.verified) {
+          setGstStateId(stateId);
+          if (res.data?.pending_admin) {
+            setGstPendingAdmin(true);
+            setGstPendingMsg(res.data.message || t("co_gst_paused_default"));
+            setShowGstDialog(false);
+          } else {
+            setGstPendingAdmin(false);
+            setGstPendingMsg("");
+            setShowGstDialog(true);
+          }
+          failSubmit(res.data?.message || "GST verification is required for this delivery state before placing an order.");
+          return;
+        }
+      } catch (err) {
+        console.error("GST confirm re-check failed:", err);
+        const isTimeout = err.code === "ECONNABORTED" || /timeout/i.test(err.message || "");
+        failSubmit(
+          isTimeout
+            ? "GST verification timed out. Please check your connection and try again."
+            : err.response?.data?.message || t("co_err_gst_verify")
+        );
+        return;
+      }
+
       const itemsPayload = checkoutItems.map((item) => ({
         scope_type: item.is_custom ? "product" : "kit",
         product_id: item.is_custom ? item.id : null,
@@ -1446,25 +1516,6 @@ export default function CheckOut() {
         fulfillment_source: item.fulfillment_source || null,
       }));
 
-      if (user && !hasPermission(user, "can_checkout") && !approvedCheckout) {
-        dispatch(
-          setAlert({
-            type: "error",
-            message: t("co_err_sub_checkout"),
-          })
-        );
-        return;
-      }
-
-      if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
-        dispatch(setAlert({ type: "error", message: t("co_err_site_addr") }));
-        return;
-      }
-      if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
-        dispatch(setAlert({ type: "error", message: pincodeValidationError || t("co_err_valid_pin") }));
-        return;
-      }
-
       const addressData = {
         line: deliveryAddress.line.trim(),
         address_line: deliveryAddress.line.trim(),
@@ -1472,22 +1523,10 @@ export default function CheckOut() {
         district_name: deliveryAddress.district_name?.trim() || districtPincodeMeta.district?.name || selectedDistrict?.name || "",
         district_id: districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null,
         state_name: deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || "",
-        state_id: districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null,
+        state_id: epcDeliveryStateId || districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null,
         contact_name: deliveryAddress.contact_name?.trim() || user?.name || "EPC Contractor",
         contact_phone: deliveryAddress.contact_phone?.trim() || user?.whatsapp || user?.mobile || "",
       };
-
-      // Capacity Guard Validation
-      if (fulfillmentMode === "epc_warehouse" && capacityResult && capacityResult.allowed === false) {
-        dispatch(
-          setAlert({
-            type: "error",
-            message: t("co_err_wh_capacity"),
-          })
-        );
-        setSubmitting(false);
-        return;
-      }
 
       const formData = new FormData();
       formData.append("items", JSON.stringify(itemsPayload));
@@ -1537,6 +1576,7 @@ export default function CheckOut() {
       const res = await axios.post(`${API_URL}/india/v1/shop/offline-checkout/create`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         withCredentials: true,
+        timeout: 30000,
       });
 
       if (res.data?.success) {
@@ -1584,10 +1624,15 @@ export default function CheckOut() {
       }
     } catch (err) {
       console.error("Offline order creation error:", err);
+      const isTimeout = err.code === "ECONNABORTED" || /timeout/i.test(err.message || "");
+      const msg = isTimeout
+        ? "Order submission timed out. Please check your Orders page before retrying to avoid duplicate submission."
+        : err.response?.data?.message || err.message || "Failed to submit offline order. Please check inputs.";
+      setSubmitError(msg);
       dispatch(
         setAlert({
           type: "error",
-          message: err.response?.data?.message || err.message || "Failed to submit offline order. Please check inputs.",
+          message: msg,
         })
       );
     } finally {
@@ -2181,7 +2226,7 @@ export default function CheckOut() {
               </div>
 
               {/* Checkout Submission Form */}
-              <form onSubmit={handleSubmitOfflineOrder} className="space-y-6">
+              <form onSubmit={handleSubmitOfflineOrder} noValidate className="space-y-6">
                 {/* Step 1: Delivery & Installation Site Address */}
                 <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-4">
                   <div className="border-b border-border pb-3 flex items-center justify-between">
@@ -2652,6 +2697,13 @@ export default function CheckOut() {
                     </div>
                   </div>
 
+                  {submitError && (
+                    <div className="flex items-start gap-2 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-400 font-semibold">
+                      <FiAlertTriangle className="shrink-0 mt-0.5" size={15} />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
+
                   <Button
                     type="submit"
                     variant="primary"
@@ -2891,6 +2943,30 @@ export default function CheckOut() {
                             {couponError && (
                               <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center gap-1">
                                 <FiAlertTriangle /> {couponError}
+                              </div>
+                            )}
+                            {couponsLoading && availCoupons.length === 0 && (
+                              <div className="text-[11px] text-text-muted pt-2 border-t border-border/60">
+                                Loading available coupons...
+                              </div>
+                            )}
+                            {!couponsLoading && couponsError && (
+                              <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center justify-between gap-2">
+                                <span className="flex items-center gap-1 min-w-0">
+                                  <FiAlertTriangle className="shrink-0" /> {couponsError}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={refreshActiveOffers}
+                                  className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                                >
+                                  Retry
+                                </button>
+                              </div>
+                            )}
+                            {!couponsLoading && !couponsError && availCoupons.length === 0 && (
+                              <div className="text-[11px] text-text-muted pt-2 border-t border-border/60">
+                                No coupons available for this order.
                               </div>
                             )}
                             {availCoupons.length > 0 && (
