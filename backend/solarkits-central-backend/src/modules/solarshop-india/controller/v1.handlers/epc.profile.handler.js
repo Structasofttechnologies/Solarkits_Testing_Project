@@ -493,12 +493,15 @@ const onboard_state_gst = async (req, res) => {
       }
     }
 
-    // If account doesn't have a company yet, find by email or create one
+    // If account doesn't have a company yet, find by email/phone/GSTIN or create one
     let companyId = account.company_id;
     if (!companyId) {
-      const existingCompany = account.email
-        ? await EpcCompany.findOne({ email: account.email.trim().toLowerCase(), deleted_at: null })
-        : null;
+      const { findExistingEpcCompany } = require('../../utils/epcDedup.util');
+      const existingCompany = await findExistingEpcCompany(EpcCompany, {
+        email: account.email,
+        phone: account.whatsapp || account.mobile || account.registered_whatsapp,
+        gstin: formattedGst || account.gstin,
+      });
       if (existingCompany) {
         companyId = existingCompany._id;
       } else {
@@ -507,6 +510,8 @@ const onboard_state_gst = async (req, res) => {
           legal_name: legal_name || account.name,
           brand_name: trade_name || null,
           email: account.email,
+          mobile_number: account.whatsapp || account.mobile || null,
+          gst_number: formattedGst || account.gstin || null,
           source: 'verified',
           // Do NOT add unverified state_id to working_states until Admin approves via promoteToVerifiedEpc
           working_states: []

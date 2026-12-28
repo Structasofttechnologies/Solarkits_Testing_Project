@@ -162,24 +162,32 @@ async function registerEpcByReseller(resellerId, epcData = {}) {
     }
   }
 
-  // 4. Check existing email / whatsapp
+  // 4. Check existing email / phone variants / GSTIN
   const cleanEmail = (email || '').trim().toLowerCase();
   const cleanWhatsapp = (whatsapp || '').trim();
+  const { findExistingEpcAccount } = require('../../solarshop-india/utils/epcDedup.util');
+  const { buildPhoneVariants } = require('../../../utils/identity.util');
+  const phoneVariants = buildPhoneVariants(cleanWhatsapp);
 
-  const existingAccount = await EpcAccount.findOne({
-    $or: [{ email: cleanEmail }, { whatsapp: cleanWhatsapp }],
-    deleted_at: null,
+  const existingAccount = await findExistingEpcAccount(EpcAccount, {
+    email: cleanEmail,
+    whatsapp: cleanWhatsapp,
+    gstin: cleanGstin,
   });
   if (existingAccount) {
-    throw new Error('An EPC account with this Email or WhatsApp number already exists');
+    throw new Error('An EPC account with this Email, Phone/WhatsApp number, or GSTIN already exists');
   }
 
-  const existingRequest = await EpcSignupRequest.findOne({
-    $or: [{ email: cleanEmail }, { whatsapp: cleanWhatsapp }],
+  const reqOr = [];
+  if (cleanEmail) reqOr.push({ email: cleanEmail });
+  if (phoneVariants.length > 0) reqOr.push({ whatsapp: { $in: phoneVariants } });
+  if (cleanGstin) reqOr.push({ gstin: cleanGstin });
+  const existingRequest = reqOr.length > 0 ? await EpcSignupRequest.findOne({
+    $or: reqOr,
     status: { $in: ['pending', 'approved'] },
-  });
+  }) : null;
   if (existingRequest) {
-    throw new Error('An onboarding request with this Email or WhatsApp number is already pending review');
+    throw new Error('An onboarding request with this Email, Phone/WhatsApp number, or GSTIN is already pending review');
   }
 
   const password_hash = await bcrypt.hash(password || 'EpcPass@123', 10);

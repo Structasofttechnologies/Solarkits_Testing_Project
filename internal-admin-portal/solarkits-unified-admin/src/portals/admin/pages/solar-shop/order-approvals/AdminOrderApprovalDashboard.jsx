@@ -108,14 +108,19 @@ const STAGE_CONFIGS = {
   },
 };
 
-export default function AdminOrderApprovalDashboard() {
+export default function AdminOrderApprovalDashboard({ mode = "epc_only" }) {
   const { countryName } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedView = searchParams.get("view");
-  // Default to 'epc' (the screenshot UI) unless explicitly 'stages'
+  // Plan A v4: Separated cleanly — EPC Orders & Approvals vs Supplier Order Payment Approvals
   const [activeDeskView, setActiveDeskView] = useState(
-    requestedView === "stages" ? "stages" : "epc"
+    mode === "supplier_only" ? "stages" : (mode === "epc_only" ? "epc" : (requestedView === "stages" ? "stages" : "epc"))
   );
+
+  useEffect(() => {
+    if (mode === "supplier_only") setActiveDeskView("stages");
+    else if (mode === "epc_only") setActiveDeskView("epc");
+  }, [mode]);
 
   const handleSwitchView = (viewKey) => {
     setActiveDeskView(viewKey);
@@ -179,15 +184,9 @@ export default function AdminOrderApprovalDashboard() {
       if (isPendingA && !isPendingB) return -1;
       if (!isPendingA && isPendingB) return 1;
 
-      // Overdue pending requests come first among pending
-      if (isPendingA && isPendingB) {
-        if (a.is_overdue && !b.is_overdue) return -1;
-        if (!a.is_overdue && b.is_overdue) return 1;
-      }
-
-      // Within same status, newest requested_at first
-      const timeA = new Date(a.requested_at || 0).getTime();
-      const timeB = new Date(b.requested_at || 0).getTime();
+      // Within same status group, newest request ALWAYS comes at the very top
+      const timeA = new Date(a.requested_at || a.created_at || a.createdAt || 0).getTime();
+      const timeB = new Date(b.requested_at || b.created_at || b.createdAt || 0).getTime();
       return timeB - timeA;
     });
   }, [records, orderTypeFilter]);
@@ -478,38 +477,25 @@ export default function AdminOrderApprovalDashboard() {
 
   return (
     <div className="space-y-4 pb-24">
-      {/* ── Desk Mode Switcher Bar ── */}
+      {/* ── Plan A v4: Single Dedicated Header per Sidebar Tab ── */}
       <div className="flex items-center justify-between flex-wrap gap-3 px-4 pt-2">
-        <div className="flex items-center gap-1.5 p-1 bg-surface-hover/80 dark:bg-slate-800/80 rounded-2xl border border-border shadow-xs">
-          <button
-            type="button"
-            onClick={() => handleSwitchView("epc")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-              activeDeskView === "epc"
-                ? "bg-purple-600 text-white shadow-md shadow-purple-600/30"
-                : "text-text-secondary hover:text-text-primary hover:bg-surface"
-            }`}
-          >
-            <FaShieldAlt className="text-sm" />
-            <span>Solar Shop EPC Orders & Payment Approvals</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSwitchView("stages")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-              activeDeskView === "stages"
-                ? "bg-primary text-white shadow-md shadow-primary/30"
-                : "text-text-secondary hover:text-text-primary hover:bg-surface"
-            }`}
-          >
-            <FiCheckSquare className="text-sm" />
-            <span>Stage Gatekeeper Approvals (POs & Freight)</span>
-            {kpis.total_overdue > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white animate-pulse">
-                {kpis.total_overdue}
-              </span>
-            )}
-          </button>
+        <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-surface border border-border shadow-xs">
+          {mode === "supplier_only" ? (
+            <>
+              <FiCheckSquare className="text-base text-primary" />
+              <span className="text-sm font-black text-text-primary">Supplier Order Payment Approvals</span>
+              {kpis.total_overdue > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white animate-pulse">
+                  {kpis.total_overdue} Overdue
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <FaShieldAlt className="text-base text-purple-600" />
+              <span className="text-sm font-black text-text-primary">Solar Shop EPC Orders &amp; Payment Approvals</span>
+            </>
+          )}
         </div>
       </div>
 

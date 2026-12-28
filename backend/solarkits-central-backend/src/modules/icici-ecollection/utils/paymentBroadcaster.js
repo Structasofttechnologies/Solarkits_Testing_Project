@@ -47,10 +47,16 @@ function registerClient(req, res, metadata = {}) {
     }
   }, 15000);
 
-  req.on('close', () => {
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
     clearInterval(heartbeat);
     clients.delete(clientId);
-  });
+  };
+
+  req.on('close', cleanup);
+  res.on('close', cleanup);
 
   return clientId;
 }

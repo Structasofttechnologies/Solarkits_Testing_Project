@@ -75,6 +75,7 @@ const schema = new mongoose.Schema({
 
   // TAT tracking fields
   accepted_at:            { type: Date, default: null },
+  ready_to_dispatch_at:   { type: Date, default: null },
   promised_dispatch_date: { type: Date, default: null },
   actual_dispatch_date:   { type: Date, default: null },
   expected_delivery_date: { type: Date, default: null },

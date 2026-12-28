@@ -8,10 +8,19 @@ const { GeoLevel1, GeoLevel2 } = require('../../models/geolocation_db');
 const { LeadMaster } = require('../models');
 
 const normTok = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+const cleanStateKey = (v) => {
+  const s = String(v || '').trim().toLowerCase();
+  return s && s !== 'unspecified' ? s : 'unspecified';
+};
 
 /**
- * Aggregates all platform EPCs (Admin EpcCompany, Store/BDE EpcAccount, WebsiteEpcLead, and EPC LeadMaster)
- * into a unified, deduplicated list with resolved State, Cluster, and District names for EPC Marketing Panel.
+ * Aggregates all platform Registered EPCs (Admin EpcCompany, Store/BDE EpcAccount,
+ * WebsiteEpcLead, and EPC-Marketing-scoped LeadMaster uploads) using STATE-WISE uniqueness:
+ *   - Same EPC (email/phone/GST) inside the SAME state is deduplicated (1 record per state).
+ *   - Same EPC across DIFFERENT states is KEPT so state-wise counts & multi-state EPCs stay accurate.
+ *   - Any EPC identity operating in > 1 distinct state is automatically flagged & surfaced
+ *     inside the default "Multi-State EPC" group along with all its operating_states[].
+ *   - Lead Marketing-only uploads (source_panel: 'lead_marketing') are strictly excluded.
  */
 async function fetchUnifiedPlatformEpcs(query = {}) {
   const esc = (v) => String(v || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -23,12 +32,23 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
   const epcAccFilter = { deleted_at: null, is_archived: { $ne: true } };
   const epcCompFilter = { deleted_at: null, is_archived: { $ne: true } };
   const webLeadFilter = { deleted_at: null, is_archived: { $ne: true } };
+
+  // Strict panel isolation: exclude records uploaded from Lead Marketing Panel.
+  // Keep legacy records (source_panel missing/null) that were tagged as EPC segments so existing uploaded EPCs remain visible.
   const lmFilter = {
     deleted_at: null,
     is_archived: { $ne: true },
+    source_panel: { $ne: 'lead_marketing' },
     $or: [
-      { primary_segment_key: { $in: ['epc_signup_leads', 'epc_sales_leads'] } },
-      { 'milestones.epc_registered.is_registered': true }
+      { source_panel: 'epc_marketing' },
+      { lead_source: { $in: ['epc_upload', 'epc_marketing'] } },
+      {
+        source_panel: { $in: [null, undefined] },
+        $or: [
+          { primary_segment_key: { $in: ['epc_signup_leads', 'epc_sales_leads'] } },
+          { 'milestones.epc_registered.is_registered': true }
+        ]
+      }
     ]
   };
 
@@ -42,6 +62,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     epcCompFilter.$or = [{ company_name: searchRegex }, { name: searchRegex }, { email: searchRegex }, { mobile_number: searchRegex }, { gst_number: searchRegex }];
     webLeadFilter.$or = [{ company_name: searchRegex }, { name: searchRegex }, { email: searchRegex }, { mobile_number: searchRegex }, { gst_number: searchRegex }];
     lmFilter.$and = [
+      ...(lmFilter.$and || []),
       { $or: [{ company_name: searchRegex }, { contact_person: searchRegex }, { email: searchRegex }, { mobile_number: searchRegex }, { gst_number: searchRegex }, { lead_id: searchRegex }] }
     ];
   }
@@ -64,7 +85,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
           .catch(() => [])
       : [],
     LeadMaster.find(lmFilter)
-      .select('_id lead_id company_name contact_person email mobile_number gst_number country_name state_name district_name cluster_name primary_segment_key subgroup_names lead_status epc_type assigned_bde_id assigned_bde_name milestones is_active created_at')
+      .select('_id lead_id company_name contact_person email mobile_number gst_number country_name state_name district_name cluster_name primary_segment_key subgroup_names lead_status lead_source source_panel epc_type assigned_bde_id assigned_bde_name milestones is_active created_at')
       .lean()
       .catch(() => []),
     GeoLevel1.find({ deleted_at: null }).select('_id name').lean().catch(() => []),
@@ -128,21 +149,30 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     };
   };
 
-  const seenKeys = new Set();
+  // STATE-WISE uniqueness: same EPC inside same state is deduped; across different states both stay.
+  const seenByState = new Set();
   const unified = [];
 
-  const pushUnique = (item) => {
-    const emailKey = item.email ? `e:${String(item.email).trim().toLowerCase()}` : '';
+  const getIdentityKeys = (item) => {
+    const keys = [];
+    const email = item.email ? String(item.email).trim().toLowerCase() : '';
     const phoneDigits = String(item.mobile_number || '').replace(/\D/g, '').slice(-10);
-    const phoneKey = phoneDigits.length >= 8 ? `p:${phoneDigits}` : '';
-    const gstKey = item.gst_number ? `g:${String(item.gst_number).trim().toUpperCase()}` : '';
+    const gst = item.gst_number ? String(item.gst_number).trim().toUpperCase() : '';
+    if (email) keys.push(`e:${email}`);
+    if (phoneDigits.length >= 8) keys.push(`p:${phoneDigits}`);
+    if (gst) keys.push(`g:${gst}`);
+    return keys;
+  };
 
-    if ((emailKey && seenKeys.has(emailKey)) || (phoneKey && seenKeys.has(phoneKey)) || (gstKey && seenKeys.has(gstKey))) {
+  const pushUniquePerState = (item) => {
+    const stKey = cleanStateKey(item.state_name);
+    const idKeys = getIdentityKeys(item);
+    const stateScopedKeys = idKeys.map((k) => `${stKey}::${k}`);
+
+    if (stateScopedKeys.some((sk) => seenByState.has(sk))) {
       return;
     }
-    if (emailKey) seenKeys.add(emailKey);
-    if (phoneKey) seenKeys.add(phoneKey);
-    if (gstKey) seenKeys.add(gstKey);
+    stateScopedKeys.forEach((sk) => seenByState.add(sk));
     unified.push(item);
   };
 
@@ -155,7 +185,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
       districtIds: a.districts
     });
     const isVerified = a.gst_verification_status === 'verified_automatic' || a.gst_verification_status === 'verified_admin';
-    pushUnique({
+    pushUniquePerState({
       _id: a._id,
       entity_type: 'epc_account',
       lead_id: `EPC-${String(a._id).slice(-6).toUpperCase()}`,
@@ -185,7 +215,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
       districtName: c.district_name,
       clusterName: c.cluster_name
     });
-    pushUnique({
+    pushUniquePerState({
       _id: c._id,
       entity_type: 'epc_company',
       lead_id: `ADM-${String(c._id).slice(-6).toUpperCase()}`,
@@ -215,7 +245,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
       districtName: w.district_name,
       clusterName: w.cluster_name
     });
-    pushUnique({
+    pushUniquePerState({
       _id: w._id,
       entity_type: 'epc_lead',
       lead_id: `WEB-${String(w._id).slice(-6).toUpperCase()}`,
@@ -238,36 +268,73 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     });
   });
 
-  // 4. Lead Marketing EPC Leads
+  // 4. Registered EPC Uploads (strictly isolated from Lead Marketing; never labeled "Lead Marketing")
   epcLeadMasters.forEach((l) => {
     const geo = resolveGeo({
       stateName: l.state_name,
       districtName: l.district_name,
       clusterName: l.cluster_name
     });
-    pushUnique({
+    pushUniquePerState({
       ...l,
       ...geo,
-      entity_type: 'marketing_lead',
-      source_label: 'Lead Marketing'
+      entity_type: 'registered_epc_upload',
+      source_label: 'Registered EPC Upload'
     });
+  });
+
+  // Build automatic "Multi-State EPC" cross-state map (before applying state/multi-state filter!)
+  const statesByIdentityKey = new Map();
+  unified.forEach((item) => {
+    const stName = String(item.state_name || '').trim();
+    if (!stName || stName.toLowerCase() === 'unspecified') return;
+    getIdentityKeys(item).forEach((ik) => {
+      if (!statesByIdentityKey.has(ik)) statesByIdentityKey.set(ik, new Set());
+      statesByIdentityKey.get(ik).add(stName);
+    });
+  });
+
+  unified.forEach((item) => {
+    const mergedStates = new Set();
+    const stName = String(item.state_name || '').trim();
+    if (stName && stName.toLowerCase() !== 'unspecified') mergedStates.add(stName);
+    getIdentityKeys(item).forEach((ik) => {
+      const set = statesByIdentityKey.get(ik);
+      if (set) set.forEach((s) => mergedStates.add(s));
+    });
+    const operatingStates = Array.from(mergedStates).sort((a, b) => a.localeCompare(b));
+    item.operating_states = operatingStates;
+    item.operating_state_count = operatingStates.length;
+    item.is_multi_state = operatingStates.length > 1;
   });
 
   // Apply query filters
   let filtered = unified;
-  const { search, primary_segment_key, state_name, cluster_name, district_name, epc_type, lead_status } = query;
+  const { search, primary_segment_key, state_name, cluster_name, district_name, epc_type, lead_status, group, multi_state_only } = query;
 
-  if (primary_segment_key && primary_segment_key !== 'ALL') {
-    filtered = filtered.filter((i) => i.primary_segment_key === primary_segment_key);
-  }
-  if (state_name && state_name !== 'ALL') {
-    const target = state_name.trim().toLowerCase();
-    filtered = filtered.filter((i) =>
-      String(i.state_name || '')
-        .split(',')
-        .map((s) => s.trim().toLowerCase())
-        .includes(target)
-    );
+  if (group === 'MULTI_STATE_EPC' || multi_state_only === 'true' || multi_state_only === true) {
+    // Collapse to 1 clean row per multi-state EPC showing all states it operates in
+    const multiOnly = filtered.filter((i) => i.is_multi_state);
+    const seenMulti = new Set();
+    filtered = multiOnly.filter((i) => {
+      const idKeys = getIdentityKeys(i);
+      if (idKeys.some((k) => seenMulti.has(k))) return false;
+      idKeys.forEach((k) => seenMulti.add(k));
+      return true;
+    });
+  } else {
+    if (primary_segment_key && primary_segment_key !== 'ALL') {
+      filtered = filtered.filter((i) => i.primary_segment_key === primary_segment_key);
+    }
+    if (state_name && state_name !== 'ALL') {
+      const target = state_name.trim().toLowerCase();
+      filtered = filtered.filter((i) =>
+        String(i.state_name || '')
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .includes(target)
+      );
+    }
   }
   if (cluster_name && cluster_name !== 'ALL') {
     const target = cluster_name.trim().toLowerCase();
@@ -288,7 +355,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
   if (search && search.trim()) {
     const q = search.trim().toLowerCase();
     filtered = filtered.filter((i) =>
-      [i.lead_id, i.company_name, i.contact_person, i.email, i.mobile_number, i.gst_number, i.state_name, i.district_name]
+      [i.lead_id, i.company_name, i.contact_person, i.email, i.mobile_number, i.gst_number, i.state_name, ...(i.operating_states || []), i.district_name]
         .some((v) => String(v || '').toLowerCase().includes(q))
     );
   }
@@ -297,4 +364,33 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
   return filtered;
 }
 
-module.exports = { fetchUnifiedPlatformEpcs };
+/**
+ * Compute default "Multi-State EPC" auto-group summary for EPC Marketing Panel header badge.
+ */
+async function getMultiStateEpcGroupSummary() {
+  const all = await fetchUnifiedPlatformEpcs({});
+  const seenMulti = new Set();
+  let uniqueMultiCount = 0;
+  let stateRecordCount = 0;
+  all.forEach((item) => {
+    if (!item.is_multi_state) return;
+    stateRecordCount += 1;
+    const keys = [];
+    if (item.email) keys.push(`e:${String(item.email).trim().toLowerCase()}`);
+    const p = String(item.mobile_number || '').replace(/\D/g, '').slice(-10);
+    if (p.length >= 8) keys.push(`p:${p}`);
+    if (item.gst_number) keys.push(`g:${String(item.gst_number).trim().toUpperCase()}`);
+    if (keys.length === 0 || !keys.some((k) => seenMulti.has(k))) {
+      keys.forEach((k) => seenMulti.add(k));
+      uniqueMultiCount += 1;
+    }
+  });
+  return {
+    group_key: 'MULTI_STATE_EPC',
+    group_name: 'Multi-State EPCs',
+    unique_count: uniqueMultiCount,
+    state_record_count: stateRecordCount
+  };
+}
+
+module.exports = { fetchUnifiedPlatformEpcs, getMultiStateEpcGroupSummary };

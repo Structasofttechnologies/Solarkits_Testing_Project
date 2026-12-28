@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import {
-  FaCreditCard, FaCheckCircle, FaSpinner,
+  FaCreditCard, FaCheckCircle, FaSpinner, FaLock,
   FaArrowRight, FaClock, FaCheck, FaCopy, FaExternalLinkAlt
 } from "react-icons/fa";
 import Dialog from "../Dialog";
@@ -419,6 +419,26 @@ export default function SupplierPaymentModal({
                   </div>
                   <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
                     ⏳ In Approval Queue
+                  </span>
+                </div>
+              ) : selectedMilestone === "balance" && !(
+                purchaseIndent?.ready_to_dispatch ||
+                purchaseIndent?.ready_to_dispatch_at ||
+                ["Ready for Pickup", "Picked Up", "Dispatched", "In Transit", "Inward Completed"].includes(purchaseIndent?.fulfilment?.supply_status) ||
+                ["Ready for Inward", "Completed"].includes(purchaseIndent?.pi_status)
+              ) ? (
+                <div className="p-3.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-200 text-xs flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <FaLock className="w-4 h-4 text-slate-500 flex-shrink-0" />
+                    <div>
+                      <strong className="block font-bold">Locked: Awaiting Supplier Production &amp; Dispatch Readiness</strong>
+                      <span>
+                        {balPct}% Balance payment request will unlock automatically once the supplier completes production and clicks <strong>Mark Ready to Dispatch</strong> in the Supplier Portal.
+                      </span>
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-slate-200 text-slate-700 border border-slate-300 whitespace-nowrap">
+                    In Production
                   </span>
                 </div>
               ) : (

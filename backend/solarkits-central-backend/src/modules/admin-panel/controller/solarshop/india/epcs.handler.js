@@ -283,8 +283,13 @@ const update_epc_request_status = async (req, res) => {
         if (resolvedAction === "approve") {
             const cleanGstin = request.gstin ? String(request.gstin).trim().toUpperCase() : null;
 
-            // ⚡ Find or Create the EPC Company in core DB
-            let epcCompany = await EpcCompany.findOne({ email: request.email, deleted_at: null });
+            // ⚡ Find or Create the EPC Company in core DB (dedup by email, phone variants, and GSTIN)
+            const { findExistingEpcCompany } = require("../../../../solarshop-india/utils/epcDedup.util");
+            let epcCompany = await findExistingEpcCompany(EpcCompany, {
+                email: request.email,
+                phone: request.whatsapp || request.mobile,
+                gstin: cleanGstin,
+            });
 
             // Check for existing GST record before upserting to prevent E11000 duplicate key 500 errors
             let existingGstDoc = null;
@@ -1116,7 +1121,12 @@ const verify_or_reject_gst = async (req, res) => {
             if (action === 'approve') {
                 let companyId = account.company_id;
                 if (!companyId) {
-                    const existingComp = await EpcCompany.findOne({ email: account.email, deleted_at: null });
+                    const { findExistingEpcCompany } = require("../../../../solarshop-india/utils/epcDedup.util");
+                    const existingComp = await findExistingEpcCompany(EpcCompany, {
+                        email: account.email,
+                        phone: account.whatsapp || account.mobile || account.registered_whatsapp,
+                        gstin: account.gstin,
+                    });
                     if (existingComp) {
                         companyId = existingComp._id;
                     } else {
@@ -1125,6 +1135,8 @@ const verify_or_reject_gst = async (req, res) => {
                             legal_name: account.gstin_legal_name || account.name,
                             brand_name: account.gstin_trade_name || null,
                             email: account.email,
+                            mobile_number: account.whatsapp || account.mobile || null,
+                            gst_number: account.gstin || null,
                             source: 'verified',
                             working_states: account.states || []
                         });

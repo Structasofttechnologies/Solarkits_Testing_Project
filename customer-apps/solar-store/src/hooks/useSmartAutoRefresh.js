@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import axios from "axios";
 
-// Shared per-tab SSE connection manager (instant push updates + fallback poll only when SSE is disconnected)
+// Shared per-origin SSE connection manager (1 EventSource across all tabs via Web Locks + BroadcastChannel)
+// Prevents exhausting HTTP/1.1's 6-connection-per-origin limit when multiple Solar Store tabs are open.
 const subscribers = new Set();
 let eventSource = null;
 let latestVersions = null;
@@ -9,9 +10,130 @@ let reconnectTimer = null;
 let fallbackPollTimer = null;
 let notifyFlushTimer = null;
 const pendingChangedScopes = new Set();
+let syncChannel = null;
+let isLeader = false;
+let leaderRequested = false;
+let releaseLeaderFn = null;
 
 function getApiBase() {
   return import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+}
+
+function handleInitPayload(parsed) {
+  if (parsed?.versions) {
+    if (latestVersions) {
+      const changed = Object.keys(parsed.versions).filter(
+        (k) => parsed.versions[k] !== latestVersions[k]
+      );
+      latestVersions = parsed.versions;
+      if (changed.length > 0) notifySubscribers(changed);
+    } else {
+      latestVersions = parsed.versions;
+    }
+  }
+}
+
+function handleSyncPayload(parsed) {
+  if (parsed?.versions) latestVersions = parsed.versions;
+  const changed = Array.isArray(parsed?.scopes) ? parsed.scopes : [];
+  if (changed.length > 0) {
+    notifySubscribers(changed);
+  }
+}
+
+function ensureChannel() {
+  if (syncChannel || typeof BroadcastChannel === "undefined") return syncChannel;
+  try {
+    syncChannel = new BroadcastChannel("solarkits-sync-stream");
+    syncChannel.onmessage = (event) => {
+      const msg = event?.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "init") handleInitPayload(msg.payload);
+      if (msg.type === "sync") handleSyncPayload(msg.payload);
+    };
+  } catch {
+    syncChannel = null;
+  }
+  return syncChannel;
+}
+
+function broadcastMessage(type, payload) {
+  try {
+    syncChannel?.postMessage({ type, payload });
+  } catch {
+    // ignore channel post error
+  }
+}
+
+function closeEventSource() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+}
+
+function releaseLeader() {
+  closeEventSource();
+  isLeader = false;
+  leaderRequested = false;
+  if (typeof releaseLeaderFn === "function") {
+    const fn = releaseLeaderFn;
+    releaseLeaderFn = null;
+    fn();
+  }
+}
+
+function openEventSource() {
+  if (typeof window === "undefined" || typeof EventSource === "undefined") {
+    startFallbackPoll();
+    return;
+  }
+  if (subscribers.size === 0) return;
+  if (eventSource && eventSource.readyState !== EventSource.CLOSED) return;
+
+  const baseApi = getApiBase();
+  try {
+    eventSource = new EventSource(`${baseApi}/india/v1/sync-stream`);
+
+    eventSource.addEventListener("init", (e) => {
+      try {
+        const parsed = JSON.parse(e.data || "{}");
+        handleInitPayload(parsed);
+        broadcastMessage("init", parsed);
+      } catch {
+        // ignore parse error
+      }
+    });
+
+    eventSource.addEventListener("sync", (e) => {
+      try {
+        const parsed = JSON.parse(e.data || "{}");
+        handleSyncPayload(parsed);
+        broadcastMessage("sync", parsed);
+      } catch {
+        // ignore parse error
+      }
+    });
+
+    eventSource.onerror = () => {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      if (subscribers.size > 0 && isLeader && !reconnectTimer) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (subscribers.size > 0 && isLeader) openEventSource();
+        }, 5000);
+      }
+    };
+  } catch {
+    // ignore SSE init error
+  }
 }
 
 function flushNotifySubscribers() {
@@ -44,6 +166,7 @@ function startFallbackPoll() {
       fallbackPollTimer = null;
       return;
     }
+    if (!isLeader) return;
     if (eventSource && eventSource.readyState === EventSource.OPEN) return;
     catchUpOnVisible();
   }, 15000);
@@ -51,64 +174,54 @@ function startFallbackPoll() {
 
 function ensureConnection() {
   if (typeof window === "undefined" || typeof EventSource === "undefined") {
+    isLeader = true;
     startFallbackPoll();
     return;
   }
   if (subscribers.size === 0) return;
-  startFallbackPoll();
-  if (eventSource && eventSource.readyState !== EventSource.CLOSED) return;
 
-  const baseApi = getApiBase();
-  try {
-    eventSource = new EventSource(`${baseApi}/india/v1/sync-stream`);
+  const canElectLeader =
+    Boolean(ensureChannel()) &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.locks?.request);
 
-    eventSource.addEventListener("init", (e) => {
-      try {
-        const parsed = JSON.parse(e.data || "{}");
-        if (parsed.versions) {
-          if (latestVersions) {
-            const changed = Object.keys(parsed.versions).filter(
-              (k) => parsed.versions[k] !== latestVersions[k]
-            );
-            latestVersions = parsed.versions;
-            if (changed.length > 0) notifySubscribers(changed);
-          } else {
-            latestVersions = parsed.versions;
-          }
-        }
-      } catch {
-        // ignore parse error
-      }
-    });
-
-    eventSource.addEventListener("sync", (e) => {
-      try {
-        const parsed = JSON.parse(e.data || "{}");
-        if (parsed.versions) latestVersions = parsed.versions;
-        const changed = Array.isArray(parsed.scopes) ? parsed.scopes : [];
-        if (changed.length > 0) {
-          notifySubscribers(changed);
-        }
-      } catch {
-        // ignore parse error
-      }
-    });
-
-    eventSource.onerror = () => {
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
-      if (subscribers.size > 0 && !reconnectTimer) {
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          ensureConnection();
-        }, 5000);
-      }
-    };
-  } catch {
-    // ignore SSE init error
+  if (!canElectLeader) {
+    isLeader = true;
+    startFallbackPoll();
+    openEventSource();
+    return;
   }
+
+  if (isLeader) {
+    startFallbackPoll();
+    openEventSource();
+    return;
+  }
+
+  if (leaderRequested) return;
+  leaderRequested = true;
+
+  navigator.locks
+    .request("solarkits-sync-stream-leader", async () => {
+      if (subscribers.size === 0) {
+        leaderRequested = false;
+        return;
+      }
+      isLeader = true;
+      startFallbackPoll();
+      openEventSource();
+      await new Promise((resolve) => {
+        releaseLeaderFn = resolve;
+      });
+    })
+    .catch(() => {
+      leaderRequested = false;
+      if (subscribers.size > 0) {
+        isLeader = true;
+        startFallbackPoll();
+        openEventSource();
+      }
+    });
 }
 
 async function catchUpOnVisible() {
@@ -182,10 +295,7 @@ export default function useSmartAutoRefresh(scopes = [], onChanged) {
           notifyFlushTimer = null;
         }
         pendingChangedScopes.clear();
-        if (eventSource) {
-          eventSource.close();
-          eventSource = null;
-        }
+        releaseLeader();
       }
     };
   }, [scopesKey]);

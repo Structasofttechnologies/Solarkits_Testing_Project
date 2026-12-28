@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import axiosInstance from "@/utils/axiosInstance";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { FiMapPin, FiShield, FiAlertTriangle, FiCheckCircle, FiSend } from "react-icons/fi";
@@ -22,6 +22,7 @@ export default function EpcStateWarehouseSelector({
   const [submittingApproval, setSubmittingApproval] = useState(false);
   const [approvalSubmitted, setApprovalSubmitted] = useState(null);
   const [approvalStatusInfo, setApprovalStatusInfo] = useState(null);
+  const whRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (!approvalId) {
@@ -51,27 +52,41 @@ export default function EpcStateWarehouseSelector({
   }, [approvalId]);
 
   const loadEligibleWarehouses = useCallback(() => {
+    const reqId = ++whRequestIdRef.current;
     if (!selectedStateId) {
       setWarehouses([]);
       setSelectedWarehouseId("");
+      setLoading(false);
+      setErrorMsg("");
       return;
     }
     setLoading(true);
     setErrorMsg("");
     axiosInstance
-      .get(`/india/v1/shop/checkout/eligible-warehouses?state_id=${selectedStateId}`)
+      .get(`/india/v1/shop/checkout/eligible-warehouses?state_id=${encodeURIComponent(selectedStateId)}`, {
+        timeout: 15000,
+      })
       .then((res) => {
-        const list = res.data?.warehouses || [];
+        if (reqId !== whRequestIdRef.current) return;
+        const list = Array.isArray(res.data?.warehouses) ? res.data.warehouses : [];
         setWarehouses(list);
         const def = list.find((w) => w.is_default) || list[0];
         setSelectedWarehouseId((prev) => (list.some((w) => w._id === prev) ? prev : (def ? def._id : "")));
       })
       .catch((err) => {
+        if (reqId !== whRequestIdRef.current) return;
         setWarehouses([]);
         setSelectedWarehouseId("");
-        setErrorMsg(err.response?.data?.message || "Failed to load eligible warehouses for this state.");
+        const isTimeout = err.code === "ECONNABORTED" || /timeout/i.test(err.message || "");
+        setErrorMsg(
+          isTimeout
+            ? "Warehouse lookup timed out. Please check your connection and retry."
+            : err.response?.data?.message || "Failed to load eligible warehouses for this state."
+        );
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (reqId === whRequestIdRef.current) setLoading(false);
+      });
   }, [selectedStateId]);
 
   useEffect(() => {
@@ -182,9 +197,20 @@ export default function EpcStateWarehouseSelector({
       )}
 
       {errorMsg && (
-        <div className="flex items-start gap-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
-          <FiAlertTriangle className="shrink-0 mt-0.5" size={14} />
-          <span>{errorMsg}</span>
+        <div className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+          <div className="flex items-start gap-2">
+            <FiAlertTriangle className="shrink-0 mt-0.5" size={14} />
+            <span>{errorMsg}</span>
+          </div>
+          {selectedStateId && (
+            <button
+              type="button"
+              onClick={loadEligibleWarehouses}
+              className="px-2 py-0.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 

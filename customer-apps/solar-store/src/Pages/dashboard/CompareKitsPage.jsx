@@ -41,6 +41,33 @@ export default function CompareKitsPage() {
   const formatINR = (val) =>
     Number(val || 0) > 0 ? `₹${Math.round(Number(val)).toLocaleString("en-IN")}` : t("cmp_request_quote");
 
+  const getNormalizedBos = (kit) => {
+    const primaryVariant = Array.isArray(kit?.variants) && kit.variants.length > 0 ? kit.variants[0] : null;
+    if (Array.isArray(primaryVariant?.bosItems) && primaryVariant.bosItems.length > 0) {
+      return { groupName: primaryVariant.bosGroupName || kit?.bos_group_name || "", items: primaryVariant.bosItems };
+    }
+    const raw =
+      kit?.BOSKit?.components ||
+      kit?.bosComponents ||
+      kit?.bos_items ||
+      kit?.bosItems ||
+      kit?.included_bos_items ||
+      [];
+    const items = (Array.isArray(raw) ? raw : []).map((b) =>
+      typeof b === "string"
+        ? { name: b, quantity: 1, description: "", chargeType: "included", price: 0, isAvailable: true }
+        : {
+            name: b.name || b.product_name || b.item_name || "BOS Component",
+            quantity: b.quantity || b.qty || 1,
+            description: b.description || b.spec || "",
+            chargeType: b.chargeType || b.charge_type || (b.is_optional || b.extra_charge ? "extra" : "included"),
+            price: Number(b.price || b.extra_price || 0),
+            isAvailable: b.isAvailable !== false,
+          }
+    );
+    return { groupName: primaryVariant?.bosGroupName || kit?.bos_group_name || "", items };
+  };
+
   return (
     <div className="space-y-6 pb-16">
       <Seo
@@ -171,6 +198,62 @@ export default function CompareKitsPage() {
                     {(k.order_quantities && k.order_quantities[0]) || k.moq || t("cmp_as_configured")}
                   </td>
                 ))}
+              </tr>
+              <tr>
+                <td className="p-4 font-bold text-text-secondary align-top">Included BOS Items</td>
+                {effectiveSelected.map((k) => {
+                  const { groupName, items } = getNormalizedBos(k);
+                  const included = items.filter((b) => b.chargeType === "included");
+                  return (
+                    <td key={String(k._id || k.id)} className="p-4 text-text-secondary align-top">
+                      {groupName && (
+                        <p className="font-extrabold text-text-primary text-[11px] mb-1.5">{groupName}</p>
+                      )}
+                      {included.length > 0 ? (
+                        <ul className="space-y-1 text-[11px]">
+                          {included.map((item, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5">
+                              <FiCheck className="text-emerald-500 mt-0.5 shrink-0" />
+                              <span>
+                                <strong>{item.quantity}x</strong> {item.name}
+                                {item.description ? ` — ${item.description}` : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <span className="text-[11px] text-text-muted">Standard BOS included as per kit config</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+              <tr>
+                <td className="p-4 font-bold text-text-secondary align-top">Optional / Extra BOS</td>
+                {effectiveSelected.map((k) => {
+                  const { items } = getNormalizedBos(k);
+                  const optional = items.filter((b) => b.chargeType !== "included");
+                  return (
+                    <td key={String(k._id || k.id)} className="p-4 text-text-secondary align-top">
+                      {optional.length > 0 ? (
+                        <ul className="space-y-1 text-[11px]">
+                          {optional.map((item, idx) => (
+                            <li key={idx} className="flex items-start justify-between gap-2">
+                              <span>
+                                <strong>{item.quantity}x</strong> {item.name}
+                              </span>
+                              <span className="font-bold text-amber-600 shrink-0">
+                                +₹{Number(item.price || 0).toLocaleString("en-IN")}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <span className="text-[11px] text-text-muted">No optional paid BOS items</span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
               <tr>
                 <td className="p-4 font-bold text-text-secondary">{t("cmp_row_trial")}</td>

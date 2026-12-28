@@ -3063,6 +3063,12 @@ exports.convert_to_order = async (req, res) => {
         }).catch(() => {});
       } catch (_) {}
 
+      // Non-blocking Demand & Supply alert recalculation (Plan A)
+      try {
+        const { triggerDemandRecalcAsync } = require('../../supplier-panel/services/demandHook.service');
+        triggerDemandRecalcAsync({ warehouseId: createdOrder.warehouse_id || null, orderType: 'loose' });
+      } catch (_) {}
+
     } else {
       // fpo_order
       if (!quote.franchisee_id) {
@@ -3097,6 +3103,12 @@ exports.convert_to_order = async (req, res) => {
         requires_approval: true,
       };
       createdOrder = await FpoOrder.create(orderDoc);
+
+      // Non-blocking Demand & Supply alert recalculation (Plan A)
+      try {
+        const { triggerDemandRecalcAsync } = require('../../supplier-panel/services/demandHook.service');
+        triggerDemandRecalcAsync({ warehouseId: createdOrder.warehouse_id || null, orderType: 'bulk_po' });
+      } catch (_) {}
     }
 
     // Update quote

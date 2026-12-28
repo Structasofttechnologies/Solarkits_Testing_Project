@@ -291,6 +291,7 @@ const menus = [
         { step: "04", badgeKey: "04", name: "PO Orders", icon: <FaFileInvoiceDollar />, path: "/admin-panel/solar-shop/po-orders", unique_id: "00000000" },
         { step: "05", badgeKey: "05", name: "Loose Orders", icon: <FaBoxes />, path: "/admin-panel/solar-shop/loose-orders", unique_id: "00000000" },
         { step: "06", badgeKey: "06", name: "EPC Orders & Approvals", icon: <FaUserShield />, path: "/admin-panel/solar-shop/order-approvals", unique_id: "00000000" },
+        { step: "07", badgeKey: "07", name: "Supplier Order Payment Approvals", icon: <FaFileInvoiceDollar />, path: "/admin-panel/solar-shop/supplier-payment-approvals", unique_id: "00000000" },
         {
             step: "08",
             badgeKey: "08",
@@ -1124,7 +1125,15 @@ export default function SolarShopDashboard() {
                                         path="/order-approvals"
                                         element={
                                             <Suspense fallback={<Loader text="Loading EPC Orders & Approvals..." />}>
-                                                <AdminOrderApprovalDashboard />
+                                                <AdminOrderApprovalDashboard mode="epc_only" />
+                                            </Suspense>
+                                        }
+                                    />
+                                    <Route
+                                        path="/supplier-payment-approvals"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading Supplier Order Payment Approvals..." />}>
+                                                <AdminOrderApprovalDashboard mode="supplier_only" />
                                             </Suspense>
                                         }
                                     />
@@ -1300,7 +1309,15 @@ export default function SolarShopDashboard() {
                                         path="/:countryName/order-approvals"
                                         element={
                                             <Suspense fallback={<Loader text="Loading EPC Orders & Approvals..." />}>
-                                                <AdminOrderApprovalDashboard />
+                                                <AdminOrderApprovalDashboard mode="epc_only" />
+                                            </Suspense>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/supplier-payment-approvals"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading Supplier Order Payment Approvals..." />}>
+                                                <AdminOrderApprovalDashboard mode="supplier_only" />
                                             </Suspense>
                                         }
                                     />
