@@ -23,6 +23,7 @@ const schema = new mongoose.Schema({
     message:   { type: String, required: true, trim: true },
     is_read:   { type: Boolean, default: false, index: true },
     read_at:   { type: Date, default: null },
+    dedup_key: { type: String, default: null, index: true },
     meta:      { type: mongoose.Schema.Types.Mixed, default: {} }
 }, {
     collection: 'supplier_notifications',

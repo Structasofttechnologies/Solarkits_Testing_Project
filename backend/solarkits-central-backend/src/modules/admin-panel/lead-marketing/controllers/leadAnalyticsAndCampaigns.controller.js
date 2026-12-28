@@ -17,7 +17,7 @@ const {
   LeadConversion,
   LeadMarketingSettings
 } = require('../models');
-const { MarketingSender, MarketingTemplate, MarketingUnsubscribe } = require('../../marketing/models');
+const { MarketingCampaign, MarketingSender, MarketingTemplate, MarketingUnsubscribe } = require('../../marketing/models');
 const {
   parseOnboardingChecklistConfig,
   buildBdeLookup,
@@ -38,6 +38,7 @@ const { buildDateRangeFilter, generateUniqueCode, normalizeEmail } = require('..
 const { syncLiveConversions, recalculateCampaignStats } = require('../services/leadAttribution.service');
 const { buildLeadFilterQuery, logAudit, VALID_PRIMARY_SEGMENTS } = require('./leadCrm.controller');
 const { fetchUnifiedPlatformEpcs } = require('../services/epcUnifiedCatalog.service');
+const { cleanStateToken, cleanGeoToken } = require('../../marketing/services/segmentGeo.service');
 const { sendAdminNotification } = require('../../services/admin.notification.service');
 const { GeoLevel1, GeoLevel2 } = require('../../models/geolocation_db');
 
@@ -48,6 +49,18 @@ const TRANSPARENT_GIF_BUFFER = Buffer.from(
 
 const pct = (num, den) => (den > 0 ? Number(((num / den) * 100).toFixed(2)) : 0);
 
+const flushLeadSegmentCache = () => {
+  try {
+    leadSegmentCache.flushAll();
+  } catch (_) {}
+};
+
+const normToken = (v) => String(v || '').trim().toLowerCase();
+const phone10Of = (v) => {
+  const digits = String(v || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+};
+
 /**
  * 1. Dashboards: Overview (01) + Dedicated Segment Dashboards (03, 04, 05)
  */
@@ -57,6 +70,7 @@ const getOverviewDashboard = async (req, res) => {
 
     const dateRange = buildDateRangeFilter(req.query.date_preset, req.query.start_date, req.query.end_date);
     const leadMatch = buildLeadFilterQuery({
+      scope: 'lead_marketing',
       group: req.query.group,
       group_id: req.query.group_id,
       state_name: req.query.state_name,
@@ -98,10 +112,10 @@ const getOverviewDashboard = async (req, res) => {
       LeadSubgroup.countDocuments({ deleted_at: null, is_active: true }),
       LeadCampaign.find({ deleted_at: null }).sort({ created_at: -1 }).lean(),
       LeadConversion.find(dateRange ? { converted_at: dateRange } : {}).lean(),
-      LeadMaster.countDocuments({ deleted_at: null, lead_status: { $in: ['New', 'Not Contacted', 'Follow-up Required'] } }),
-      LeadMaster.find({ deleted_at: null }).sort({ created_at: -1 }).limit(8).lean(),
+      LeadMaster.countDocuments({ ...leadMatch, lead_status: { $in: ['New', 'Not Contacted', 'Follow-up Required'] } }),
+      LeadMaster.find(leadMatch).sort({ created_at: -1 }).limit(8).lean(),
       LeadMaster.aggregate([
-        { $match: { deleted_at: null, state_name: { $ne: '' } } },
+        { $match: { ...leadMatch, state_name: { $ne: '' } } },
         { $group: { _id: '$state_name', leads: { $sum: 1 } } },
         { $sort: { leads: -1 } },
         { $limit: 8 }
@@ -295,7 +309,11 @@ const getSegmentDashboard = async (req, res) => {
       if (cached) return res.json(cached);
     }
 
-    const filter = buildLeadFilterQuery({ ...req.query, primary_segment_key: segmentKey });
+    const filter = buildLeadFilterQuery({
+      ...req.query,
+      primary_segment_key: segmentKey,
+      scope: 'lead_marketing'
+    });
     const [rawLeads, liveClusters] = await Promise.all([
       LeadMaster.find(filter)
         .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code primary_segment_key secondary_segment_key subgroup_names group_names group_ids lead_source lead_status gst_number milestones created_at')
@@ -311,10 +329,168 @@ const getSegmentDashboard = async (req, res) => {
     ]);
 
     const leadIds = rawLeads.map((l) => l._id);
-    const campaignLeadIds = leadIds.length > 0
-      ? await LeadCampaignRecipient.distinct('lead_id', { lead_id: { $in: leadIds } }).catch(() => [])
-      : [];
-    const campaignLeadSet = new Set(campaignLeadIds.map((id) => String(id)));
+    const leadByIdStr = new Map();
+    const leadIdsByEmail = new Map();
+    const leadIdsByPhone = new Map();
+    for (const l of rawLeads) {
+      const idStr = String(l._id);
+      leadByIdStr.set(idStr, l);
+      const em = normToken(l.email);
+      if (em) {
+        if (!leadIdsByEmail.has(em)) leadIdsByEmail.set(em, new Set());
+        leadIdsByEmail.get(em).add(idStr);
+      }
+      const ph = phone10Of(l.mobile_number);
+      if (ph) {
+        if (!leadIdsByPhone.has(ph)) leadIdsByPhone.set(ph, new Set());
+        leadIdsByPhone.get(ph).add(idStr);
+      }
+    }
+
+    const [lmRecipients, allLmCampaigns, mcCampaigns] = await Promise.all([
+      leadIds.length > 0
+        ? LeadCampaignRecipient.find({ lead_id: { $in: leadIds } })
+            .select('campaign_id lead_id status sent_at')
+            .lean()
+            .catch(() => [])
+        : [],
+      LeadCampaign.find({ deleted_at: null })
+        .select('_id campaign_code campaign_name channel status target_primary_segments target_group_ids target_group_names sent_count started_at completed_at created_at')
+        .lean()
+        .catch(() => []),
+      MarketingCampaign
+        ? MarketingCampaign.find({
+            panel: 'lead_marketing',
+            $or: [
+              { status: { $in: ['running', 'completed', 'paused'] } },
+              { run_count: { $gt: 0 } },
+              { 'stats.messages_sent': { $gt: 0 } }
+            ]
+          })
+            .select('_id campaign_code campaign_name campaign_type status run_count last_run_at group_ids group_names state_names cluster_names district_names cluster_codes recipients.lead_id recipients.email recipients.phone recipients.status recipients.sent_at stats.messages_sent created_at')
+            .lean()
+            .catch(() => [])
+        : []
+    ]);
+
+    const lmRecCampaignIds = new Set(lmRecipients.map((r) => String(r.campaign_id)));
+    const lmCampaignById = new Map();
+    for (const c of allLmCampaigns) {
+      const cIdStr = String(c._id);
+      const wasRun =
+        ['running', 'completed', 'paused', 'failed'].includes(c.status) ||
+        Number(c.sent_count || 0) > 0 ||
+        Boolean(c.started_at) ||
+        lmRecCampaignIds.has(cIdStr);
+      if (wasRun) {
+        lmCampaignById.set(cIdStr, c);
+      }
+    }
+
+    // Track campaigns touching each lead (union of LeadCampaign & MarketingCampaign)
+    const leadCampaignMap = new Map(); // leadIdStr -> Map<campKey, summaryObj>
+    const segmentCampaignMap = new Map(); // campKey -> summaryObj
+    const campLeadCounts = new Map(); // campKey -> Set<leadIdStr>
+    const campExplicitGroupTokens = new Map(); // campKey -> { names: Set<lower>, ids: Set<str>, primarySegments: Set<str>|null }
+
+    const registerCampaignSummary = (campKey, summary, explicitGroups = null) => {
+      if (!segmentCampaignMap.has(campKey)) {
+        segmentCampaignMap.set(campKey, summary);
+      }
+      if (explicitGroups) {
+        campExplicitGroupTokens.set(campKey, explicitGroups);
+      }
+    };
+
+    const linkLeadToCampaign = (leadIdStr, campKey) => {
+      if (!leadByIdStr.has(leadIdStr) || !segmentCampaignMap.has(campKey)) return;
+      if (!leadCampaignMap.has(leadIdStr)) leadCampaignMap.set(leadIdStr, new Map());
+      leadCampaignMap.get(leadIdStr).set(campKey, segmentCampaignMap.get(campKey));
+      if (!campLeadCounts.has(campKey)) campLeadCounts.set(campKey, new Set());
+      campLeadCounts.get(campKey).add(leadIdStr);
+    };
+
+    for (const [cIdStr, c] of lmCampaignById.entries()) {
+      const campKey = `lm:${cIdStr}`;
+      const pSegs = Array.isArray(c.target_primary_segments) && c.target_primary_segments.length > 0
+        ? new Set(c.target_primary_segments)
+        : null;
+      registerCampaignSummary(
+        campKey,
+        {
+          _id: cIdStr,
+          campaign_key: campKey,
+          campaign_code: c.campaign_code || '',
+          campaign_name: c.campaign_name || 'Lead Campaign',
+          source: 'lead_campaign',
+          channel: c.channel || 'email',
+          status: c.status || 'completed',
+          run_count: 1,
+          last_run_at: c.completed_at || c.started_at || c.created_at || null
+        },
+        {
+          names: new Set((c.target_group_names || []).map(normToken).filter(Boolean)),
+          ids: new Set((c.target_group_ids || []).map(String).filter(Boolean)),
+          primarySegments: pSegs
+        }
+      );
+    }
+
+    for (const r of lmRecipients) {
+      const campKey = `lm:${String(r.campaign_id)}`;
+      if (!segmentCampaignMap.has(campKey)) continue;
+      if (r.status === 'skipped_unsubscribed' || (r.status === 'queued' && !r.sent_at)) continue;
+      linkLeadToCampaign(String(r.lead_id), campKey);
+    }
+
+    for (const mc of mcCampaigns) {
+      const mcIdStr = String(mc._id);
+      const campKey = `mc:${mcIdStr}`;
+      registerCampaignSummary(
+        campKey,
+        {
+          _id: mcIdStr,
+          campaign_key: campKey,
+          campaign_code: mc.campaign_code || '',
+          campaign_name: mc.campaign_name || 'Campaign',
+          source: 'marketing_wizard',
+          channel: mc.campaign_type || 'both',
+          status: mc.status || 'completed',
+          run_count: Math.max(1, Number(mc.run_count || 0)),
+          last_run_at: mc.last_run_at || mc.created_at || null
+        },
+        {
+          names: new Set((mc.group_names || []).map(normToken).filter(Boolean)),
+          ids: new Set((mc.group_ids || []).map(String).filter(Boolean)),
+          primarySegments: null
+        }
+      );
+
+      for (const r of Array.isArray(mc.recipients) ? mc.recipients : []) {
+        if (!r) continue;
+        if (r.status === 'skipped_unsubscribed' || r.status === 'unsubscribed') continue;
+        if (r.status === 'queued' && !r.sent_at) continue;
+
+        const matchedIds = new Set();
+        const rLeadId = r.lead_id ? String(r.lead_id) : '';
+        if (rLeadId && leadByIdStr.has(rLeadId)) {
+          matchedIds.add(rLeadId);
+        } else {
+          const rEmail = normToken(r.email);
+          if (rEmail && leadIdsByEmail.has(rEmail)) {
+            for (const lid of leadIdsByEmail.get(rEmail)) matchedIds.add(lid);
+          } else {
+            const rPhone = phone10Of(r.phone);
+            if (rPhone && leadIdsByPhone.has(rPhone)) {
+              for (const lid of leadIdsByPhone.get(rPhone)) matchedIds.add(lid);
+            }
+          }
+        }
+        for (const lid of matchedIds) {
+          linkLeadToCampaign(lid, campKey);
+        }
+      }
+    }
 
     let withCampaignCount = 0;
     let withoutCampaignCount = 0;
@@ -331,7 +507,10 @@ const getSegmentDashboard = async (req, res) => {
     const secondarySegmentMap = new Map();
 
     const enrichedLeads = rawLeads.map((l) => {
-      const hasCampaign = campaignLeadSet.has(String(l._id));
+      const idStr = String(l._id);
+      const touchedCampMap = leadCampaignMap.get(idStr);
+      const touchedCampaigns = touchedCampMap ? Array.from(touchedCampMap.values()) : [];
+      const hasCampaign = touchedCampaigns.length > 0;
       if (hasCampaign) withCampaignCount += 1;
       else withoutCampaignCount += 1;
 
@@ -339,10 +518,7 @@ const getSegmentDashboard = async (req, res) => {
         l.milestones?.epc_registered?.is_registered ||
         l.milestones?.franchisee_converted?.is_converted
       );
-      const isGstin = Boolean(
-        l.milestones?.epc_registered?.gst_verified ||
-        (l.gst_number && String(l.gst_number).trim())
-      );
+      const isGstin = Boolean(l.milestones?.epc_registered?.gst_verified === true);
       const isBuy = Boolean(l.milestones?.epc_sales_converted?.has_order);
       const isConvertedAny = isLoginOrSignup || isGstin || isBuy || l.lead_status === 'Converted';
 
@@ -375,15 +551,48 @@ const getSegmentDashboard = async (req, res) => {
           secondarySegmentMap.set(key, {
             name: cleanName,
             group_id: gIds[idx] ? String(gIds[idx]) : cleanName,
-            count: 0
+            count: 0,
+            with_campaign: 0,
+            converted: 0,
+            states: new Set(),
+            clusters: new Set(),
+            campaignMatchedLeads: new Map() // campKey -> Set<leadIdStr>
           });
         }
-        secondarySegmentMap.get(key).count += 1;
+        const entry = secondarySegmentMap.get(key);
+        entry.count += 1;
+        if (hasCampaign) entry.with_campaign += 1;
+        if (isConvertedAny) entry.converted += 1;
+        if (stName) entry.states.add(stName);
+        if (clName) entry.clusters.add(clName);
+        for (const cSum of touchedCampaigns) {
+          if (!entry.campaignMatchedLeads.has(cSum.campaign_key)) {
+            entry.campaignMatchedLeads.set(cSum.campaign_key, new Set());
+          }
+          entry.campaignMatchedLeads.get(cSum.campaign_key).add(idStr);
+        }
       });
 
       return {
         ...l,
         has_campaign: hasCampaign,
+        campaign_ids: touchedCampaigns.map((c) => c.campaign_key),
+        campaign_count: touchedCampaigns.length,
+        campaigns: touchedCampaigns
+          .slice()
+          .sort((a, b) => new Date(b.last_run_at || 0) - new Date(a.last_run_at || 0))
+          .slice(0, 10)
+          .map((c) => ({
+            _id: c._id,
+            campaign_key: c.campaign_key,
+            campaign_code: c.campaign_code,
+            campaign_name: c.campaign_name,
+            source: c.source,
+            channel: c.channel,
+            status: c.status,
+            run_count: c.run_count,
+            last_run_at: c.last_run_at
+          })),
         is_converted_any: isConvertedAny,
         conversion_flags: {
           login_signup: isLoginOrSignup,
@@ -392,6 +601,19 @@ const getSegmentDashboard = async (req, res) => {
         }
       };
     });
+
+    // Also include campaigns that explicitly targeted a group (by group_names / group_ids)
+    for (const [campKey, exp] of campExplicitGroupTokens.entries()) {
+      if (exp.primarySegments && !exp.primarySegments.has(segmentKey)) continue;
+      for (const [gKey, entry] of secondarySegmentMap.entries()) {
+        const gIdStr = String(entry.group_id || '');
+        if (exp.names.has(gKey) || (gIdStr && exp.ids.has(gIdStr))) {
+          if (!entry.campaignMatchedLeads.has(campKey)) {
+            entry.campaignMatchedLeads.set(campKey, new Set());
+          }
+        }
+      }
+    }
 
     let visibleLeads = enrichedLeads;
     if (req.query.campaign_filter === 'with_campaign') {
@@ -407,12 +629,48 @@ const getSegmentDashboard = async (req, res) => {
       ? Math.round((convertedAfterCampaignCount / withCampaignCount) * 1000) / 10
       : (totalLeads > 0 ? Math.round((convertedAnyCount / totalLeads) * 1000) / 10 : 0);
 
-    const secondarySegments = Array.from(secondarySegmentMap.values()).sort((a, b) => b.count - a.count);
+    const distinctSegmentCampaignKeys = new Set();
+    const secondarySegments = Array.from(secondarySegmentMap.values())
+      .map((entry) => {
+        const campaigns = Array.from(entry.campaignMatchedLeads.entries())
+          .map(([campKey, matchedSet]) => {
+            const metaInfo = segmentCampaignMap.get(campKey);
+            if (!metaInfo) return null;
+            distinctSegmentCampaignKeys.add(campKey);
+            return {
+              ...metaInfo,
+              matched_leads_count: matchedSet.size
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => new Date(b.last_run_at || 0) - new Date(a.last_run_at || 0));
+
+        const campaignRunsTotal = campaigns.reduce((sum, c) => sum + Math.max(1, Number(c.run_count || 1)), 0);
+        return {
+          name: entry.name,
+          group_id: entry.group_id,
+          count: entry.count,
+          with_campaign: entry.with_campaign,
+          converted: entry.converted,
+          state_count: entry.states.size,
+          cluster_count: entry.clusters.size,
+          campaign_run_count: campaigns.length,
+          campaign_runs_total: campaignRunsTotal,
+          campaigns
+        };
+      })
+      .sort((a, b) => b.count - a.count);
+
+    // Count distinct campaigns touching any lead in this segment (even ungrouped)
+    for (const [campKey, matchedSet] of campLeadCounts.entries()) {
+      if (matchedSet.size > 0) distinctSegmentCampaignKeys.add(campKey);
+    }
 
     const kpis = {
       total_leads: totalLeads,
       with_campaign_count: withCampaignCount,
       without_campaign_count: withoutCampaignCount,
+      total_campaigns_run: distinctSegmentCampaignKeys.size,
       converted_leads_count: convertedAnyCount,
       converted_after_campaign_count: convertedAfterCampaignCount,
       conversion_ratio: conversionRatio,
@@ -455,12 +713,14 @@ const getSegmentDashboard = async (req, res) => {
 const getGeoLeadMap = async (req, res) => {
   try {
     const isEpcMarketingScope = req.query.scope === 'epc_marketing';
-    const filter = isEpcMarketingScope ? null : buildLeadFilterQuery(req.query);
+    const filter = isEpcMarketingScope
+      ? null
+      : buildLeadFilterQuery({ ...req.query, scope: 'lead_marketing' });
     const [leads, clusters] = await Promise.all([
       isEpcMarketingScope
         ? fetchUnifiedPlatformEpcs(req.query)
         : LeadMaster.find(filter)
-          .select('lead_id company_name contact_person email mobile_number country_name state_name district_name cluster_name primary_segment_key subgroup_names lead_status is_active assigned_bde_name milestones created_at')
+          .select('lead_id company_name contact_person email mobile_number country_name state_name district_name cluster_name cluster_code primary_segment_key subgroup_names lead_status is_active assigned_bde_name milestones created_at')
           .lean(),
       FranchiseeCluster
         ? FranchiseeCluster.find({ deleted_at: null, is_active: true })
@@ -477,6 +737,7 @@ const getGeoLeadMap = async (req, res) => {
     const districtMap = new Map();
     const clusterMap = new Map();
     const districtClusterMap = {};
+    const clusterByCodeOrName = new Map();
 
     const ensureBucket = (map, key, label, extra = {}) => {
       if (!label) return null;
@@ -500,25 +761,36 @@ const getGeoLeadMap = async (req, res) => {
     };
 
     for (const clu of clusters) {
-      ensureBucket(clusterMap, clu.cluster_name.toLowerCase(), clu.cluster_name, {
+      const cTok = cleanGeoToken(clu.cluster_name) || normTok(clu.cluster_name);
+      const stTok = cleanStateToken(clu.state_name);
+      clusterByCodeOrName.set(cTok, clu);
+      if (clu.cluster_code) clusterByCodeOrName.set(normTok(clu.cluster_code), clu);
+
+      ensureBucket(clusterMap, cTok, clu.cluster_name, {
+        cluster_id: clu._id,
         cluster_code: clu.cluster_code,
+        color_code: clu.color_code || '',
         state_name: clu.state_name || '',
         status: clu.status || 'available',
         district_names: clu.district_names || []
       });
-      if (clu.state_name) ensureBucket(stateMap, clu.state_name.toLowerCase(), clu.state_name);
+      if (clu.state_name) ensureBucket(stateMap, stTok || clu.state_name.toLowerCase(), clu.state_name);
       for (const dn of clu.district_names || []) {
-        const dk = `${normTok(clu.state_name)}::${normTok(dn)}`;
+        const dTok = cleanGeoToken(dn) || normTok(dn);
+        const dk = `${stTok}::${dTok}`;
         districtClusterMap[dk] = {
           cluster_id: clu._id,
           cluster_name: clu.cluster_name,
           cluster_code: clu.cluster_code,
+          color_code: clu.color_code || '',
           status: clu.status || 'available'
         };
-        ensureBucket(districtMap, `${String(clu.state_name || '').toLowerCase()}::${dn.toLowerCase()}`, dn, {
+        ensureBucket(districtMap, dk, dn, {
           state_name: clu.state_name || '',
+          cluster_id: clu._id,
           cluster_name: clu.cluster_name,
-          cluster_code: clu.cluster_code
+          cluster_code: clu.cluster_code,
+          color_code: clu.color_code || ''
         });
       }
     }
@@ -542,33 +814,49 @@ const getGeoLeadMap = async (req, res) => {
     for (const l of leads) {
       const cn = l.country_name || 'India';
       bump(countryMap, cn.toLowerCase(), cn, l);
+      const rawFirstState = String(l.state_name || '').split(',')[0].trim();
+      const stTok = cleanStateToken(rawFirstState);
       if (l.state_name) {
         const stateParts = String(l.state_name).split(',').map((s) => s.trim()).filter(Boolean);
         for (const stName of stateParts) {
-          bump(stateMap, stName.toLowerCase(), stName, l);
+          bump(stateMap, cleanStateToken(stName) || stName.toLowerCase(), stName, l);
         }
       }
-      const dkNorm = `${normTok(l.state_name || '')}::${normTok(l.district_name || '')}`;
-      const linkedClu = districtClusterMap[dkNorm];
-      const resolvedClusterName = l.cluster_name || linkedClu?.cluster_name || '';
+      const dTok = cleanGeoToken(l.district_name || '');
+      const dkNorm = `${stTok}::${dTok}`;
+      const linkedClu =
+        districtClusterMap[dkNorm] ||
+        (l.cluster_code && clusterByCodeOrName.get(normTok(l.cluster_code))) ||
+        (l.cluster_name && clusterByCodeOrName.get(cleanGeoToken(l.cluster_name))) ||
+        null;
+      const resolvedClusterName = linkedClu?.cluster_name || l.cluster_name || '';
+      const resolvedClusterCode = linkedClu?.cluster_code || l.cluster_code || '';
 
-      if (l.district_name) {
-        const dk = `${String(l.state_name || '').toLowerCase()}::${l.district_name.toLowerCase()}`;
+      if (l.district_name && dTok) {
+        const dk = `${stTok}::${dTok}`;
         const dEntry = bump(districtMap, dk, l.district_name, l, {
-          state_name: l.state_name || '',
+          state_name: linkedClu?.state_name || rawFirstState || l.state_name || '',
+          cluster_id: linkedClu?.cluster_id || linkedClu?._id || null,
           cluster_name: resolvedClusterName,
-          cluster_code: linkedClu?.cluster_code || ''
+          cluster_code: resolvedClusterCode,
+          color_code: linkedClu?.color_code || ''
         });
         if (dEntry && resolvedClusterName && !dEntry.cluster_name) {
           dEntry.cluster_name = resolvedClusterName;
-          dEntry.cluster_code = linkedClu?.cluster_code || '';
+          dEntry.cluster_code = resolvedClusterCode;
+          dEntry.cluster_id = linkedClu?.cluster_id || linkedClu?._id || null;
         }
       }
       if (resolvedClusterName) {
-        const cEntry = bump(clusterMap, resolvedClusterName.toLowerCase(), resolvedClusterName, l, {
-          state_name: l.state_name || ''
+        const cKey = cleanGeoToken(resolvedClusterName) || normTok(resolvedClusterName);
+        const cEntry = bump(clusterMap, cKey, resolvedClusterName, l, {
+          cluster_id: linkedClu?.cluster_id || linkedClu?._id || null,
+          cluster_code: resolvedClusterCode,
+          color_code: linkedClu?.color_code || '',
+          state_name: linkedClu?.state_name || rawFirstState || l.state_name || ''
         });
-        if (cEntry && !cEntry.state_name) cEntry.state_name = l.state_name || '';
+        if (cEntry && !cEntry.state_name) cEntry.state_name = rawFirstState || l.state_name || '';
+        if (cEntry && !cEntry.cluster_code && resolvedClusterCode) cEntry.cluster_code = resolvedClusterCode;
       }
     }
 
@@ -1907,7 +2195,7 @@ const buildReportDataset = async (reportType, query = {}) => {
           ])
         };
       }
-      const rows = await LeadMaster.find(filter).sort({ created_at: -1 }).limit(5000).lean();
+      const rows = await LeadMaster.find(filter).sort({ created_at: -1 }).limit(50000).lean();
       return {
         title: `Solarkits Lead Report (${reportType.replace(/_/g, ' ').toUpperCase()})`,
         columns: ['Lead ID', 'Company Name', 'Contact Person', 'Email', 'Mobile', 'Primary Segment', 'Sub-Groups', 'Country', 'State', 'District', 'Cluster', 'BDE', 'Status', 'Lead Source', 'Created'],
@@ -1967,7 +2255,7 @@ const buildReportDataset = async (reportType, query = {}) => {
       };
     }
     case 'lead_engagement': {
-      const rows = await LeadCampaignRecipient.find({}).sort({ updated_at: -1 }).limit(2000).lean();
+      const rows = await LeadCampaignRecipient.find({}).sort({ updated_at: -1 }).limit(25000).lean();
       return {
         title: 'Lead Email Engagement Report',
         columns: ['Lead ID', 'Company', 'Email', 'Segment', 'State', 'Status', 'Opens', 'Clicks', 'Bot Flag', 'Unsubscribed'],
@@ -1975,7 +2263,7 @@ const buildReportDataset = async (reportType, query = {}) => {
       };
     }
     case 'inquiry_quotation': {
-      const rows = await LeadMaster.find({ ...filter, $or: [{ lead_status: { $in: ['Interested', 'Quotation Shared', 'Proposal Shared'] } }, { 'milestones.quote_count': { $gt: 0 } }] }).limit(2000).lean();
+      const rows = await LeadMaster.find({ ...filter, $or: [{ lead_status: { $in: ['Interested', 'Quotation Shared', 'Proposal Shared'] } }, { 'milestones.quote_count': { $gt: 0 } }] }).limit(25000).lean();
       return {
         title: 'Inquiry & Quotation Report',
         columns: ['Lead ID', 'Company Name', 'Segment', 'State', 'District', 'BDE', 'Status', 'Quotations Count'],
@@ -2080,6 +2368,7 @@ const exportReport = async (req, res) => {
 };
 
 module.exports = {
+  flushLeadSegmentCache,
   getOverviewDashboard,
   getSegmentDashboard,
   getGeoLeadMap,

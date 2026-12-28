@@ -1,0 +1,12 @@
+company_name,contact_person,mobile_number,email,state_name,district_name,cluster_name,remarks
+QA Alias Ahmadabad,Test User 01,9999000501,qa.alias.ahm@solarkitsqa.in,Gujarat,Ahmadabad,,Alias check -> Ahmedabad / Ahmadabad Region
+QA Alias Dohad,Test User 02,9999000502,qa.alias.dohad@solarkitsqa.in,Gujarat,Dohad,,Alias check -> Dahod
+QA Alias The Dangs,Test User 03,9999000503,qa.alias.thedangs@solarkitsqa.in,Gujarat,The Dangs,,Alias check -> Dang
+QA Alias Dangs,Test User 04,9999000504,qa.alias.dangs@solarkitsqa.in,Gujarat,Dangs,,Alias check -> Dang
+QA Alias Panchmahals,Test User 05,9999000505,qa.alias.panch@solarkitsqa.in,Gujarat,Panchmahals,,Alias check -> Panchmahal
+QA Alias Kutch,Test User 06,9999000506,qa.alias.kutch@solarkitsqa.in,Gujarat,Kutch,,Alias check -> Kachchh
+QA Alias Mahesana,Test User 07,9999000507,qa.alias.mehsana@solarkitsqa.in,Gujarat,Mahesana,,Alias check -> Mehsana
+QA Alias Arvalli,Test User 08,9999000508,qa.alias.arvalli@solarkitsqa.in,Gujarat,Arvalli,,Alias check -> Aravalli
+QA Alias Chhota Udepur,Test User 09,9999000509,qa.alias.chhota@solarkitsqa.in,Gujarat,Chhota Udepur,,Alias check -> Chhota Udaipur
+QA Alias Baroda,Test User 10,9999000510,qa.alias.baroda@solarkitsqa.in,Gujarat,Baroda,,Alias check -> Vadodara
+QA Alias Broach,Test User 11,9999000511,qa.alias.broach@solarkitsqa.in,Gujarat,Broach,,Alias check -> Bharuch

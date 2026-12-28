@@ -279,7 +279,7 @@ const computeEpcLeadSources = (convertedEpcLeadMatch) => {
       : [],
     LeadMaster
       ? LeadMaster.find(convertedEpcLeadMatch)
-        .select('lead_source email mobile_number gst_number milestones')
+        .select('lead_source email mobile_number gst_number linked_epc_id milestones')
         .lean()
         .then((rows) => {
           const { isConvertedEpcLead } = require('../services/audience.service');

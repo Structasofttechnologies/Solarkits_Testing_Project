@@ -124,11 +124,15 @@ export default function LeadMarketingBulkUploadModal({
         country_code: row.country_code || '+91',
         mobile_number: row.mobile_number || '',
         country_name: row.country_name || defaultCountry,
-        state_name: row.state_name || defaults.default_state || '',
-        district_name: row.district_name || defaults.default_district || '',
-        cluster_id: row.cluster_id || null,
-        cluster_name: row.cluster_name || defaults.default_cluster || '',
-        cluster_code: row.cluster_code || '',
+        state_name: (defaults.override_geo && defaults.default_state) ? defaults.default_state : (row.state_name || defaults.default_state || ''),
+        district_name: (defaults.override_geo && defaults.default_district) ? defaults.default_district : (row.district_name || defaults.default_district || ''),
+        cluster_id: (defaults.override_geo && defaults.default_cluster_id)
+          ? defaults.default_cluster_id
+          : (row.cluster_id || (!row.cluster_name && defaults.default_cluster_id ? defaults.default_cluster_id : null)),
+        cluster_name: (defaults.override_geo && defaults.default_cluster) ? defaults.default_cluster : (row.cluster_name || defaults.default_cluster || ''),
+        cluster_code: (defaults.override_geo && defaults.default_cluster_code)
+          ? defaults.default_cluster_code
+          : (row.cluster_code || (!row.cluster_name && defaults.default_cluster_code ? defaults.default_cluster_code : '')),
         pincode: row.pincode || '',
         address_line: row.address_line || '',
         gst_number: row.gst_number || '',
@@ -177,6 +181,9 @@ export default function LeadMarketingBulkUploadModal({
       default_state: defaults.default_state || '',
       default_district: defaults.default_district || '',
       default_cluster: defaults.default_cluster || '',
+      default_cluster_id: defaults.default_cluster_id || '',
+      default_cluster_code: defaults.default_cluster_code || '',
+      override_geo: Boolean(defaults.override_geo),
       default_bde_id: defaults.default_bde_id || '',
       default_status: defaultStatus,
       default_remarks: defaults.default_remarks || '',
@@ -236,6 +243,10 @@ export default function LeadMarketingBulkUploadModal({
       submitLabel={isEpcMarketing ? 'Import EPCs' : 'Import Leads'}
       initialBatchDefaults={initialBatchDefaults}
       leadSourcesOptions={leadSourcesOptions}
+      allowGeoOverride={true}
+      fallbackStates={activeMeta.states || []}
+      fallbackDistricts={activeMeta.districts || []}
+      fallbackClusters={activeMeta.clusters || []}
       onSubmitImport={handleBulkSubmit}
       renderExtraBatchDefaults={({ batchDefaults, handleBatchDefaultChange }) => {
         const selectedSegment = lockPrimarySegment

@@ -35,7 +35,8 @@ router.patch('/suppliers/:id/partner-type',     ctrl.updateSupplierPartnerType);
 router.get('/benchmarks/master',        ctrl.getMasterBenchmarks);
 router.get('/rate-cards',               ctrl.listRateCards);
 router.post('/rate-cards',              ctrl.createOrUpdateRateCard);
-router.patch('/rate-cards/:id/review',  ctrl.reviewRateCard);
+router.patch('/rate-cards/:id/review',    ctrl.reviewRateCard);
+router.post('/rate-cards/:id/negotiate',  ctrl.negotiateRateCard);
 
 // General + Supplier-Wise Payment Settings (Boss SS 1)
 router.get('/payment-settings/general',                 ctrl.getGeneralPaymentSettings);

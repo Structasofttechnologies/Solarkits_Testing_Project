@@ -463,7 +463,7 @@ const CONVERTED_EPC_LEAD_MATCH = {
     { 'milestones.epc_registered.is_registered': true },
     { 'milestones.epc_sales_converted.has_order': true },
     { 'milestones.epc_registered.epc_account_id': { $ne: null } },
-    { gst_number: { $exists: true, $nin: [null, ''] } }
+    { linked_epc_id: { $ne: null } }
   ]
 };
 
@@ -472,7 +472,7 @@ const isConvertedEpcLead = (lm) => Boolean(
     lm.milestones?.epc_registered?.is_registered === true ||
     lm.milestones?.epc_sales_converted?.has_order === true ||
     lm.milestones?.epc_registered?.epc_account_id != null ||
-    (lm.gst_number && GSTIN_REGEX.test(String(lm.gst_number).trim()))
+    lm.linked_epc_id != null
   )
 );
 
@@ -778,7 +778,7 @@ const CONVERTED_LM_PROJECT = {
   state_id: 1, state_name: 1, district_id: 1, district_name: 1, cluster_name: 1, cluster_code: 1,
   pincode: 1, location_category: 1, gst_number: 1, primary_segment_key: 1,
   lead_source: 1, group_ids: 1, group_names: 1, subgroup_names: 1, kit_capacity_kw: 1,
-  milestones: 1, created_at: 1
+  linked_epc_id: 1, milestones: 1, created_at: 1
 };
 
 const refreshWebsiteLeadsSnapshot = () => {
@@ -946,6 +946,7 @@ const resolveAudience = async (inputConfig = {}) => {
       $and: [
         {
           $or: [
+            { source_panel: 'lead_marketing' },
             { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
             { 'import_batch_ids.0': { $exists: true } }
           ]
@@ -962,8 +963,25 @@ const resolveAudience = async (inputConfig = {}) => {
     if (Array.isArray(district_names) && district_names.length > 0) {
       lmQuery.district_name = { $in: district_names.map((d) => new RegExp(`^${escapeRegex(String(d).trim())}$`, 'i')) };
     }
+    const lmClusterOr = [];
     if (Array.isArray(cluster_names) && cluster_names.length > 0) {
-      lmQuery.cluster_name = { $in: cluster_names.map((c) => new RegExp(`^${escapeRegex(String(c).trim())}$`, 'i')) };
+      const cRegexes = cluster_names.map((c) => String(c || '').trim()).filter(Boolean).map((c) => new RegExp(`^${escapeRegex(c)}$`, 'i'));
+      if (cRegexes.length > 0) {
+        lmClusterOr.push({ cluster_name: { $in: cRegexes } }, { cluster_code: { $in: cRegexes } });
+      }
+    }
+    if (Array.isArray(cluster_codes) && cluster_codes.length > 0) {
+      const codeRegexes = cluster_codes.map((c) => String(c || '').trim()).filter(Boolean).map((c) => new RegExp(`^${escapeRegex(c)}$`, 'i'));
+      if (codeRegexes.length > 0) {
+        lmClusterOr.push({ cluster_code: { $in: codeRegexes } }, { cluster_name: { $in: codeRegexes } });
+      }
+    }
+    const validLmClusterOids = toObjectIds(cluster_ids);
+    if (validLmClusterOids.length > 0) {
+      lmClusterOr.push({ cluster_id: { $in: validLmClusterOids } });
+    }
+    if (lmClusterOr.length > 0) {
+      lmQuery.$and.push({ $or: lmClusterOr });
     }
     if (Array.isArray(epc_types) && epc_types.length > 0) {
       const cleanTypes = epc_types.map((t) => String(t || '').trim()).filter(Boolean);
@@ -1298,8 +1316,8 @@ const resolveAudience = async (inputConfig = {}) => {
 
         const isBuyer = buyerEpcIdSet.has(epcIdStr) || (cleanPhone10 && buyerPhoneSet.has(cleanPhone10));
         const hasVerifiedFlag =
-          ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) ||
-          epc.is_gstin_active === true ||
+          ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) &&
+          epc.is_gstin_active === true &&
           Boolean(epc.gstin && String(epc.gstin).trim().length >= 10);
         const isVerified = !isBuyer && hasVerifiedFlag;
         const isRegistered = !isBuyer && !isVerified;
@@ -1703,8 +1721,7 @@ const resolveAudience = async (inputConfig = {}) => {
         const isBuyer = Boolean(candidate.force_buyer) || ordersCount > 0 || (cleanPhone10 && buyerPhoneSet.has(cleanPhone10));
         const hasVerifiedFlag =
           Boolean(candidate.force_verified) ||
-          ['verified_automatic', 'verified_admin'].includes(candidate.gst_verification_status) ||
-          Boolean(candidate.gst_number && String(candidate.gst_number).trim().length >= 10);
+          ['verified_automatic', 'verified_admin'].includes(candidate.gst_verification_status);
         const isVerified = !isBuyer && hasVerifiedFlag;
         const isRegistered = !isBuyer && !isVerified;
 
@@ -1874,7 +1891,7 @@ const resolveAudience = async (inputConfig = {}) => {
           location_category: lm.location_category || '',
           gst_number: lm.gst_number,
           force_buyer: Boolean(lm.milestones?.epc_sales_converted?.has_order),
-          force_verified: Boolean(lm.gst_number && GSTIN_REGEX.test(String(lm.gst_number).trim())),
+          force_verified: Boolean(lm.milestones?.epc_registered?.gst_verified === true),
           lifetime_orders: lm.milestones?.epc_sales_converted?.total_orders || 0,
           marketing_consent: true,
           group_ids: lm.group_ids,

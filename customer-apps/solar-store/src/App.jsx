@@ -27,6 +27,7 @@ const PrivacyPolicy = lazy(() => import("./Pages/policies/PrivacyPolicy"))
 const TermsOfService = lazy(() => import("./Pages/policies/TermsOfService"))
 const RefundPolicy = lazy(() => import("./Pages/policies/RefundPolicy"))
 const ShippingPolicy = lazy(() => import("./Pages/policies/ShippingPolicy"))
+const PublicQrServicePage = lazy(() => import("./Pages/PublicQrServicePage"))
 const Board = lazy(() => import("./Pages/Board"))
 
 const RouteFallback = () => (
@@ -85,6 +86,9 @@ function AppContent() {
         <Route path="/terms-of-service" element={<TermsOfService />} />
         <Route path="/refund-policy" element={<RefundPolicy />} />
         <Route path="/shipping-policy" element={<ShippingPolicy />} />
+
+        {/* Public QR Inverter Service Portal */}
+        <Route path="/qr/:qrCode" element={<PublicQrServicePage />} />
 
         {/* Auth routes */}
         <Route path="/auth/signup" element={<SignUp />} />

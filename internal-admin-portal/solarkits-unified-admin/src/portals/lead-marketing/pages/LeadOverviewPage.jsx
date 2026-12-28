@@ -66,7 +66,7 @@ export default function LeadOverviewPage() {
     else setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ date_preset: datePreset });
+      const qs = new URLSearchParams({ date_preset: datePreset, scope: 'lead_marketing' });
       if (runSync) qs.append('sync', 'true');
       if (selectedGroup && selectedGroup !== 'ALL') qs.append('group', selectedGroup);
       const res = await leadMarketingHttp.get(`/dashboards/overview?${qs.toString()}`);

@@ -29,10 +29,12 @@ import {
   saveCustomStateColors,
   buildStateColorMap,
   getStateFallbackColor,
-  normalizeGeoKey
+  normalizeGeoKey,
+  normalizeDistrictGeoKey
 } from '../../../../utils/mapColorPalettes';
 
 const clean = (s) => normalizeGeoKey(s);
+const cleanDist = (s) => normalizeDistrictGeoKey(s);
 
 const SVG_WIDTH = 760;
 const SVG_HEIGHT = 680;
@@ -207,19 +209,22 @@ export default function IndiaCampaignMap({ embedded = false }) {
 
     if (clusterFilter !== 'ALL') {
       const matchedClu = clustersList.find((c) => clean(c.cluster_name) === clean(clusterFilter));
-      const cluDistTokens = new Set((matchedClu?.district_names || []).map((dn) => clean(dn)));
+      const cluDistTokens = new Set((matchedClu?.district_names || []).map((dn) => cleanDist(dn)));
+      const dLookup = new Map(
+        (mapPayload?.districts_lookup || []).map((d) => [`${clean(d.state_name)}::${cleanDist(d.district_name)}`, d])
+      );
       const cluDist = scopedDistricts.filter((f) => {
-        const dTok = clean(f.properties?.district || '');
+        const dTok = cleanDist(f.properties?.district || '');
         const dKey = `${clean(f.properties?.st_nm || '')}::${dTok}`;
-        const dStat = mapPayload?.districts_lookup?.find((d) => `${clean(d.state_name)}::${clean(d.district_name)}` === dKey);
+        const dStat = dLookup.get(dKey);
         return cluDistTokens.has(dTok) || (dStat?.cluster_name && clean(dStat.cluster_name) === clean(clusterFilter));
       });
       if (cluDist.length > 0) scopedDistricts = cluDist;
     }
 
     if (districtFilter !== 'ALL') {
-      const dfTok = clean(districtFilter);
-      const singleDist = scopedDistricts.filter((f) => clean(f.properties?.district || '') === dfTok);
+      const dfTok = cleanDist(districtFilter);
+      const singleDist = scopedDistricts.filter((f) => cleanDist(f.properties?.district || '') === dfTok);
       if (singleDist.length > 0) scopedDistricts = singleDist;
     }
 
@@ -306,6 +311,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
         platform_buyer_epcs: st.platform_buyer_epcs || 0,
         platform_orders: st.platform_orders || 0,
         platform_revenue_inr: st.platform_revenue_inr || 0,
+        unclustered_epcs: st.unclustered_epcs || 0,
         segment_leads_uploaded: st.segment_leads_uploaded || 0,
         segment_registered: st.segment_registered || 0,
         segment_verified: st.segment_verified || 0,
@@ -331,15 +337,21 @@ export default function IndiaCampaignMap({ embedded = false }) {
     const dMap = new Map();
     const dRows = [];
     for (const d of mapPayload?.districts_lookup || []) {
-      const k = `${clean(d.state_name)}::${clean(d.district_name)}`;
+      const k = `${clean(d.state_name)}::${cleanDist(d.district_name)}`;
       dMap.set(k, d);
       dRows.push(d);
     }
 
     const stNamesSet = new Set(allStateNamesFromGeo(geoData, rawStates));
     stRows.sort((a, b) => b.platform_total_epcs - a.platform_total_epcs || b.cluster_details.length - a.cluster_details.length);
-    cluRows.sort((a, b) => (b.platform_total_epcs || 0) - (a.platform_total_epcs || 0) || String(a.cluster_name).localeCompare(b.cluster_name));
-    dRows.sort((a, b) => (b.platform_total_epcs || 0) - (a.platform_total_epcs || 0));
+    cluRows.sort((a, b) => {
+      if (Boolean(a.is_unclustered) !== Boolean(b.is_unclustered)) return a.is_unclustered ? 1 : -1;
+      return (b.platform_total_epcs || 0) - (a.platform_total_epcs || 0) || String(a.cluster_name).localeCompare(b.cluster_name);
+    });
+    dRows.sort((a, b) => {
+      if (Boolean(a.is_unspecified_district) !== Boolean(b.is_unspecified_district)) return a.is_unspecified_district ? 1 : -1;
+      return (b.platform_total_epcs || 0) - (a.platform_total_epcs || 0);
+    });
 
     return {
       territoryByStateToken: sMap,
@@ -427,7 +439,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
       const stName = feature.properties.st_nm || '';
       const distName = feature.properties.district || '';
       const stNode = territoryByStateToken.get(clean(stName)) || null;
-      const distNode = districtStatsLookup.get(`${clean(stName)}::${clean(distName)}`) || null;
+      const distNode = districtStatsLookup.get(`${clean(stName)}::${cleanDist(distName)}`) || null;
       const clusterNode =
         distNode?.cluster_name && stNode?.cluster_details
           ? stNode.cluster_details.find((cd) => cd.cluster_code === distNode.cluster_code || cd.cluster_name === distNode.cluster_name) || null
@@ -453,7 +465,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
         if (!matchesCluster) return { fill: stateColor, fillOpacity: 0.16 };
       }
 
-      if (districtFilter !== 'ALL' && clean(distName) !== clean(districtFilter)) {
+      if (districtFilter !== 'ALL' && cleanDist(distName) !== cleanDist(districtFilter)) {
         return { fill: stateColor, fillOpacity: 0.18 };
       }
 
@@ -521,29 +533,53 @@ export default function IndiaCampaignMap({ embedded = false }) {
     ]
   );
 
-  // Dynamic Filtered Summary KPIs (reflects State / Cluster / District / EPC Type filters)
+  // Dynamic Filtered Summary KPIs (reflects TRUE State / Cluster / District / EPC Type totals — never hides unclustered EPCs)
   const filteredSummary = useMemo(() => {
-    const sourceRows = selectedState || clusterFilter !== 'ALL' || districtFilter !== 'ALL'
-      ? visibleDistrictRows.length > 0 && (clusterFilter !== 'ALL' || districtFilter !== 'ALL')
-        ? visibleDistrictRows
-        : visibleClusterRows.length > 0 && selectedState
-          ? visibleClusterRows
-          : visibleStateRows
-      : null;
-
-    if (!sourceRows) {
-      return mapPayload?.summary?.platform_totals || {};
+    const liveClustersOnly = visibleClusterRows.filter((c) => !c.is_unclustered);
+    if (districtFilter !== 'ALL' && visibleDistrictRows.length > 0) {
+      return {
+        total_epcs: visibleDistrictRows.reduce((a, r) => a + Number(r.platform_total_epcs || 0), 0),
+        registered_epcs: visibleDistrictRows.reduce((a, r) => a + Number(r.platform_registered_epcs || 0), 0),
+        verified_epcs: visibleDistrictRows.reduce((a, r) => a + Number(r.platform_verified_epcs || 0), 0),
+        buyer_epcs: visibleDistrictRows.reduce((a, r) => a + Number(r.platform_buyer_epcs || 0), 0),
+        total_orders: visibleDistrictRows.reduce((a, r) => a + Number(r.platform_orders || 0), 0),
+        unclustered_epcs: 0,
+        total_clusters: liveClustersOnly.length,
+        total_states: visibleStateRows.length
+      };
     }
+    if (clusterFilter !== 'ALL' && visibleClusterRows.length > 0) {
+      return {
+        total_epcs: visibleClusterRows.reduce((a, r) => a + Number(r.platform_total_epcs || 0), 0),
+        registered_epcs: visibleClusterRows.reduce((a, r) => a + Number(r.platform_registered_epcs || 0), 0),
+        verified_epcs: visibleClusterRows.reduce((a, r) => a + Number(r.platform_verified_epcs || 0), 0),
+        buyer_epcs: visibleClusterRows.reduce((a, r) => a + Number(r.platform_buyer_epcs || 0), 0),
+        total_orders: visibleClusterRows.reduce((a, r) => a + Number(r.platform_orders || 0), 0),
+        unclustered_epcs: visibleClusterRows.reduce((a, r) => a + (r.is_unclustered ? Number(r.platform_total_epcs || 0) : 0), 0),
+        total_clusters: liveClustersOnly.length,
+        total_states: visibleStateRows.length
+      };
+    }
+    if (selectedState && visibleStateRows.length > 0) {
+      return {
+        total_epcs: visibleStateRows.reduce((a, r) => a + Number(r.platform_total_epcs || 0), 0),
+        registered_epcs: visibleStateRows.reduce((a, r) => a + Number(r.platform_registered_epcs || 0), 0),
+        verified_epcs: visibleStateRows.reduce((a, r) => a + Number(r.platform_verified_epcs || 0), 0),
+        buyer_epcs: visibleStateRows.reduce((a, r) => a + Number(r.platform_buyer_epcs || 0), 0),
+        total_orders: visibleStateRows.reduce((a, r) => a + Number(r.platform_orders || 0), 0),
+        unclustered_epcs: visibleStateRows.reduce((a, r) => a + Number(r.unclustered_epcs || 0), 0),
+        total_clusters: liveClustersOnly.length,
+        total_states: visibleStateRows.length
+      };
+    }
+    const base = mapPayload?.summary?.platform_totals || {};
+    const totalUnclustered = allStateRows.reduce((a, r) => a + Number(r.unclustered_epcs || 0), 0);
     return {
-      total_epcs: sourceRows.reduce((a, r) => a + Number(r.platform_total_epcs || 0), 0),
-      registered_epcs: sourceRows.reduce((a, r) => a + Number(r.platform_registered_epcs || 0), 0),
-      verified_epcs: sourceRows.reduce((a, r) => a + Number(r.platform_verified_epcs || 0), 0),
-      buyer_epcs: sourceRows.reduce((a, r) => a + Number(r.platform_buyer_epcs || 0), 0),
-      total_orders: sourceRows.reduce((a, r) => a + Number(r.platform_orders || 0), 0),
-      total_clusters: visibleClusterRows.length,
-      total_states: visibleStateRows.length
+      ...base,
+      unclustered_epcs: totalUnclustered,
+      total_clusters: base.total_clusters ?? liveClustersOnly.length
     };
-  }, [mapPayload, selectedState, clusterFilter, districtFilter, visibleDistrictRows, visibleClusterRows, visibleStateRows]);
+  }, [mapPayload, selectedState, clusterFilter, districtFilter, visibleDistrictRows, visibleClusterRows, visibleStateRows, allStateRows]);
 
   const dynamicStatesDropdown = useMemo(() => {
     const names = new Set();
@@ -601,7 +637,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
     const cMarkers = [];
     for (const [ck, bucket] of cluPointBuckets.entries()) {
       const cluRow = cluRowLookup.get(ck);
-      if (!cluRow) continue;
+      if (!cluRow || cluRow.is_unclustered) continue;
       const avgX = bucket.points.reduce((a, p) => a + p[0], 0) / bucket.points.length;
       const avgY = bucket.points.reduce((a, p) => a + p[1], 0) / bucket.points.length;
       const totalCnt = epcTypeFilter === 'ALL'
@@ -787,10 +823,15 @@ export default function IndiaCampaignMap({ embedded = false }) {
         <div className="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 shadow-xs">
           <div className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider">Live Clusters</div>
           <div className="text-xl font-black text-indigo-600 mt-0.5">
-            {visibleClusterRows.length}
+            {filteredSummary.total_clusters ?? visibleClusterRows.filter((c) => !c.is_unclustered).length}
           </div>
           <span className="text-[11px] text-slate-500">
             {selectedState ? `In ${selectedState}` : 'From Cluster Management'}
+            {Number(filteredSummary.unclustered_epcs || 0) > 0 && (
+              <span className="block text-[10px] font-bold text-amber-600">
+                +{Number(filteredSummary.unclustered_epcs).toLocaleString('en-IN')} unclustered / missing district
+              </span>
+            )}
           </span>
         </div>
       </div>
@@ -1100,11 +1141,16 @@ export default function IndiaCampaignMap({ embedded = false }) {
                       >
                         <td className="px-3 py-2">
                           <div className="font-bold flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: resolveStateColor(cl.state_name) }} />
-                            <span>{cl.cluster_name}</span>
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: cl.is_unclustered ? '#f59e0b' : resolveStateColor(cl.state_name) }}
+                            />
+                            <span className={cl.is_unclustered ? 'text-amber-700 dark:text-amber-400' : ''}>{cl.cluster_name}</span>
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            {cl.state_name} • {cl.cluster_code} • {(cl.districts || []).length} Districts
+                            {cl.is_unclustered
+                              ? `${cl.state_name} • Blank / unmatched district`
+                              : `${cl.state_name} • ${cl.cluster_code} • ${(cl.districts || []).length} Districts`}
                           </div>
                         </td>
                         <td className="px-3 py-2 text-right font-black">{cl.platform_total_epcs || 0}</td>
@@ -1217,25 +1263,56 @@ export default function IndiaCampaignMap({ embedded = false }) {
                   </div>
                 )}
 
-                {selectedTerritory.territory && (
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/30">
-                      <span className="text-[10px] text-amber-700 font-bold block">State Registered</span>
-                      <strong className="text-sm">{selectedTerritory.territory.platform_registered_epcs}</strong>
+                {(selectedTerritory.districtStats || selectedTerritory.clusterStats || selectedTerritory.territory) && (() => {
+                  const scopeObj = selectedTerritory.districtStats || selectedTerritory.clusterStats || selectedTerritory.territory;
+                  const scopeLabel = selectedTerritory.districtStats
+                    ? 'District'
+                    : selectedTerritory.clusterStats
+                    ? 'Cluster'
+                    : 'State';
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/30">
+                          <span className="text-[10px] text-amber-700 font-bold block">{scopeLabel} Registered</span>
+                          <strong className="text-sm">{Number(scopeObj.platform_registered_epcs || 0).toLocaleString('en-IN')}</strong>
+                        </div>
+                        <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/30">
+                          <span className="text-[10px] text-blue-700 font-bold block">{scopeLabel} Verified</span>
+                          <strong className="text-sm">{Number(scopeObj.platform_verified_epcs || 0).toLocaleString('en-IN')}</strong>
+                        </div>
+                        <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/30">
+                          <span className="text-[10px] text-emerald-700 font-bold block">{scopeLabel} Buyers</span>
+                          <strong className="text-sm">{Number(scopeObj.platform_buyer_epcs || 0).toLocaleString('en-IN')}</strong>
+                        </div>
+                      </div>
+                      {!selectedTerritory.districtStats && !selectedTerritory.clusterStats && selectedTerritory.territory && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] flex items-center justify-between">
+                          <span className="text-slate-500">
+                            Clustered: <strong className="text-indigo-600">{Math.max(0, Number(selectedTerritory.territory.platform_total_epcs || 0) - Number(selectedTerritory.territory.unclustered_epcs || 0)).toLocaleString('en-IN')}</strong>
+                          </span>
+                          <span className="text-slate-500">
+                            Unassigned / Missing District: <strong className="text-amber-600">{Number(selectedTerritory.territory.unclustered_epcs || 0).toLocaleString('en-IN')}</strong>
+                          </span>
+                        </div>
+                      )}
                     </div>
-                    <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/30">
-                      <span className="text-[10px] text-blue-700 font-bold block">State Verified</span>
-                      <strong className="text-sm">{selectedTerritory.territory.platform_verified_epcs}</strong>
-                    </div>
-                    <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/30">
-                      <span className="text-[10px] text-emerald-700 font-bold block">State Buyers</span>
-                      <strong className="text-sm">{selectedTerritory.territory.platform_buyer_epcs}</strong>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <button
-                  onClick={() => navigate('/marketing-panel/create-campaign')}
+                  onClick={() => {
+                    const params = new URLSearchParams({ from_territory: '1' });
+                    const st = selectedTerritory.state || selectedState || '';
+                    const cl = selectedTerritory.clusterStats?.cluster_name || (clusterFilter !== 'ALL' ? clusterFilter : '');
+                    const dt = selectedTerritory.districtStats?.district_name || (districtFilter !== 'ALL' ? districtFilter : '');
+                    if (st) params.set('state_name', st);
+                    if (cl && !selectedTerritory.clusterStats?.is_unclustered) params.set('cluster_name', cl);
+                    if (dt && !selectedTerritory.districtStats?.is_unspecified_district) params.set('district_name', dt);
+                    if (epcTypeFilter !== 'ALL') params.set('epc_type', epcTypeFilter);
+                    if (groupFilter !== 'ALL') params.set('group', groupFilter);
+                    navigate(`/marketing-panel/create-campaign?${params.toString()}`);
+                  }}
                   className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <span>Target This Territory</span>

@@ -80,14 +80,14 @@ RUN touch .env && sed -i '/VITE_API_URL/d' .env || true
 RUN echo "VITE_API_URL=/api" >> .env
 RUN npm run build -- --base=/solarshop-india/
 
-# ---------------- STAGE 9: Build supplier-panel-frontend ----------------
+# ---------------- STAGE 9: Build supplier-portal ----------------
 FROM node:22-alpine AS supplier-builder
 WORKDIR /app
-COPY supplier-panel-frontend/package*.json ./
+COPY customer-apps/supplier-portal/package*.json ./
 RUN npm install --no-audit --no-fund --legacy-peer-deps
-COPY supplier-panel-frontend/ ./
-RUN touch .env && sed -i '/VITE_API_URL/d' .env || true
-RUN echo "VITE_API_URL=/supplier-api" >> .env
+COPY customer-apps/supplier-portal/ ./
+RUN touch .env && sed -i '/VITE_SUPPLIER_API_URL/d;/VITE_API_URL/d' .env || true
+RUN echo "VITE_SUPPLIER_API_URL=/supplier-api" >> .env
 RUN npm run build -- --base=/supplier-panel/
 
 

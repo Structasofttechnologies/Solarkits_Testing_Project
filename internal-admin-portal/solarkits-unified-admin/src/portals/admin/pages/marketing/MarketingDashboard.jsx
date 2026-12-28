@@ -175,7 +175,7 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
     if (!silent) setLoading(true);
     try {
       const [res, qStat] = await Promise.all([
-        marketingHttp.get(isLeadMarketing ? '/analytics?panel=lead_marketing&scope=lead_marketing' : '/analytics'),
+        marketingHttp.get(isLeadMarketing ? '/analytics?panel=lead_marketing&scope=lead_marketing' : '/analytics?panel=epc_marketing'),
         fetchLiveQueueStatus()
       ]);
       if (res.data?.success && res.data?.data) {
@@ -277,12 +277,21 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const handleCouponToggle = async (couponId) => {
+  const handleCouponToggle = async (coupon) => {
+    if (!coupon?._id) return;
+    setCampBanner(null);
     try {
-      await toggleLiveCoupon(couponId);
-      await fetchAnalytics();
+      const updated = await toggleLiveCoupon(coupon._id);
+      const nowActive = updated?.is_active;
+      setCampBanner({
+        type: 'success',
+        text: nowActive
+          ? `Coupon "${coupon.code}" is now ACTIVE (ON) for campaigns only.`
+          : `Coupon "${coupon.code}" is now PAUSED (OFF) and disabled in campaigns.`
+      });
+      await fetchAnalytics(true);
     } catch (err) {
-      console.warn('Toggle coupon notice:', err.message);
+      setCampBanner({ type: 'error', text: extractApiError(err, 'Failed to toggle coupon') });
     }
   };
 
@@ -1102,11 +1111,14 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                     <FaGift />
                   </div>
                   <div>
-                    <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                       Active Coupons & Promotional Voucher Coding Hub
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800">
+                        Campaign-Only • Hidden from Store
+                      </span>
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Live tracking of active promo discount codes, kit applicability, redemption counts, and generated wholesale revenue.
+                      {isLeadMarketing ? 'Lead Marketing' : 'EPC Marketing'} campaign-restricted promo codes only (never shown publicly on the Solar Store). Pause or Activate anytime.
                     </p>
                   </div>
                 </div>
@@ -1146,16 +1158,14 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                                 {isCopied ? <FaCheck className="text-emerald-500 w-3 h-3" /> : <FaCopy className="w-3 h-3" />}
                               </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => coupon._id && handleCouponToggle(coupon._id)}
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${coupon.status === 'Active'
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${coupon.status === 'Active'
                                 ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'
-                                : 'bg-slate-200 text-slate-600'
+                                : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                                 }`}
                             >
                               {coupon.status}
-                            </button>
+                            </span>
                           </div>
 
                           <h4 className="font-extrabold text-sm text-slate-900 dark:text-white mb-0.5">{coupon.title}</h4>
@@ -1173,6 +1183,23 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                             <span className="text-slate-500">Revenue Attributed:</span>
                             <strong className="text-emerald-600 font-extrabold">₹{((coupon.revenueGenerated || 0) / 100000).toFixed(2)}L</strong>
                           </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                            Campaign Restricted
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCouponToggle(coupon)}
+                            className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer border transition-colors ${
+                              coupon.status === 'Active'
+                                ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                            }`}
+                          >
+                            {coupon.status === 'Active' ? 'Pause (OFF)' : 'Activate (ON)'}
+                          </button>
                         </div>
                       </div>
                     );

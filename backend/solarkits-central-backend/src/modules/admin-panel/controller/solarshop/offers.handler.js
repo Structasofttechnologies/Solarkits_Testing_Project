@@ -220,7 +220,9 @@ const evaluateCouponEligibility = async ({
   capacities = [],
   is_trial_kit = false,
   order_type = null,
-  items = []
+  items = [],
+  campaign_id = null,
+  allow_campaign_coupon = false
 }) => {
   const isTrialRequest =
     Boolean(is_trial_kit) ||
@@ -261,6 +263,40 @@ const evaluateCouponEligibility = async ({
       statusCode: 400,
       message: `Coupon "${normalizedCode}" expired on ${new Date(offer.end_date).toLocaleDateString()}.`
     };
+  }
+
+  // Campaign-only coupon isolation: Lead Marketing & EPC Marketing coupons cannot be redeemed directly on the main store
+  const isCampaignRestricted =
+    offer.is_campaign_only === true ||
+    ['lead_marketing', 'epc_marketing'].includes(String(offer.source_panel || ''));
+  if (isCampaignRestricted && !allow_campaign_coupon) {
+    let validCampaignMatch = false;
+    if (campaign_id && mongoose.Types.ObjectId.isValid(String(campaign_id))) {
+      if (offer.campaign_id && String(offer.campaign_id) === String(campaign_id)) {
+        validCampaignMatch = true;
+      } else {
+        try {
+          if (MarketingCampaign) {
+            const mc = await MarketingCampaign.findOne({ _id: campaign_id, coupon_code: normalizedCode }).select('_id').lean();
+            if (mc) validCampaignMatch = true;
+          }
+          if (!validCampaignMatch) {
+            const { LeadCampaign } = require('../../lead-marketing/models');
+            if (LeadCampaign) {
+              const lc = await LeadCampaign.findOne({ _id: campaign_id, coupon_code: normalizedCode }).select('_id').lean();
+              if (lc) validCampaignMatch = true;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    if (!validCampaignMatch) {
+      return {
+        valid: false,
+        statusCode: 403,
+        message: `Coupon "${normalizedCode}" is restricted to marketing campaigns and cannot be used directly on the main store.`
+      };
+    }
   }
 
   // Personal EPC isolation check
@@ -528,9 +564,16 @@ const evaluateCouponEligibility = async ({
 
 const get_offers = async (req, res) => {
   try {
-    const { cluster_id, warehouse_id, state_ids, offer_type, status, is_personal_epc_offer } = req.query;
+    const { cluster_id, warehouse_id, state_ids, offer_type, status, is_personal_epc_offer, include_campaign_coupons, source_panel } = req.query;
     const filter = { deleted_at: null };
     const andConditions = [];
+
+    if (source_panel && ['admin_store', 'epc_marketing', 'lead_marketing'].includes(String(source_panel))) {
+      filter.source_panel = String(source_panel);
+    } else if (include_campaign_coupons !== 'true') {
+      filter.is_campaign_only = { $ne: true };
+      filter.source_panel = { $nin: ['lead_marketing', 'epc_marketing'] };
+    }
 
     if (is_personal_epc_offer === 'true') {
       filter.is_personal_epc_offer = true;
@@ -622,6 +665,8 @@ async function findOverlappingCouponConflict(offerData, excludeId = null) {
   const query = {
     deleted_at: null,
     is_personal_epc_offer: { $ne: true },
+    is_campaign_only: { $ne: true },
+    source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
     status: { $in: ['active', 'scheduled'] },
     is_active: true,
     start_date: { $lte: end },
@@ -731,6 +776,10 @@ const create_offer = async (req, res) => {
     const offerData = { ...req.body };
     const requestedSendChannels = offerData.send_channels;
     delete offerData.send_channels;
+    if (!offerData.source_panel || offerData.source_panel === 'admin_store') {
+      offerData.source_panel = 'admin_store';
+      offerData.is_campaign_only = false;
+    }
     if (!offerData.offer_name || !offerData.offer_type || offerData.discount_value === undefined || !offerData.start_date || !offerData.end_date) {
       return res.status(400).json({ status: 'error', message: 'Name, type, discount value, start date, and end date are required.' });
     }
@@ -1025,7 +1074,8 @@ const validate_coupon = async (req, res) => {
       capacities: req.body?.capacities || [],
       is_trial_kit: Boolean(req.body?.is_trial_kit),
       order_type: req.body?.order_type || null,
-      items: Array.isArray(req.body?.items) ? req.body.items : []
+      items: Array.isArray(req.body?.items) ? req.body.items : [],
+      campaign_id: req.body?.campaign_id || req.query?.campaign_id || null
     });
 
     if (result.valid && epc_id && mongoose.Types.ObjectId.isValid(String(epc_id)) && result.offer_id) {
@@ -1077,7 +1127,11 @@ const validate_coupon = async (req, res) => {
 const get_coupon_dashboard_stats = async (req, res) => {
   try {
     const [offers, campaigns] = await Promise.all([
-      OfferMaster.find({ deleted_at: null }).lean(),
+      OfferMaster.find({
+        deleted_at: null,
+        is_campaign_only: { $ne: true },
+        source_panel: { $nin: ['lead_marketing', 'epc_marketing'] }
+      }).lean(),
       MarketingCampaign
         ? MarketingCampaign.find({ coupon_code: { $nin: [null, ''] } })
             .select('_id campaign_name campaign_code coupon_code status stats target_states')
@@ -1651,6 +1705,8 @@ const get_offer_tab_counts = async (req, res) => {
       OfferMaster.countDocuments({
         deleted_at: null,
         is_personal_epc_offer: { $ne: true },
+        is_campaign_only: { $ne: true },
+        source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
         offer_type: { $nin: PROFILE_COMPLETION_OFFER_TYPES }
       }),
       OfferMaster.countDocuments({
@@ -1861,6 +1917,8 @@ const get_coupon_banners = async (req, res) => {
       deleted_at: null,
       is_active: true,
       status: 'active',
+      is_campaign_only: { $ne: true },
+      source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
       start_date: { $lte: now },
       end_date: { $gte: now },
       'display_settings.display_as_banner': true

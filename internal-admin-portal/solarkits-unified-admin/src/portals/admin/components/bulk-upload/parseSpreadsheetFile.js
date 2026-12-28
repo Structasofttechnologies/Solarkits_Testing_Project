@@ -600,6 +600,8 @@ const CLIENT_STATE_ALIASES = {
 
 const CLIENT_DISTRICT_ALIASES = {
   ahmadabad: 'ahmedabad', baroda: 'vadodara', broach: 'bharuch',
+  dohad: 'dahod', thedangs: 'dang', dangs: 'dang', panchmahals: 'panchmahal',
+  kutch: 'kachchh', mahesana: 'mehsana', arvalli: 'aravalli', chhotaudepur: 'chhotaudaipur',
   poonah: 'pune', poona: 'pune', pimprichinchwad: 'pune', pimpri: 'pune', baramati: 'pune',
   aurangabad: 'chhatrapatisambhajinagar', osmanabad: 'dharashiv',
   ahilyanagar: 'ahmednagar', shirdi: 'ahmednagar',
@@ -610,7 +612,7 @@ const CLIENT_DISTRICT_ALIASES = {
   pnq: 'pune', ngp: 'nagpur', nsk: 'nashik', amd: 'ahmedabad',
 };
 
-const cleanClientStateToken = (val) => {
+export const cleanClientStateToken = (val) => {
   const trimmed = String(val || '').trim();
   if (!trimmed) return '';
   const compact = trimmed.replace(/\s+/g, '');
@@ -620,7 +622,7 @@ const cleanClientStateToken = (val) => {
   return CLIENT_STATE_ALIASES[base] || base;
 };
 
-const cleanClientDistrictToken = (val) => {
+export const cleanClientDistrictToken = (val) => {
   const base = String(val || '')
     .toLowerCase()
     .replace(/bhoomi/g, 'bhumi')
@@ -658,7 +660,10 @@ export const buildClientClusterResolver = (clusters = []) => {
   for (const clu of clusters || []) {
     if (!clu) continue;
     const stTok = cleanClientStateToken(clu.state_name);
-    if (clu.cluster_code) byCode.set(String(clu.cluster_code).trim().toUpperCase(), clu);
+    if (clu.cluster_code) {
+      byCode.set(String(clu.cluster_code).trim().toUpperCase(), clu);
+      byCode.set(String(clu.cluster_code).trim().toUpperCase().replace(/[^A-Z0-9]/g, ''), clu);
+    }
     if (clu.cluster_name && stTok) {
       byStateAndName.set(`${stTok}::${cleanClientDistrictToken(clu.cluster_name)}`, clu);
     }
@@ -677,14 +682,17 @@ export const buildClientClusterResolver = (clusters = []) => {
     const cluTok = cleanClientDistrictToken(clusterName);
 
     let matched = null;
+    let matchedDirectCluster = false;
     if (clusterName) {
-      matched = byCode.get(String(clusterName).trim().toUpperCase()) || null;
+      const codeNorm = String(clusterName).trim().toUpperCase();
+      matched = byCode.get(codeNorm) || byCode.get(codeNorm.replace(/[^A-Z0-9]/g, '')) || null;
       if (!matched && stTok && cluTok) {
         matched = byStateAndName.get(`${stTok}::${cluTok}`) || null;
       }
       if (!matched && cluTok) {
         matched = (clusters || []).find((c) => cleanClientDistrictToken(c.cluster_name) === cluTok) || null;
       }
+      if (matched) matchedDirectCluster = true;
     }
 
     if (!matched && stTok && dTokens.length > 0) {
@@ -714,6 +722,7 @@ export const buildClientClusterResolver = (clusters = []) => {
       cluster_code: matched.cluster_code || '',
       state_name: matched.state_name || '',
       state_id: matched.state_id ? String(matched.state_id) : null,
+      matched_directly: matchedDirectCluster,
     };
   };
 };
@@ -738,27 +747,41 @@ export const buildValidatedPreviewRows = ({
       rowObj._resolvedCluster = null;
       return;
     }
-    const rawState = String(rowObj.state_name ?? rowObj.state ?? batchDefaults.default_state ?? '').trim();
-    const rawDist = String(rowObj.district_name ?? rowObj.district ?? batchDefaults.default_district ?? '').trim();
-    const rawClu = String(rowObj.cluster_name ?? rowObj.cluster ?? batchDefaults.default_cluster ?? '').trim();
+    const geoOverride = Boolean(batchDefaults.override_geo);
+    const rawState = String(
+      (geoOverride && batchDefaults.default_state)
+        ? batchDefaults.default_state
+        : (rowObj.state_name ?? rowObj.state ?? batchDefaults.default_state ?? '')
+    ).trim();
+    const rawDist = String(
+      (geoOverride && batchDefaults.default_district)
+        ? batchDefaults.default_district
+        : (rowObj.district_name ?? rowObj.district ?? batchDefaults.default_district ?? '')
+    ).trim();
+    const rawClu = String(
+      (geoOverride && (batchDefaults.default_cluster || batchDefaults.default_cluster_code))
+        ? (batchDefaults.default_cluster_code || batchDefaults.default_cluster)
+        : (rowObj.cluster_name ?? rowObj.cluster ?? batchDefaults.default_cluster ?? '')
+    ).trim();
     const resolved = (rawDist || rawClu)
       ? clusterResolver({ stateName: rawState, districtName: rawDist, clusterName: rawClu })
       : null;
 
     rowObj._resolvedCluster = resolved;
     if (resolved?.state_name) {
-      if (fieldByKey.has('state_name') && !String(rowObj.state_name ?? '').trim()) {
+      if (fieldByKey.has('state_name') && (!String(rowObj.state_name ?? '').trim() || (geoOverride && batchDefaults.default_state))) {
         rowObj.state_name = resolved.state_name;
       }
-      if (fieldByKey.has('state') && !String(rowObj.state ?? '').trim()) {
+      if (fieldByKey.has('state') && (!String(rowObj.state ?? '').trim() || (geoOverride && batchDefaults.default_state))) {
         rowObj.state = resolved.state_name;
       }
     }
     if (resolved?.cluster_name) {
-      if (fieldByKey.has('cluster_name') && !String(rowObj.cluster_name ?? '').trim()) {
+      const replaceStaleCluster = !resolved.matched_directly && Boolean(rawClu);
+      if (fieldByKey.has('cluster_name') && (!String(rowObj.cluster_name ?? '').trim() || replaceStaleCluster || (geoOverride && batchDefaults.default_cluster))) {
         rowObj.cluster_name = resolved.cluster_name;
       }
-      if (fieldByKey.has('cluster') && !String(rowObj.cluster ?? '').trim()) {
+      if (fieldByKey.has('cluster') && (!String(rowObj.cluster ?? '').trim() || replaceStaleCluster || (geoOverride && batchDefaults.default_cluster))) {
         rowObj.cluster = resolved.cluster_name;
       }
     }
@@ -790,12 +813,18 @@ export const buildValidatedPreviewRows = ({
       }
     }
 
-    // 2. Apply dynamic batch defaults if empty or unticked
+    // 2. Apply dynamic batch defaults if empty/unticked (or force-override geo when override_geo is enabled)
+    const isGeoOverrideField = (k) =>
+      Boolean(batchDefaults.override_geo) &&
+      ['state_name', 'state', 'district_name', 'district', 'cluster_name', 'cluster'].includes(k);
+
     for (const field of fieldOptions) {
       const key = field.key;
       let val = mapped[key] !== undefined ? String(mapped[key]).trim() : '';
 
-      if (!activeSet.has(key) && field.defaultKey && batchDefaults[field.defaultKey]) {
+      if (isGeoOverrideField(key) && field.defaultKey && batchDefaults[field.defaultKey]) {
+        val = String(batchDefaults[field.defaultKey]).trim();
+      } else if (!activeSet.has(key) && field.defaultKey && batchDefaults[field.defaultKey]) {
         val = String(batchDefaults[field.defaultKey]).trim();
       } else if (!val && field.defaultKey && batchDefaults[field.defaultKey]) {
         val = String(batchDefaults[field.defaultKey]).trim();

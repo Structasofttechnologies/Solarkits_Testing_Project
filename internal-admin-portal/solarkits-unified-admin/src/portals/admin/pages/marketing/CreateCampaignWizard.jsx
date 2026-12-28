@@ -423,7 +423,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         setLiveKitsCatalog(normKits);
         setOwnersList(resources.owners || []);
         setIndustriesList(resources.industries || []);
-        setCouponsList(resources.coupons || []);
+        const expectedCouponPanel = isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing';
+        const scopedCoupons = (resources.coupons || []).filter((c) => !c.source_panel || c.source_panel === expectedCouponPanel);
+        setCouponsList(scopedCoupons);
         if (Array.isArray(tList)) setGovtTenderConfigsList(tList);
         const loadedPurposes = Array.isArray(resources.purposes) ? resources.purposes : [];
         const loadedSubHeadings = Array.isArray(resources.subHeadings) ? resources.subHeadings : [];
@@ -1650,6 +1652,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             discount_value: Number(formData.discountValue || 0),
             end_date: formData.couponExpiry || null,
             products_applicable: offeredKitIds,
+            source_panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
+            is_campaign_only: true,
             is_active: true
           });
           couponOfferId = cRes.data?.data?._id || null;

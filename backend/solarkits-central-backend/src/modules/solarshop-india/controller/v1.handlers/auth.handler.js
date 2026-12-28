@@ -1028,6 +1028,14 @@ const create_account = async (req, res) => {
                 console.warn("[create_account] SignupLead conversion warning:", leadErr.message);
             }
 
+            // Immediately sync any matching Lead Marketing lead -> Registered/Verified EPC
+            try {
+                const { syncLiveConversions } = require("../../../admin-panel/lead-marketing/services/leadAttribution.service");
+                await syncLiveConversions({ force: true });
+            } catch (lmSyncErr) {
+                console.warn("[create_account] Lead Marketing conversion sync warning:", lmSyncErr.message);
+            }
+
             if (status === "pending") {
                 try {
                     await sendAdminNotification({

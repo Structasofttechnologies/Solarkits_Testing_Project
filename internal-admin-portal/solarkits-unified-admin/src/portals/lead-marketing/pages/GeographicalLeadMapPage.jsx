@@ -67,7 +67,7 @@ export default function GeographicalLeadMapPage() {
 
   useEffect(() => {
     Promise.all([
-      leadMarketingHttp.get('/meta').catch(() => null),
+      leadMarketingHttp.get('/meta?scope=lead_marketing').catch(() => null),
       leadMarketingHttp.get('/groups').catch(() => null)
     ]).then(([metaRes, grpRes]) => {
       if (metaRes?.data?.success && metaRes.data?.data) setMeta(metaRes.data.data);
@@ -79,7 +79,7 @@ export default function GeographicalLeadMapPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams();
+      const qs = new URLSearchParams({ scope: 'lead_marketing' });
       Object.entries(filters).forEach(([k, v]) => {
         if (v && v !== 'ALL') qs.append(k, v);
       });

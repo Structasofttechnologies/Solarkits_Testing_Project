@@ -28,6 +28,7 @@ import {
 import PlanAExtensionsPanel from "./PlanAExtensionsPanel";
 import SupplierV4Panels from "./SupplierV4Panels";
 import OemAgreementsTab from "./OemAgreementsTab";
+import { OrderSupplierAllocationTab, OverallSettingsTab } from "./OrderSupplierAllocationTab";
 import { authHeaderObj } from "@/app/authHeader";
 import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
@@ -47,6 +48,7 @@ const TABS = [
   { id: "oem_agreements", label: "OEM Agreements", icon: FaFileContract },
   { id: "alerts", label: "Demand & Supply Alerts", icon: FaBell },
   { id: "warehouse", label: "WH Suppliers & Eligibility", icon: FaWarehouse },
+  { id: "allocation", label: "Order Allocation & Kits", icon: FaWarehouse },
   { id: "rates", label: "Rates & Benchmark", icon: FaRupeeSign },
   { id: "payments", label: "Payment & TAT Terms", icon: FaCreditCard },
   { id: "tat", label: "TAT Triggers", icon: FaClock },
@@ -56,6 +58,7 @@ const TABS = [
   { id: "approvals", label: "Approvals", icon: FaClipboardCheck },
   { id: "billing", label: "Billing & Payments", icon: FaFileInvoiceDollar },
   { id: "reports", label: "Reports", icon: FaChartBar },
+  { id: "overall_settings", label: "Overall Settings", icon: FaShieldAlt },
   { id: "auth", label: "Auth & OTP Settings", icon: FaShieldAlt },
   { id: "staff", label: "Supplier Staff", icon: FaUsers },
   { id: "notifications", label: "Notifications", icon: FaBell }
@@ -107,7 +110,8 @@ export default function SupplierOemManagementHub() {
     allowed_order_types: ["loose"],
     priority: "primary",
     supply_capacity: 0,
-    lead_time_days: 0
+    lead_time_days: 0,
+    district_names: ""
   });
   const [eligibilityRules, setEligibilityRules] = useState([]);
   const [eligForm, setEligForm] = useState({
@@ -140,8 +144,23 @@ export default function SupplierOemManagementHub() {
     asking_rate: "",
     agreed_rate: "",
     benchmark_rate: "",
-    rate_mode: "fixed"
+    target_rate: "",
+    market_reference_rate: "",
+    gst_percent: "18",
+    freight_charge: "0",
+    other_charges: "0",
+    valid_from: "",
+    valid_to: "",
+    delivery_conditions: "",
+    rate_mode: "fixed",
+    quantity_slabs: [{ min_qty: "1", max_qty: "50", asking_rate: "" }]
   });
+  const [negotiateTarget, setNegotiateTarget] = useState(null);
+  const [negotiateMsg, setNegotiateMsg] = useState("");
+  const [negotiateCounter, setNegotiateCounter] = useState("");
+  const [negotiateVisibility, setNegotiateVisibility] = useState("shared");
+  const [negotiateBusy, setNegotiateBusy] = useState(false);
+  const [sendToDirectorFlag, setSendToDirectorFlag] = useState(false);
 
   // Payment settings
   const [generalPay, setGeneralPay] = useState({
@@ -357,9 +376,22 @@ export default function SupplierOemManagementHub() {
   const handleSaveRate = async (e) => {
     e.preventDefault();
     try {
-      await axios.post(`${MGMT_API}/rate-cards`, rateForm, { headers: authHeaderObj() });
+      const cleanSlabs = rateForm.rate_mode === "quantity_slab"
+        ? (rateForm.quantity_slabs || [])
+            .filter((s) => Number(s.min_qty) >= 1 && Number(s.asking_rate) > 0)
+            .map((s) => ({
+              min_qty: Number(s.min_qty),
+              max_qty: s.max_qty === "" ? null : Number(s.max_qty),
+              asking_rate: Number(s.asking_rate)
+            }))
+        : [];
+      await axios.post(`${MGMT_API}/rate-cards`, { ...rateForm, quantity_slabs: cleanSlabs }, { headers: authHeaderObj() });
       notify("Rate card saved & benchmark variance computed");
-      setRateForm((p) => ({ ...p, asking_rate: "", agreed_rate: "", benchmark_rate: "" }));
+      setRateForm((p) => ({
+        ...p,
+        asking_rate: "", agreed_rate: "", benchmark_rate: "", target_rate: "", market_reference_rate: "",
+        quantity_slabs: [{ min_qty: "1", max_qty: "50", asking_rate: "" }]
+      }));
       setShowRateForm(false);
       await loadTabData("rates");
     } catch (err) {
@@ -374,6 +406,7 @@ export default function SupplierOemManagementHub() {
     setRateReviewTarget({ card, status: approvalStatus });
     setRateReviewAgreed(defaultAgreed !== null && defaultAgreed !== undefined ? String(defaultAgreed) : "");
     setRateReviewRemarks("");
+    setSendToDirectorFlag(false);
   };
 
   const handleConfirmRateReview = async (e) => {
@@ -393,10 +426,15 @@ export default function SupplierOemManagementHub() {
     try {
       await axios.patch(
         `${MGMT_API}/rate-cards/${card._id}/review`,
-        { approval_status: approvalStatus, agreed_rate: agreedRate, remarks: rateReviewRemarks.trim() || null },
+        {
+          approval_status: approvalStatus,
+          agreed_rate: agreedRate,
+          remarks: rateReviewRemarks.trim() || null,
+          send_to_director: approvalStatus === "approved" ? sendToDirectorFlag : false
+        },
         { headers: authHeaderObj() }
       );
-      notify(`Rate ${approvalStatus} (Supplier notified via live SSE)`);
+      notify(sendToDirectorFlag && approvalStatus === "approved" ? "Escalated to Director Approvals" : `Rate ${approvalStatus} (Supplier notified via live SSE)`);
       setRateReviewTarget(null);
       await loadTabData("rates");
     } catch (err) {
@@ -1143,6 +1181,15 @@ export default function SupplierOemManagementHub() {
                       value={mappingForm.supply_capacity}
                     />
                   </div>
+                  <div className="sm:col-span-2 md:col-span-3">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Optional Districts (comma-separated, leave blank = entire WH territory)</label>
+                    <input
+                      className="w-full mt-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
+                      placeholder="e.g. Ahmedabad, Surat, Vadodara"
+                      value={mappingForm.district_names || ""}
+                      onChange={(e) => setMappingForm({ ...mappingForm, district_names: e.target.value })}
+                    />
+                  </div>
                   <div className="sm:col-span-2 md:col-span-3 flex items-center justify-between pt-1">
                     <span className="text-[10px] font-semibold text-slate-500">Role, Brand &amp; Capacity auto-sync from Supplier Onboarding (read-only here).</span>
                     <button type="submit" className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer">
@@ -1472,19 +1519,77 @@ export default function SupplierOemManagementHub() {
               </div>
             </div>
 
-            {/* Step 4: Pricing & Save */}
-            <div className="pt-1 flex flex-wrap items-end gap-3">
-              <div className="flex-1 min-w-[160px]">
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Asking Rate (₹) *</label>
-                <input required type="number" step="0.01" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-500 outline-none" placeholder="e.g. 10000" value={rateForm.asking_rate} onChange={(e) => setRateForm({ ...rateForm, asking_rate: e.target.value })} />
+            {/* Step 4: Pricing Mode, Comparison & Save */}
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Rate Mode</label>
+                  <select className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:bg-white focus:border-indigo-500" value={rateForm.rate_mode} onChange={(e) => setRateForm({ ...rateForm, rate_mode: e.target.value })}>
+                    <option value="fixed">Fixed Unit Rate</option>
+                    <option value="quantity_slab">Quantity Slab</option>
+                    <option value="order_time">Order-Time OEM Rate</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Asking Rate (₹) *</label>
+                  <input required type="number" step="0.01" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-500 outline-none" placeholder="e.g. 10000" value={rateForm.asking_rate} onChange={(e) => setRateForm({ ...rateForm, asking_rate: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Agreed Rate (₹)</label>
+                  <input type="number" step="0.01" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-500 outline-none" placeholder="Optional" value={rateForm.agreed_rate} onChange={(e) => setRateForm({ ...rateForm, agreed_rate: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Benchmark Rate (₹)</label>
+                  <input type="number" step="0.01" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-500 outline-none" placeholder="Auto from SKU or manual" value={rateForm.benchmark_rate} onChange={(e) => setRateForm({ ...rateForm, benchmark_rate: e.target.value })} />
+                </div>
               </div>
-              <div className="flex-1 min-w-[160px]">
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Benchmark Rate (₹)</label>
-                <input type="number" step="0.01" className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-500 outline-none" placeholder="Auto from SKU or manual" value={rateForm.benchmark_rate} onChange={(e) => setRateForm({ ...rateForm, benchmark_rate: e.target.value })} />
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">Target Rate (₹)</label>
+                  <input type="number" step="0.01" className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs" placeholder="Admin only" value={rateForm.target_rate} onChange={(e) => setRateForm({ ...rateForm, target_rate: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">Market Ref (₹)</label>
+                  <input type="number" step="0.01" className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs" placeholder="Optional" value={rateForm.market_reference_rate} onChange={(e) => setRateForm({ ...rateForm, market_reference_rate: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">GST %</label>
+                  <input type="number" step="0.1" className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs" value={rateForm.gst_percent} onChange={(e) => setRateForm({ ...rateForm, gst_percent: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">Freight (₹)</label>
+                  <input type="number" step="0.01" className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs" value={rateForm.freight_charge} onChange={(e) => setRateForm({ ...rateForm, freight_charge: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">Valid From</label>
+                  <input type="date" className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs" value={rateForm.valid_from} onChange={(e) => setRateForm({ ...rateForm, valid_from: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">Valid To</label>
+                  <input type="date" className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs" value={rateForm.valid_to} onChange={(e) => setRateForm({ ...rateForm, valid_to: e.target.value })} />
+                </div>
               </div>
-              <button type="submit" className="px-6 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs cursor-pointer inline-flex items-center gap-2">
-                <FaSave /> Save Rate
-              </button>
+              {rateForm.rate_mode === "quantity_slab" && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700">Quantity Slabs (e.g. 1–50, 51–100, 101+)</span>
+                    <button type="button" onClick={() => setRateForm((p) => ({ ...p, quantity_slabs: [...(p.quantity_slabs || []), { min_qty: "", max_qty: "", asking_rate: "" }] }))} className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-bold cursor-pointer">+ Add Slab</button>
+                  </div>
+                  {(rateForm.quantity_slabs || []).map((s, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                      <input type="number" min="1" placeholder="Min Qty" value={s.min_qty} onChange={(e) => setRateForm((p) => ({ ...p, quantity_slabs: p.quantity_slabs.map((x, i) => (i === idx ? { ...x, min_qty: e.target.value } : x)) }))} className="col-span-3 px-2.5 py-1.5 bg-white border rounded-lg" />
+                      <input type="number" min="1" placeholder="Max (blank=above)" value={s.max_qty} onChange={(e) => setRateForm((p) => ({ ...p, quantity_slabs: p.quantity_slabs.map((x, i) => (i === idx ? { ...x, max_qty: e.target.value } : x)) }))} className="col-span-4 px-2.5 py-1.5 bg-white border rounded-lg" />
+                      <input type="number" step="0.01" placeholder="Asking Rate (₹)" value={s.asking_rate} onChange={(e) => setRateForm((p) => ({ ...p, quantity_slabs: p.quantity_slabs.map((x, i) => (i === idx ? { ...x, asking_rate: e.target.value } : x)) }))} className="col-span-4 px-2.5 py-1.5 bg-white border rounded-lg font-semibold" />
+                      <button type="button" onClick={() => setRateForm((p) => ({ ...p, quantity_slabs: p.quantity_slabs.length > 1 ? p.quantity_slabs.filter((_, i) => i !== idx) : p.quantity_slabs }))} className="col-span-1 text-rose-600 font-bold cursor-pointer">×</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex justify-end">
+                <button type="submit" className="px-6 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs cursor-pointer inline-flex items-center gap-2">
+                  <FaSave /> Save Rate
+                </button>
+              </div>
             </div>
           </form>
           )}
@@ -1500,7 +1605,7 @@ export default function SupplierOemManagementHub() {
                   <th className="p-2.5">SKU / Kit</th>
                   <th className="p-2.5 text-right">Asking</th>
                   <th className="p-2.5 text-right">Agreed</th>
-                  <th className="p-2.5 text-right">Benchmark</th>
+                  <th className="p-2.5 text-right">Bench / Target / Last PO</th>
                   <th className="p-2.5 text-right">Variance</th>
                   <th className="p-2.5">Status</th>
                   <th className="p-2.5 text-right">Action</th>
@@ -1513,14 +1618,25 @@ export default function SupplierOemManagementHub() {
                   <tr key={c._id} className={`border-t ${c.is_above_benchmark ? "bg-amber-50/90 border-amber-200" : "border-slate-100"}`}>
                     <td className="p-2.5 font-medium">{c.supplier?.company_name || c.supplier_id}</td>
                     <td className="p-2.5">{c.warehouse?.name || c.warehouse_id}</td>
-                    <td className="p-2.5">{c.project_type} / {c.product_type}</td>
+                    <td className="p-2.5">
+                      {c.project_type} / {c.product_type}
+                      {c.rate_mode === "quantity_slab" && Array.isArray(c.quantity_slabs) && c.quantity_slabs.length > 0 && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-bold">{c.quantity_slabs.length} slabs</span>
+                      )}
+                      {c.rate_mode === "order_time" && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[9px] font-bold">Order-Time</span>}
+                    </td>
                     <td className="p-2.5">
                       {c.sku_code ? <span className="font-mono font-bold text-slate-800">{c.sku_code}</span> : <span className="text-slate-400">—</span>}
                       {c.kit_name && <p className="text-[10px] text-indigo-700 font-semibold">{c.kit_name}</p>}
                     </td>
                     <td className="p-2.5 text-right">{fmtINR(c.asking_rate)}</td>
-                    <td className="p-2.5 text-right font-semibold">{fmtINR(c.agreed_rate)}</td>
-                    <td className="p-2.5 text-right">{fmtINR(c.benchmark_rate)}</td>
+                    <td className="p-2.5 text-right font-semibold text-emerald-700">{fmtINR(c.agreed_rate)}</td>
+                    <td className="p-2.5 text-right text-[10px] leading-snug">
+                      <div>Bench: <strong>{fmtINR(c.benchmark_rate)}</strong></div>
+                      {c.target_rate ? <div className="text-indigo-700">Target: {fmtINR(c.target_rate)}</div> : null}
+                      {c.last_purchase_rate ? <div className="text-slate-500">Last PO: {fmtINR(c.last_purchase_rate)}</div> : null}
+                      {c.savings_vs_last_po > 0 ? <div className="text-emerald-700 font-bold">Save: {fmtINR(c.savings_vs_last_po)}</div> : null}
+                    </td>
                     <td className="p-2.5 text-right font-bold">
                       {!c.benchmark_rate ? (
                         <span className="text-slate-400 text-[11px] font-semibold">No Benchmark</span>
@@ -1536,42 +1652,35 @@ export default function SupplierOemManagementHub() {
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                         c.approval_status === "approved" ? "bg-emerald-100 text-emerald-700"
                           : c.approval_status === "rejected" ? "bg-rose-100 text-rose-700"
+                          : c.approval_status === "returned" ? "bg-orange-100 text-orange-800"
                           : "bg-amber-100 text-amber-800"
                       }`}>
                         {c.approval_status}
                       </span>
                     </td>
-                    <td className="p-2.5 text-right whitespace-nowrap">
-                      {c.approval_status === "approved" ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                          <FaCheckCircle /> Approved
-                        </span>
-                      ) : c.approval_status === "rejected" ? (
-                        <button
-                          type="button"
-                          onClick={() => handleReviewRate(c, "approved")}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
-                        >
+                    <td className="p-2.5 text-right whitespace-nowrap space-x-1">
+                      {c.approval_status !== "approved" && (
+                        <button type="button" onClick={() => handleReviewRate(c, "approved")} className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer">
                           Approve
                         </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleReviewRate(c, "approved")}
-                            className="px-2.5 py-1 mr-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleReviewRate(c, "rejected")}
-                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
-                          >
-                            Reject
-                          </button>
-                        </>
                       )}
+                      {c.approval_status !== "returned" && c.approval_status !== "approved" && (
+                        <button type="button" onClick={() => handleReviewRate(c, "returned")} className="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold cursor-pointer">
+                          Return
+                        </button>
+                      )}
+                      {c.approval_status !== "rejected" && c.approval_status !== "approved" && (
+                        <button type="button" onClick={() => handleReviewRate(c, "rejected")} className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer">
+                          Reject
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => { setNegotiateTarget(c); setNegotiateMsg(""); setNegotiateCounter(""); setNegotiateVisibility("shared"); }}
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-indigo-700 text-[10px] font-bold cursor-pointer"
+                      >
+                        Negotiate
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -1585,12 +1694,13 @@ export default function SupplierOemManagementHub() {
       {renderModalShell(
         Boolean(rateReviewTarget),
         () => !rateReviewBusy && setRateReviewTarget(null),
-        rateReviewTarget?.status === "approved" ? "Approve Supplier Rate" : "Reject Supplier Rate",
+        rateReviewTarget?.status === "approved" ? "Approve Supplier Rate" : rateReviewTarget?.status === "returned" ? "Return Rate with Remarks" : "Reject Supplier Rate",
         `${rateReviewTarget?.card?.supplier?.company_name || "Supplier"} · ${rateReviewTarget?.card?.warehouse?.name || ""}`,
         "max-w-lg",
         rateReviewTarget && (() => {
           const rc = rateReviewTarget.card;
           const isApprove = rateReviewTarget.status === "approved";
+          const isReturn = rateReviewTarget.status === "returned";
           const bench = Number(rc.benchmark_rate || 0);
           const entered = Number(rateReviewAgreed || 0);
           const diff = bench > 0 && entered > 0 ? entered - bench : 0;
@@ -1611,7 +1721,7 @@ export default function SupplierOemManagementHub() {
               </div>
 
               {isApprove && (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <label className="block text-[11px] font-bold text-slate-700">Final Agreed Rate (₹) *</label>
                   <input
                     required
@@ -1628,16 +1738,21 @@ export default function SupplierOemManagementHub() {
                       {diff > 0 ? <><FaExclamationTriangle /> +{diffPct}% above benchmark ({fmtINR(diff)})</> : <><FaCheckCircle /> Within benchmark ({fmtINR(Math.abs(diff))} below/at target)</>}
                     </p>
                   )}
+                  <label className="flex items-center gap-2 pt-1 text-[11px] font-semibold text-indigo-800 cursor-pointer">
+                    <input type="checkbox" checked={sendToDirectorFlag} onChange={(e) => setSendToDirectorFlag(e.target.checked)} />
+                    Send to Director Commercial Approvals (don&apos;t activate yet)
+                  </label>
                 </div>
               )}
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700">Remarks (Optional)</label>
+                <label className="block text-[11px] font-bold text-slate-700">Remarks {isReturn ? "*" : "(Optional)"}</label>
                 <textarea
+                  required={isReturn}
                   rows={2}
                   value={rateReviewRemarks}
                   onChange={(e) => setRateReviewRemarks(e.target.value)}
-                  placeholder={isApprove ? "Any approval note..." : "Reason for rejection..."}
+                  placeholder={isApprove ? "Any approval note..." : isReturn ? "Explain what Supplier should revise..." : "Reason for rejection..."}
                   className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-[#1e3a8a]"
                 />
               </div>
@@ -1650,16 +1765,87 @@ export default function SupplierOemManagementHub() {
                   type="submit"
                   disabled={rateReviewBusy}
                   className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-white font-black cursor-pointer disabled:opacity-60 ${
-                    isApprove ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"
+                    isApprove ? "bg-emerald-600 hover:bg-emerald-700" : isReturn ? "bg-amber-500 hover:bg-amber-600" : "bg-rose-600 hover:bg-rose-700"
                   }`}
                 >
                   {rateReviewBusy ? <FaSyncAlt className="animate-spin" /> : (isApprove ? <FaCheckCircle /> : <FaTimes />)}
-                  {rateReviewBusy ? "Saving..." : (isApprove ? "Confirm & Approve" : "Confirm Reject")}
+                  {rateReviewBusy ? "Saving..." : isApprove ? (sendToDirectorFlag ? "Escalate to Director" : "Confirm & Approve") : isReturn ? "Return with Remarks" : "Confirm Reject"}
                 </button>
               </div>
             </form>
           );
         })()
+      )}
+
+      {renderModalShell(
+        Boolean(negotiateTarget),
+        () => !negotiateBusy && setNegotiateTarget(null),
+        "Rate Negotiation & Audit History",
+        `${negotiateTarget?.supplier?.company_name || "Supplier"} · ${negotiateTarget?.sku_code || negotiateTarget?.product_type || ""}`,
+        "max-w-xl",
+        negotiateTarget && (
+          <div className="space-y-3 text-xs">
+            {Array.isArray(negotiateTarget.quantity_slabs) && negotiateTarget.quantity_slabs.length > 0 && (
+              <div className="bg-indigo-50/60 border border-indigo-200 rounded-xl p-2.5 text-[11px]">
+                <p className="font-bold text-indigo-800 mb-1">Quantity Slabs</p>
+                {negotiateTarget.quantity_slabs.map((s, idx) => (
+                  <p key={idx}>{s.min_qty} – {s.max_qty ?? "above"} units: <strong>{fmtINR(s.asking_rate)}</strong></p>
+                ))}
+              </div>
+            )}
+            <div className="max-h-48 overflow-y-auto space-y-2 border rounded-xl p-3 bg-slate-50 text-[11px]">
+              {(negotiateTarget.approval_history || []).map((h, i) => (
+                <div key={`ah-${i}`} className="bg-white border rounded-lg p-2">
+                  <span className="font-bold uppercase text-[10px] text-indigo-700">{h.action}</span> · {h.actor_name || h.actor_type}
+                  {h.old_rate !== null && h.old_rate !== undefined && h.new_rate ? ` · ${fmtINR(h.old_rate)} → ${fmtINR(h.new_rate)}` : h.new_rate ? ` · ${fmtINR(h.new_rate)}` : ""}
+                  {h.remarks && <p className="text-slate-600 mt-0.5">{h.remarks}</p>}
+                </div>
+              ))}
+              {(negotiateTarget.negotiation_notes || []).map((n, i) => (
+                <div key={`nn-${i}`} className={`border rounded-lg p-2 ${n.visibility === "admin_only" ? "bg-slate-200/70 border-slate-300" : n.sender_role === "supplier" ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200"}`}>
+                  <span className="font-bold uppercase text-[10px]">{n.sender_role}{n.visibility === "admin_only" ? " (ADMIN ONLY)" : ""}</span> · {n.sender_name || ""}
+                  {n.proposed_rate ? ` · Counter: ${fmtINR(n.proposed_rate)}` : ""}
+                  <p className="text-slate-700 mt-0.5">{n.message}</p>
+                </div>
+              ))}
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!negotiateMsg.trim()) return;
+                setNegotiateBusy(true);
+                try {
+                  await axios.post(`${MGMT_API}/rate-cards/${negotiateTarget._id}/negotiate`, {
+                    message: negotiateMsg.trim(),
+                    proposed_rate: negotiateCounter === "" ? null : Number(negotiateCounter),
+                    visibility: negotiateVisibility
+                  }, { headers: authHeaderObj() });
+                  notify("Negotiation note saved");
+                  setNegotiateTarget(null);
+                  await loadTabData("rates");
+                } catch (err) {
+                  notify(err?.response?.data?.message || "Failed to send note", "error");
+                } finally {
+                  setNegotiateBusy(false);
+                }
+              }}
+              className="space-y-2.5"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <input type="number" step="0.01" placeholder="Counter Rate ₹ (Optional)" value={negotiateCounter} onChange={(e) => setNegotiateCounter(e.target.value)} className="px-3 py-2 border rounded-xl" />
+                <select value={negotiateVisibility} onChange={(e) => setNegotiateVisibility(e.target.value)} className="px-3 py-2 border rounded-xl">
+                  <option value="shared">Visible to Supplier</option>
+                  <option value="admin_only">Internal Admin Only</option>
+                </select>
+              </div>
+              <textarea required rows={2} placeholder="Write negotiation note / remark..." value={negotiateMsg} onChange={(e) => setNegotiateMsg(e.target.value)} className="w-full px-3 py-2 border rounded-xl" />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setNegotiateTarget(null)} className="px-4 py-2 border rounded-xl font-bold cursor-pointer">Close</button>
+                <button type="submit" disabled={negotiateBusy} className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold cursor-pointer disabled:opacity-60">{negotiateBusy ? "Sending..." : "Save Note"}</button>
+              </div>
+            </form>
+          </div>
+        )
       )}
 
       {/* TAB 4: GENERAL + SUPPLIER-WISE PAYMENT SETTINGS (ENTERPRISE UI + LIVE LIST) */}
@@ -2270,6 +2456,16 @@ export default function SupplierOemManagementHub() {
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB: ORDER PRODUCTION SUPPLIER ALLOCATION & MULTI-BRAND KITS */}
+      {activeTab === "allocation" && (
+        <OrderSupplierAllocationTab suppliers={suppliers} notify={notify} />
+      )}
+
+      {/* TAB: UNIFIED OVERALL SETTINGS */}
+      {activeTab === "overall_settings" && (
+        <OverallSettingsTab notify={notify} />
       )}
 
       {/* TAB 9: ADMIN LIVE NOTIFICATIONS */}

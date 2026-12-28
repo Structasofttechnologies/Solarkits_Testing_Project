@@ -178,7 +178,23 @@ exports.get_store_analytics = async (req, res) => {
 
     allOrders.forEach((ord) => {
       const rev = ord.grand_total_paise || ord.subtotal_paise || 0;
-      const profit = (ord.reseller_total_margin_paise || 0) + (ord.platform_total_commission_paise || 0);
+      const recordedOrderProfit = (Number(ord.reseller_total_margin_paise) || 0) + (Number(ord.platform_total_commission_paise) || 0);
+
+      // Compute true item-level profit: prefer explicit reseller/platform margin when > 0,
+      // otherwise derive direct Company Store margin from (unit_price_paise - cost_price_paise) * qty.
+      let computedItemsProfit = 0;
+      const itemProfitList = (ord.items || []).map((item) => {
+        const qty = Number(item.quantity) || 1;
+        const explicitUnitMargin = (Number(item.reseller_margin_paise) || 0) + (Number(item.platform_commission_paise) || 0);
+        const unitPrice = Number(item.unit_price_paise) || 0;
+        const costPrice = Number(item.cost_price_paise) || 0;
+        const p = explicitUnitMargin > 0
+          ? explicitUnitMargin * qty
+          : (unitPrice > 0 && costPrice > 0 ? Math.max(0, unitPrice - costPrice) * qty : 0);
+        computedItemsProfit += p;
+        return p;
+      });
+      const profit = recordedOrderProfit > 0 ? recordedOrderProfit : computedItemsProfit;
 
       totalRevenuePaise += rev;
       totalGrossProfitPaise += profit;
@@ -200,7 +216,7 @@ exports.get_store_analytics = async (req, res) => {
       originSalesMap[originKey].profitPaise += profit;
 
       // Kit items aggregation
-      (ord.items || []).forEach((item) => {
+      (ord.items || []).forEach((item, idx) => {
         const qty = Number(item.quantity) || 1;
         totalKitsSold += qty;
         if (ord.order_type === 'loose_order') looseKitsSold += qty;
@@ -218,8 +234,10 @@ exports.get_store_analytics = async (req, res) => {
             orderCount: 0,
           };
         }
-        const itemRev = item.total_price_paise || (item.unit_price_paise * qty) || (rev);
-        const itemProfit = ((item.reseller_margin_paise || 0) + (item.platform_commission_paise || 0)) * qty || profit;
+        const itemRev = item.total_price_paise || (item.unit_price_paise * qty) || rev;
+        const itemProfit = itemProfitList[idx] > 0
+          ? itemProfitList[idx]
+          : ((ord.items || []).length === 1 ? profit : 0);
 
         kitAggregates[cap].kitsSold += qty;
         kitAggregates[cap].revenuePaise += itemRev;

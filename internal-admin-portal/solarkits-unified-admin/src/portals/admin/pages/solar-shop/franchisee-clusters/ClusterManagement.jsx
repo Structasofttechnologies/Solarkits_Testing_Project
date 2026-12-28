@@ -1594,6 +1594,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
           remarks: false,
         }}
         allowCustomColumns={false}
+        allowGeoOverride={false}
         sampleFileName="india_franchisee_clusters_sample.csv"
         submitLabel="Import Clusters"
         onSubmitImport={async (validRows, { batchDefaults, requiredFields, onProgress }) => {

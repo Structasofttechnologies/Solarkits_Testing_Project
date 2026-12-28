@@ -633,8 +633,154 @@ const getReport = async (req, res) => {
                 })
             });
         }
+        if (reportKey === 'oem_procurement') {
+            const [pos, sups] = await Promise.all([
+                PurchaseOrder.find({ status: { $ne: 'cancelled' } }).lean(),
+                Supplier.find({ partner_type: { $in: ['oem_partner', 'both'] } }).select('company_name brand_name partner_type').lean()
+            ]);
+            const supMap = new Map(sups.map(s => [String(s._id), s]));
+            const agg = new Map();
+            for (const po of pos) {
+                const sid = String(po.supplier_id);
+                if (!supMap.has(sid)) continue;
+                const sup = supMap.get(sid);
+                const qty = (po.items || []).reduce((s, it) => s + Number(it.qty || 0), 0);
+                const val = (po.items || []).reduce((s, it) => s + (Number(it.qty || 0) * Number(it.order_price || 0)), 0);
+                if (!agg.has(sid)) agg.set(sid, { company_name: sup.company_name, brand_name: sup.brand_name || '—', partner_type: sup.partner_type, po_count: 0, total_qty: 0, total_value: 0 });
+                const entry = agg.get(sid);
+                entry.po_count += 1;
+                entry.total_qty += qty;
+                entry.total_value += val;
+            }
+            return res.json({
+                success: true,
+                report: reportKey,
+                columns: ['company_name', 'brand_name', 'partner_type', 'po_count', 'total_qty', 'total_value'],
+                data: [...agg.values()].map(r => ({ ...r, total_value: Math.round(r.total_value * 100) / 100 }))
+            });
+        }
+        if (reportKey === 'state_cluster_allocation') {
+            const mappings = await SupplierWarehouseMapping.find({ is_active: true }).lean();
+            const [sups, whMap] = await Promise.all([
+                Supplier.find({}).select('company_name partner_type').lean(),
+                buildWarehouseMap(mappings.map(m => m.warehouse_id))
+            ]);
+            const supMap = new Map(sups.map(s => [String(s._id), s]));
+            return res.json({
+                success: true,
+                report: reportKey,
+                columns: ['warehouse_name', 'state_name', 'districts', 'company_name', 'role_in_warehouse', 'priority', 'allowed_order_types', 'supply_capacity'],
+                data: mappings.map(m => {
+                    const wh = whMap.get(String(m.warehouse_id));
+                    const s = supMap.get(String(m.supplier_id));
+                    return {
+                        warehouse_name: wh?.name || m.warehouse_id,
+                        state_name: wh?.state_name || '—',
+                        districts: (m.district_names || []).join(', ') || 'All',
+                        company_name: s?.company_name || m.supplier_id,
+                        role_in_warehouse: m.role_in_warehouse,
+                        priority: m.priority,
+                        allowed_order_types: (m.allowed_order_types || []).join(', '),
+                        supply_capacity: m.supply_capacity || 0
+                    };
+                })
+            });
+        }
+        if (reportKey === 'kit_order_type_supply') {
+            const pos = await PurchaseOrder.find({ status: { $ne: 'cancelled' } }).lean();
+            const agg = new Map();
+            for (const po of pos) {
+                const key = `${po.order_type || 'regular'}::${po.rate_snapshot?.project_type || 'General'}`;
+                const qty = (po.items || []).reduce((s, it) => s + Number(it.qty || 0), 0);
+                const val = (po.items || []).reduce((s, it) => s + (Number(it.qty || 0) * Number(it.order_price || 0)), 0);
+                if (!agg.has(key)) agg.set(key, { order_type: po.order_type || 'regular', kit_or_project: po.rate_snapshot?.project_type || 'General', po_count: 0, total_qty: 0, total_value: 0 });
+                const entry = agg.get(key);
+                entry.po_count += 1;
+                entry.total_qty += qty;
+                entry.total_value += val;
+            }
+            return res.json({
+                success: true,
+                report: reportKey,
+                columns: ['order_type', 'kit_or_project', 'po_count', 'total_qty', 'total_value'],
+                data: [...agg.values()].map(r => ({ ...r, total_value: Math.round(r.total_value * 100) / 100 }))
+            });
+        }
+        if (reportKey === 'inverter_profitability') {
+            const pos = await PurchaseOrder.find({ status: { $ne: 'cancelled' } }).lean();
+            const agg = new Map();
+            for (const po of pos) {
+                const invType = po.rate_snapshot?.product_type || 'Inverter';
+                const cap = po.rate_snapshot?.capacity_kw ?? 'N/A';
+                const key = `${invType}::${cap}`;
+                const cost = (po.items || []).reduce((s, it) => s + (Number(it.qty || 0) * Number(it.order_price || 0)), 0) + Number(po.rate_snapshot?.freight_charge || 0);
+                const rev = Number(po.net_sales_value_excl_gst || 0);
+                if (!agg.has(key)) agg.set(key, { product_type: invType, capacity_kw: cap, po_count: 0, revenue_excl_gst: 0, landed_cost: 0 });
+                const entry = agg.get(key);
+                entry.po_count += 1;
+                entry.revenue_excl_gst += rev;
+                entry.landed_cost += cost;
+            }
+            return res.json({
+                success: true,
+                report: reportKey,
+                columns: ['product_type', 'capacity_kw', 'po_count', 'revenue_excl_gst', 'landed_cost', 'gross_margin', 'margin_percent'],
+                data: [...agg.values()].map(r => {
+                    const margin = Math.round((r.revenue_excl_gst - r.landed_cost) * 100) / 100;
+                    const pct = r.revenue_excl_gst > 0 ? Math.round((margin / r.revenue_excl_gst) * 10000) / 100 : 0;
+                    return { ...r, revenue_excl_gst: Math.round(r.revenue_excl_gst * 100) / 100, landed_cost: Math.round(r.landed_cost * 100) / 100, gross_margin: margin, margin_percent: pct };
+                })
+            });
+        }
+        if (reportKey === 'service_resolution_tat') {
+            const tks = await ServiceTicket.find({ deleted_at: null }).sort({ created_at: -1 }).limit(400).lean();
+            return res.json({
+                success: true,
+                report: reportKey,
+                columns: ['ticket_number', 'assigned_supplier_name', 'service_owner_type', 'resolution_tat_hours', 'actual_hours', 'is_overdue', 'ticket_status'],
+                data: tks.map(t => {
+                    const start = new Date(t.created_at || Date.now()).getTime();
+                    const end = t.resolved_at || t.closed_at ? new Date(t.resolved_at || t.closed_at).getTime() : Date.now();
+                    return {
+                        ticket_number: t.ticket_number,
+                        assigned_supplier_name: t.assigned_supplier_name || 'Internal',
+                        service_owner_type: t.service_owner_type || 'internal',
+                        resolution_tat_hours: t.resolution_tat_hours || 48,
+                        actual_hours: Math.round(((end - start) / 3600000) * 10) / 10,
+                        is_overdue: Boolean(t.is_overdue),
+                        ticket_status: t.ticket_status
+                    };
+                })
+            });
+        }
         return res.status(400).json({ success: false, message: `Unknown report key: ${reportKey}` });
     } catch (err) { return handleErr(res, 'getReport', err); }
+};
+
+// ── Unified Overall Settings (Plan A — Section 12) ───────────────────────────
+const getOverallSettings = async (_req, res) => {
+    try {
+        const SupplierOverallSettings = require('../models/management/supplier_overall_settings.schema');
+        let doc = await SupplierOverallSettings.findOne({ config_key: 'GLOBAL' }).lean();
+        if (!doc) doc = (await SupplierOverallSettings.create({ config_key: 'GLOBAL' })).toObject();
+        return res.json({ success: true, data: doc });
+    } catch (err) { return handleErr(res, 'getOverallSettings', err); }
+};
+
+const saveOverallSettings = async (req, res) => {
+    try {
+        const SupplierOverallSettings = require('../models/management/supplier_overall_settings.schema');
+        const actor = getActor(req);
+        const body = { ...(req.body || {}) };
+        delete body._id;
+        delete body.config_key;
+        const doc = await SupplierOverallSettings.findOneAndUpdate(
+            { config_key: 'GLOBAL' },
+            { $set: { ...body, updated_by_name: actor.name } },
+            { upsert: true, new: true }
+        ).lean();
+        return res.json({ success: true, data: doc });
+    } catch (err) { return handleErr(res, 'saveOverallSettings', err); }
 };
 
 module.exports = {
@@ -645,5 +791,7 @@ module.exports = {
     listApprovals, createApproval, reviewApproval,
     listInvoices, createInvoice, verifyOrApproveInvoice, releaseInvoicePayment,
     executeTatCheckNow,
-    getReport
+    getReport,
+    getOverallSettings,
+    saveOverallSettings
 };

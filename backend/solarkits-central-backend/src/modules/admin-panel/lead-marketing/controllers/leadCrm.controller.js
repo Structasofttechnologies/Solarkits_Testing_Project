@@ -196,6 +196,13 @@ const syncLeadSubgroupMappings = async (leadDoc, subgroupIds = [], actorName = '
  */
 const getLeadMarketingMeta = async (req, res) => {
   try {
+    const isLmScope = req.query.scope === 'lead_marketing';
+    const lmScopeMatch = isLmScope
+      ? {
+          source_panel: { $ne: 'epc_marketing' },
+          lead_source: { $nin: ['epc_signup', 'store_signup', 'admin_panel', 'admin_epc', 'website_epc', 'epc_sales', 'epc_upload', 'epc_marketing'] }
+        }
+      : {};
     const [
       primarySegments,
       subgroups,
@@ -224,7 +231,9 @@ const getLeadMarketingMeta = async (req, res) => {
       LeadMaster.distinct('group_names', {
         deleted_at: null,
         is_archived: { $ne: true },
+        ...lmScopeMatch,
         $or: [
+          ...(isLmScope ? [{ source_panel: 'lead_marketing' }] : []),
           { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
           { 'import_batch_ids.0': { $exists: true } }
         ]
@@ -232,6 +241,7 @@ const getLeadMarketingMeta = async (req, res) => {
       LeadMaster.distinct('epc_type', {
         deleted_at: null,
         is_archived: { $ne: true },
+        ...lmScopeMatch,
         epc_type: { $nin: [null, ''] }
       }).catch(() => []),
       LeadMarketingSettings.findOne({ key: 'global' }).lean(),
@@ -245,11 +255,18 @@ const getLeadMarketingMeta = async (req, res) => {
       WarehouseComboKit ? WarehouseComboKit.find({ deleted_at: null, is_active: true }).select('name capacity mrp selling_price wholesale_price warehouse_id state_id description image').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
       CoreWarehouseComboKit ? CoreWarehouseComboKit.find({ deleted_at: null, is_active: true }).select('name capacity mrp selling_price wholesale_price warehouse_id state_id description image').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
       GovtTenderKit ? GovtTenderKit.find({ deleted_at: null, is_active: true }).select('name tender_name scheme_name capacity state_name state_id price description').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
-      OfferMaster ? OfferMaster.find({ deleted_at: null, is_active: true, $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }] }).select('offer_name coupon_code discount_type discount_value end_date is_active').sort({ created_at: -1 }).lean().catch(() => []) : [],
+      OfferMaster ? OfferMaster.find({
+        deleted_at: null,
+        is_active: true,
+        status: { $ne: 'disabled' },
+        is_campaign_only: true,
+        source_panel: 'lead_marketing',
+        $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }]
+      }).select('offer_name coupon_code discount_type discount_value end_date is_active status source_panel is_campaign_only').sort({ created_at: -1 }).lean().catch(() => []) : [],
       CompanyWarehouse ? CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } }).select('warehouse_name warehouse_code level_1 address').sort({ warehouse_name: 1 }).lean().catch(() => []) : [],
       WebsiteFormMapping ? WebsiteFormMapping.find({}).select('form_name form_code target_url').lean().catch(() => []) : [],
       LeadMaster.aggregate([
-        { $match: { deleted_at: null, is_archived: { $ne: true } } },
+        { $match: { deleted_at: null, is_archived: { $ne: true }, ...lmScopeMatch } },
         {
           $project: {
             state_name: 1,
@@ -1467,6 +1484,9 @@ const executeLeadImport = async (req, res) => {
       default_state = '',
       default_district = '',
       default_cluster = '',
+      default_cluster_id = '',
+      default_cluster_code = '',
+      override_geo = false,
       default_bde_id = '',
       default_status = 'New',
       default_remarks = '',
@@ -1519,7 +1539,7 @@ const executeLeadImport = async (req, res) => {
     const [resolveGroups, existingLeadsForGroups] = await Promise.all([
       createGroupAssignmentResolver(),
       LeadMaster.find(existingFilter)
-        .select('_id lead_id company_name email mobile_normalized state_name group_ids group_names primary_segment_key contact_person gst_number kit_capacity_kw')
+        .select('_id lead_id company_name email mobile_normalized state_id state_name district_id district_name cluster_id cluster_name cluster_code group_ids group_names primary_segment_key contact_person gst_number kit_capacity_kw')
         .lean()
     ]);
 
@@ -1534,6 +1554,9 @@ const executeLeadImport = async (req, res) => {
         email: normalizeEmail(l.email) || '',
         mobile_normalized: l.mobile_normalized || normalizePhone10(l.mobile_number) || '',
         state_key: cleanStateKey(l.state_name),
+        state_name: l.state_name || '',
+        district_name: l.district_name || '',
+        cluster_name: l.cluster_name || '',
         contact_person: l.contact_person || '',
         gst_number: l.gst_number || null,
         kit_capacity_kw: l.kit_capacity_kw || null,
@@ -1574,11 +1597,18 @@ const executeLeadImport = async (req, res) => {
       const pincode = raw.pincode ? String(raw.pincode).replace(/\D/g, '').slice(0, 6) || null : null;
       const addressLine = raw.address_line ? String(raw.address_line).trim() : null;
 
+      const geoOverrideActive = Boolean(override_geo);
+      const effectiveStateInput = geoOverrideActive && default_state ? default_state : (raw.state_name || default_state);
+      const effectiveDistrictInput = geoOverrideActive && default_district ? default_district : (raw.district_name || default_district);
+      const effectiveClusterInput = geoOverrideActive && (default_cluster || default_cluster_id || default_cluster_code)
+        ? (default_cluster_id || default_cluster || default_cluster_code)
+        : (raw.cluster_name || raw.cluster_id || raw.cluster_code || default_cluster_id || default_cluster || default_cluster_code);
+
       const geo = lookups.resolve({
         country: raw.country_name || default_country,
-        state: raw.state_name || default_state,
-        district: raw.district_name || default_district,
-        cluster: raw.cluster_name || raw.cluster_id || default_cluster,
+        state: effectiveStateInput,
+        district: effectiveDistrictInput,
+        cluster: effectiveClusterInput,
         bde: raw.assigned_bde || raw.assigned_bde_id || raw.assigned_bde_name || default_bde_id
       });
 
@@ -1713,6 +1743,19 @@ const executeLeadImport = async (req, res) => {
         if (!existingEntry.contact_person && contactPerson) setBlank.contact_person = contactPerson;
         if (!existingEntry.gst_number && gst) setBlank.gst_number = gst;
         if (!existingEntry.kit_capacity_kw && groupMeta.kit_capacity_kw) setBlank.kit_capacity_kw = groupMeta.kit_capacity_kw;
+        if ((geoOverrideActive && default_state && geo.state_name) || (!existingEntry.state_name && geo.state_name)) {
+          setBlank.state_id = geo.state_id || null;
+          setBlank.state_name = geo.state_name;
+        }
+        if ((geoOverrideActive && default_district && geo.district_name) || (!existingEntry.district_name && geo.district_name)) {
+          setBlank.district_id = geo.district_id || null;
+          setBlank.district_name = geo.district_name;
+        }
+        if ((geoOverrideActive && (default_cluster || default_cluster_id || default_cluster_code) && geo.cluster_name) || (!existingEntry.cluster_name && geo.cluster_name)) {
+          setBlank.cluster_id = geo.cluster_id || null;
+          setBlank.cluster_name = geo.cluster_name;
+          setBlank.cluster_code = geo.cluster_code || null;
+        }
 
         const mergeUpdate = {
           $addToSet: addToSet,
@@ -1853,6 +1896,9 @@ const executeLeadImport = async (req, res) => {
     if (isEpcMarketingUpload) {
       epcListCache.flushAll();
     }
+    try {
+      require('./leadAnalyticsAndCampaigns.controller').flushLeadSegmentCache?.();
+    } catch (_) {}
 
     const summaryMsg = isEpcMarketingUpload
       ? `Batch ${batchId}: ${insertedCount} state-wise Registered EPC(s) imported${duplicatesSkipped ? `, ${duplicatesSkipped} same-state duplicate(s) skipped` : ''}${invalidCount ? `, ${invalidCount} invalid` : ''}.`
