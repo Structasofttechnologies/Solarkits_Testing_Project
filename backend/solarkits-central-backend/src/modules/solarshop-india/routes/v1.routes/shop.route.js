@@ -151,6 +151,16 @@ router.delete("/epc/warehouses/:id", verify_auth, epcWarehouseHandler.delete_epc
 router.get("/checkout/eligible-warehouses", verify_auth, epcWarehouseHandler.get_checkout_eligible_warehouses);
 router.post("/checkout/validate-single-state", verify_auth, epcWarehouseHandler.validate_single_state_checkout);
 
+// ── Plan B v2: Loose GST-State Eligibility, Locked Warehouse PINs & Amendments ─
+const deliveryEligibilityH = require("../../controller/v1.handlers/delivery.eligibility.handler");
+router.get("/delivery-eligibility/loose", verify_auth, deliveryEligibilityH.get_loose_eligibility);
+router.get("/delivery-eligibility/warehouses", verify_auth, deliveryEligibilityH.get_po_warehouses);
+router.get("/delivery-eligibility/pincodes", verify_auth, deliveryEligibilityH.get_warehouse_pincodes);
+router.post("/orders/:id/address-change-request", verify_auth, deliveryEligibilityH.submit_loose_address_change);
+router.get("/orders/:id/address-change-requests", verify_auth, deliveryEligibilityH.list_order_address_changes);
+router.post("/po/:id/delivery-amendment", verify_auth, deliveryEligibilityH.submit_po_amendment);
+router.get("/po/:id/delivery-amendments", verify_auth, deliveryEligibilityH.list_po_amendments);
+
 router.get("/epc/cart-approvals", verify_auth, epcWarehouseHandler.get_cart_approvals);
 router.post("/epc/cart-approvals", verify_auth, epcWarehouseHandler.submit_cart_for_approval);
 router.post("/epc/cart-approvals/:id/review", verify_auth, epcWarehouseHandler.review_cart_approval);

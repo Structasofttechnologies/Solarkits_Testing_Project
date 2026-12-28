@@ -1409,6 +1409,34 @@ exports.create_draft = async (req, res) => {
       district_name: body.territory?.district_name || epcLoc.district_name || null,
     };
 
+    // Plan B v2: Universal Loose Quote GST-State Warehouse & Serviceable PIN Lock (BDE / Reseller)
+    let resolvedLooseWarehouseId = body.warehouse_id || null;
+    if (quote_mode === 'loose_quote' && !is_trial_kit && body.delivery_type !== 'franchisee_warehouse') {
+      const { validateLooseOrderEligibility } = require('../../admin-panel/services/deliveryEligibility.service');
+      try {
+        const looseElig = await validateLooseOrderEligibility({
+          epc_id: body.epc_id,
+          warehouse_id: body.warehouse_id || null,
+          delivery_address: {
+            state_id: resolvedTerritory.state_id || null,
+            state_name: delivery_address_snapshot?.state_name || resolvedTerritory.state_name || null,
+            district_id: resolvedTerritory.district_id || null,
+            district_name: delivery_address_snapshot?.district_name || resolvedTerritory.district_name || null,
+            pincode: delivery_address_snapshot?.pincode || null,
+          },
+        });
+        if (!resolvedLooseWarehouseId && looseElig?.locked_warehouse?._id) {
+          resolvedLooseWarehouseId = looseElig.locked_warehouse._id;
+        }
+      } catch (eligErr) {
+        return res.status(eligErr.statusCode || 403).json({
+          status: 'error',
+          code: eligErr.code || 'LOOSE_GST_STATE_MISMATCH',
+          message: eligErr.message,
+        });
+      }
+    }
+
     let initialPrices = {};
     try {
       if (body.combo_kit_id) {
@@ -1448,7 +1476,7 @@ exports.create_draft = async (req, res) => {
       territory: resolvedTerritory,
       delivery_type: body.delivery_type || 'epc_location',
       delivery_address_snapshot,
-      warehouse_id: body.warehouse_id || null,
+      warehouse_id: resolvedLooseWarehouseId || body.warehouse_id || null,
       industry_type_id,
       industry_type_snapshot,
       project_type_id,

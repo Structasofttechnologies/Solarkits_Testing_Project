@@ -473,6 +473,13 @@ export default function EpcPoQuoteRequests() {
                   <tr key={row._id} className="hover:bg-surface-hover/60 transition-colors">
                     <td className="px-4 py-3 font-mono font-bold text-text-primary whitespace-nowrap">
                       {row.request_id}
+                      {row.is_cross_state_delivery && (
+                        <div className="mt-1">
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500 text-white">
+                            Cross-State PO
+                          </span>
+                        </div>
+                      )}
                       {row.converted_po_number && (
                         <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
                           PO: {row.converted_po_number}
@@ -483,6 +490,16 @@ export default function EpcPoQuoteRequests() {
                       <div className="font-bold text-text-primary">{row.company_name || row.epc_id?.name || "—"}</div>
                       <div className="text-[11px] text-text-secondary break-all">{row.email || row.epc_id?.email || "—"}</div>
                       <div className="text-[11px] text-text-muted">{row.mobile || row.epc_id?.whatsapp || ""}</div>
+                      {(row.acted_by_type === "bde" || row.source_channel === "bde_portal") && (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">
+                          Submitted by BDE: {row.acted_by_name || row.bde_id?.name || row.bde_id?.full_name || "BDE"}
+                        </span>
+                      )}
+                      {(row.delivery_location?.warehouse_name || row.delivery_location?.state_name) && (
+                        <div className="text-[10px] text-text-secondary mt-0.5">
+                          Target WH: <strong>{row.delivery_location?.warehouse_name || "Auto"}</strong> ({row.delivery_location?.state_name || row.project_location?.state_name || "—"})
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-text-primary">{row.kit_name || "—"}</div>
@@ -657,6 +674,81 @@ export default function EpcPoQuoteRequests() {
                           {[selected.project_location?.district_name, selected.project_location?.state_name, selected.project_location?.pincode].filter(Boolean).join(", ") || "—"}
                         </strong>
                       </div>
+                      {/* Plan B v2: Side-by-Side EPC Profile GST State vs Requested Delivery Warehouse */}
+                      <div className={`sm:col-span-2 md:col-span-3 p-3 rounded-xl border ${selected.is_cross_state_delivery ? "bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700" : "bg-blue-50/50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800"}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                          <span className="font-black text-[10px] uppercase tracking-wider text-text-primary">
+                            Plan B v2: GST State vs Requested Delivery Warehouse Comparison
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {selected.is_cross_state_delivery ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-600 text-white">
+                                Cross-State Delivery
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-600 text-white">
+                                Intra-State Match
+                              </span>
+                            )}
+                            {selected.delivery_lock?.is_locked && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-white">
+                                Locked Permanently
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div className="p-2.5 rounded-lg bg-surface border border-border">
+                            <span className="text-[10px] uppercase font-bold text-text-muted block">
+                              (a) EPC Profile Registered GST State
+                            </span>
+                            <strong className="text-text-primary block mt-0.5">
+                              {selected.epc_profile_gst_state_snapshot?.primary_state_name || selected.epc_id?.state_name || "—"}
+                            </strong>
+                            <span className="text-[11px] font-mono text-text-secondary">
+                              GSTIN: {selected.epc_profile_gst_state_snapshot?.primary_gstin || selected.gstin || selected.epc_id?.gstin || "—"}
+                            </span>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-surface border border-border">
+                            <span className="text-[10px] uppercase font-bold text-text-muted block">
+                              (b) Requested Delivery Warehouse &amp; State
+                            </span>
+                            <strong className="text-text-primary block mt-0.5">
+                              {selected.delivery_location?.warehouse_name || "Auto-Resolved State Hub"}
+                              {selected.delivery_location?.warehouse_code ? ` (${selected.delivery_location.warehouse_code})` : ""}
+                            </strong>
+                            <span className="text-[11px] text-text-secondary block">
+                              {[
+                                selected.delivery_location?.district_name || selected.project_location?.district_name,
+                                selected.delivery_location?.state_name || selected.project_location?.state_name,
+                                selected.delivery_location?.pincode || selected.project_location?.pincode,
+                              ].filter(Boolean).join(", ") || "—"}
+                            </span>
+                            {selected.delivery_location?.address && (
+                              <span className="text-[10px] text-text-muted block mt-0.5">
+                                {selected.delivery_location.address} ({selected.delivery_location.site_type || "project_site"})
+                              </span>
+                            )}
+                            {(selected.delivery_location?.delivery_instructions || selected.delivery_location?.map_link || selected.delivery_location?.supporting_doc_url) && (
+                              <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px]">
+                                {selected.delivery_location.delivery_instructions && (
+                                  <span className="text-text-secondary">Note: {selected.delivery_location.delivery_instructions}</span>
+                                )}
+                                {selected.delivery_location.map_link && (
+                                  <a href={selected.delivery_location.map_link} target="_blank" rel="noreferrer" className="text-blue-600 underline font-bold">
+                                    Map Link
+                                  </a>
+                                )}
+                                {selected.delivery_location.supporting_doc_url && (
+                                  <a href={selected.delivery_location.supporting_doc_url} target="_blank" rel="noreferrer" className="text-blue-600 underline font-bold">
+                                    Supporting Doc
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                       <div>
                         <span className="text-text-muted block">Submitted On</span>
                         <strong className="text-text-primary">{selected.created_at ? new Date(selected.created_at).toLocaleString("en-IN") : "—"}</strong>
@@ -775,6 +867,28 @@ export default function EpcPoQuoteRequests() {
                 </div>
               ) : modalTab === "configure" ? (
                 <>
+                  {(selected.delivery_location?.state_name || selected.epc_profile_gst_state_snapshot?.primary_state_name || selected.is_cross_state_delivery) && (
+                    <div className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${selected.is_cross_state_delivery ? "bg-amber-50/70 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700" : "bg-blue-50/60 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800"}`}>
+                      <div className="space-y-0.5">
+                        <div>
+                          <strong>Requested Delivery:</strong>{" "}
+                          {selected.delivery_location?.warehouse_name || "Assigned Hub"} —{" "}
+                          <strong>{selected.delivery_location?.state_name || selected.project_location?.state_name || "—"}</strong>{" "}
+                          {selected.delivery_location?.pincode ? `(PIN ${selected.delivery_location.pincode})` : ""}
+                        </div>
+                        <div className="text-[11px] text-text-secondary">
+                          <strong>EPC Registered GST State:</strong>{" "}
+                          {selected.epc_profile_gst_state_snapshot?.primary_state_name || selected.epc_id?.state_name || "—"}
+                          {selected.acted_by_type === "bde" ? ` • Submitted by BDE: ${selected.acted_by_name || selected.bde_id?.name || "BDE"}` : ""}
+                        </div>
+                      </div>
+                      {selected.is_cross_state_delivery && (
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-amber-600 text-white shrink-0">
+                          Cross-State Delivery
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {isLocked && (
                     <div className="p-3.5 sm:p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
                       <FiLock className="mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" size={16} />

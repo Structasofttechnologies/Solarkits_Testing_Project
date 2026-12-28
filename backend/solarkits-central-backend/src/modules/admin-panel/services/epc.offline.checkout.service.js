@@ -578,13 +578,26 @@ async function createEpcOfflineOrder({
     return 'po_order';
   };
   const preDetectedOrderType = normalizeOrderType(resolveRequestedOrderType(items), items);
+
+  // Plan B v2: Strict GST-State Warehouse & Serviceable PIN Lock for Loose Quantity Orders
+  let looseEligibility = null;
+  if (preDetectedOrderType === 'loose_order' && epc_id) {
+    const { validateLooseOrderEligibility } = require('./deliveryEligibility.service');
+    looseEligibility = await validateLooseOrderEligibility({
+      epc_id,
+      delivery_address,
+      warehouse_id: offline_payment_data?.warehouse_id || req?.body?.warehouse_id || null,
+      items,
+    });
+  }
+
   const preBifurcation = await resolveFulfillmentWarehouse({
     district_id: delivery_address?.district_id,
     state_id: delivery_address?.state_id,
     order_type: preDetectedOrderType,
     items
   }).catch(() => ({ assigned_warehouse_id: null }));
-  const preWarehouseId = preBifurcation?.assigned_warehouse_id || null;
+  const preWarehouseId = looseEligibility?.locked_warehouse?._id || preBifurcation?.assigned_warehouse_id || null;
   const preClusterId = offline_payment_data?.cluster_id || null;
 
   // 2. Server-side price calculation
@@ -830,7 +843,9 @@ async function createEpcOfflineOrder({
     items: processedItems
   });
 
-  const assignedWarehouseId = bifurcation.assigned_warehouse_id;
+  const assignedWarehouseId = looseEligibility?.locked_warehouse?._id || bifurcation.assigned_warehouse_id;
+  const lockedWarehouseName = looseEligibility?.locked_warehouse?.warehouse_name || bifurcation.warehouse?.warehouse_name || bifurcation.warehouse?.name || null;
+  const lockedWarehouseCode = looseEligibility?.locked_warehouse?.warehouse_code || bifurcation.assigned_warehouse_code || null;
 
   // 3.5 Resolve product payment milestone configuration
   const isTrialOrder = detectedOrderType === 'trial_order' || Boolean(processedItems.some(it => it.is_trial_kit));
@@ -944,10 +959,26 @@ async function createEpcOfflineOrder({
       is_trial_order: detectedOrderType === 'trial_order' || Boolean(processedItems.some(it => it.is_trial_kit)),
       epc_id,
       warehouse_id: assignedWarehouseId,
+      locked_warehouse_id: assignedWarehouseId || null,
+      locked_warehouse_code: lockedWarehouseCode || null,
+      locked_warehouse_name: lockedWarehouseName || null,
+      epc_profile_gst_state_snapshot: looseEligibility?.epc_profile_gst_state_snapshot || null,
+      delivery_lock: {
+        is_locked: Boolean(assignedWarehouseId),
+        locked_at: assignedWarehouseId ? new Date() : null,
+        locked_by: actor_id || epc_id || null,
+        lock_reason: preDetectedOrderType === 'loose_order'
+          ? 'Locked to EPC registered GST-state warehouse at Loose checkout'
+          : 'Warehouse resolved at checkout',
+      },
+      acted_by_type: req?.bde ? 'bde' : req?.reseller ? 'reseller' : 'epc',
+      acted_by_id: actor_id || epc_id || null,
+      acted_by_name: epc?.company_name || epc?.name || null,
+      on_behalf_of_epc_id: epc_id || null,
       fulfillment_bifurcation: {
-        assigned_warehouse_id: bifurcation.assigned_warehouse_id,
-        assigned_warehouse_code: bifurcation.assigned_warehouse_code,
-        assigned_warehouse_name: bifurcation.warehouse?.warehouse_name || bifurcation.warehouse?.name || 'Ahmedabad Central Warehouse',
+        assigned_warehouse_id: assignedWarehouseId || bifurcation.assigned_warehouse_id,
+        assigned_warehouse_code: lockedWarehouseCode || bifurcation.assigned_warehouse_code,
+        assigned_warehouse_name: lockedWarehouseName || 'Ahmedabad Central Warehouse',
         order_type_matched: bifurcation.order_type_matched,
         matched_level: bifurcation.matched_level,
         matched_reason: bifurcation.matched_reason

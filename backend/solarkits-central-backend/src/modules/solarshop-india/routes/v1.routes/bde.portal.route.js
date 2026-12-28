@@ -127,13 +127,19 @@ router.post('/po/:id/reorder', verify_bde_auth, handler.reorder_bde_po);
 router.get('/po/detail/:id', verify_bde_auth, handler.get_bde_po_detail);
 router.get('/shop-hierarchy', verify_bde_auth, require('../../controller/v1.handlers/shop.handler').get_shop_hierarchy);
 
-// ── 13B. BDE PO Quote Requests (Admin-Approved PO Quote Flow) ─────────────────
-const epcPoQuotesHandler = require('../../controller/epc.po.quotes.handler');
-router.get('/po-quotes/preview-terms', verify_bde_auth, epcPoQuotesHandler.preview_po_terms);
-router.post('/po-quotes/request', verify_bde_auth, epcPoQuotesHandler.submit_po_quote_request);
-router.get('/po-quotes', verify_bde_auth, epcPoQuotesHandler.list_my_po_quote_requests);
-router.get('/po-quotes/:id', verify_bde_auth, epcPoQuotesHandler.get_po_quote_request_detail);
-router.get('/po-quotes/:id/pdf', verify_bde_auth, epcPoQuotesHandler.download_po_quote_pdf);
+// ── 13B & 16. Unified BDE PO Quote Requests (Shared Plan B v2 Service) ────────
+const bdePoQuotesHandler = require('../../controller/v1.handlers/epc.po.quotes.handler');
+const bdeEligibilityH = require('../../controller/v1.handlers/delivery.eligibility.handler');
+router.get('/delivery-eligibility/loose', verify_bde_auth, bdeEligibilityH.get_loose_eligibility);
+router.get('/delivery-eligibility/warehouses', verify_bde_auth, bdeEligibilityH.get_po_warehouses);
+router.get('/delivery-eligibility/pincodes', verify_bde_auth, bdeEligibilityH.get_warehouse_pincodes);
+router.post('/po/:id/delivery-amendment', verify_bde_auth, bdeEligibilityH.submit_po_amendment);
+router.get('/po/:id/delivery-amendments', verify_bde_auth, bdeEligibilityH.list_po_amendments);
+router.get('/po-quotes/preview-terms', verify_bde_auth, bdePoQuotesHandler.preview_po_terms);
+router.post('/po-quotes/request', verify_bde_auth, bdePoQuotesHandler.create_po_quote_request);
+router.get('/po-quotes', verify_bde_auth, bdePoQuotesHandler.list_po_quote_requests);
+router.get('/po-quotes/:id', verify_bde_auth, bdePoQuotesHandler.get_po_quote_request);
+router.get('/po-quotes/:id/pdf', verify_bde_auth, bdePoQuotesHandler.download_po_quote_pdf);
 
 // ── 14. EPC Customer Store Behavior Analytics & Profile Behavior ──────────────
 const epcAnalyticsController = require('../../../admin-panel/controller/epc.analytics.controller');
@@ -145,13 +151,7 @@ router.put('/epc-analytics/epc-profile/:id/behavior', verify_bde_auth, epcAnalyt
 const bdeClusterHandler = require('../../../admin-panel/controller/bde.cluster.handler');
 router.get('/franchise-clusters/dashboard', verify_bde_auth, bdeClusterHandler.get_bde_cluster_dashboard);
 
-// ── 16. Bulk PO Quote Requests (BDE Channel) ────────────────────────────────
-const bdePoQuotesHandler = require('../../controller/v1.handlers/epc.po.quotes.handler');
-router.get('/po-quotes/preview-terms', verify_bde_auth, bdePoQuotesHandler.preview_po_terms);
-router.post('/po-quotes/request', verify_bde_auth, bdePoQuotesHandler.create_po_quote_request);
-router.get('/po-quotes', verify_bde_auth, bdePoQuotesHandler.list_po_quote_requests);
-router.get('/po-quotes/:id', verify_bde_auth, bdePoQuotesHandler.get_po_quote_request);
-router.get('/po-quotes/:id/pdf', verify_bde_auth, bdePoQuotesHandler.download_po_quote_pdf);
+// (PO Quote routes consolidated in section 13B above)
 
 // ── 17. Add-to-Cart Sales Leads (Read-Only Offers + Follow-up, Respects Boss Setting #7) ──
 const cartLeadsHandler = require('../../../admin-panel/controller/solarshop/cart_leads.handler');
