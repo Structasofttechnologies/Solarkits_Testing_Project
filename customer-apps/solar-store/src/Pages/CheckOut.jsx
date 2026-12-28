@@ -8,7 +8,7 @@ import {
   FiLock, FiAward, FiMapPin, FiUsers, FiUploadCloud, FiCopy,
   FiFileText, FiDollarSign, FiCalendar, FiCreditCard, FiCheck, FiTrash2
 } from "react-icons/fi";
-import { clearCart, removeFromCart, removeItemsFromCart, syncCartWithBackend } from "@/features/slice";
+import { clearCart, removeFromCart, removeItemsFromCart, syncCartWithBackend, getCartItemOrderType } from "@/features/slice";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/Components/Button";
 import Loader from "@/Components/Loader";
@@ -237,6 +237,11 @@ export default function CheckOut() {
     return filtered.length > 0 ? filtered : cart;
   }, [quoteItems, cart, milestoneGroupParam]);
 
+  const checkoutOrderTypes = useMemo(
+    () => Array.from(new Set((checkoutItems || []).map(getCartItemOrderType))),
+    [checkoutItems]
+  );
+  const hasMixedCheckoutTypes = checkoutOrderTypes.length > 1;
   const isRestrictedTrial = Boolean(
     checkoutItems &&
     checkoutItems.length > 0 &&
@@ -246,11 +251,16 @@ export default function CheckOut() {
     !isRestrictedTrial &&
     checkoutItems &&
     checkoutItems.length > 0 &&
-    checkoutItems.some((it) => it && (it.order_type === "loose_order" || it.order_type === "loose" || it.is_loose_order || it.productTier === "loose")) &&
-    !checkoutItems.some((it) => it && (it.order_type === "po_order" || it.order_type === "po" || it.order_type === "bulk_po"))
+    !checkoutItems.some((it) => it && (it.order_type === "po_order" || it.order_type === "po" || it.order_type === "bulk_po")) &&
+    (
+      checkoutItems.some((it) => it && (it.order_type === "loose_order" || it.order_type === "loose" || it.is_loose_order || it.productTier === "loose")) ||
+      (!quoteData && checkoutOrderTypes.length === 1 && checkoutOrderTypes[0] === "loose_order")
+    )
   );
   const [looseEligibility, setLooseEligibility] = useState(null);
   const [_looseEligLoading, setLooseEligLoading] = useState(false);
+  const [looseStateDistricts, setLooseStateDistricts] = useState([]);
+  const [looseDistrictsLoading, setLooseDistrictsLoading] = useState(false);
 
   // Settings & Status
   const [loading, setLoading] = useState(true);
@@ -410,6 +420,7 @@ export default function CheckOut() {
     () => {
       refreshActiveOffers();
       fetchCheckoutSettings();
+      loadEpcProfileWarehouses();
     },
     10000
   );
@@ -492,9 +503,29 @@ export default function CheckOut() {
   const [capacityResult, setCapacityResult] = useState(null);
   const [servingWarehouses, setServingWarehouses] = useState([]);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
+  const [epcProfileWarehouses, setEpcProfileWarehouses] = useState([]);
+  const [epcWarehousesLoading, setEpcWarehousesLoading] = useState(false);
+  const [selectedEpcWarehouseId, setSelectedEpcWarehouseId] = useState("");
   const [scratchCongrats, setScratchCongrats] = useState(null);
 
+  const loadEpcProfileWarehouses = () => {
+    setEpcWarehousesLoading(true);
+    axios
+      .get(`${API_URL}/india/v1/shop/epc/warehouses`, { withCredentials: true })
+      .then((res) => {
+        const list = Array.isArray(res.data?.warehouses) ? res.data.warehouses : [];
+        setEpcProfileWarehouses(list);
+      })
+      .catch(() => setEpcProfileWarehouses([]))
+      .finally(() => setEpcWarehousesLoading(false));
+  };
+
   useEffect(() => {
+    loadEpcProfileWarehouses();
+  }, [user?._id, user?.id, user?.account_id]);
+
+  useEffect(() => {
+    if (isLooseCheckout) return;
     const distId = selectedDistrict?._id || selectedDistrict?.id || "";
     const stateId = selectedDistrict?.state_id || selectedDistrict?.state || "";
     axios
@@ -511,7 +542,7 @@ export default function CheckOut() {
         }
       })
       .catch(() => { });
-  }, [selectedDistrict]);
+  }, [selectedDistrict, isLooseCheckout]);
 
   // Compute Order Load Metrics — must use item.qty (Redux cart field), NOT item.quantity (undefined for EPC catalogue items)
   const orderLoadMetrics = useMemo(() => {
@@ -588,16 +619,20 @@ export default function CheckOut() {
     if (user || selectedState || selectedDistrict || cart.length > 0) {
       const pinFromCart = cart.find((k) => k.delivery_pincode)?.delivery_pincode;
       const defaultPin = selectedPincode || pinFromCart || user?.pincode || user?.primaryLocation?.pincode || "";
+      const cartLooseStateObj = isLooseCheckout
+        ? (checkoutItems || cart || []).find((k) => k?.state_name || k?.stateName || k?.delivery_state)
+        : null;
+      const cartLooseStateStr = (cartLooseStateObj?.state_name || cartLooseStateObj?.stateName || cartLooseStateObj?.delivery_state || "").trim();
       setDeliveryAddress((prev) => ({
         line: prev.line || user?.address || "",
         pincode: prev.pincode || defaultPin,
         district_name: selectedDistrict?.name || prev.district_name || user?.district_name || "",
-        state_name: selectedState?.name || prev.state_name || user?.state_name || "",
+        state_name: cartLooseStateStr || selectedState?.name || prev.state_name || user?.state_name || "",
         contact_name: prev.contact_name || user?.name || "EPC Contractor",
         contact_phone: prev.contact_phone || user?.whatsapp || user?.mobile || "",
       }));
     }
-  }, [user, selectedState, selectedDistrict, selectedPincode, cart, quoteData]);
+  }, [user, selectedState, selectedDistrict, selectedPincode, cart, checkoutItems, isLooseCheckout, quoteData]);
 
   // Helper: validate UTR / Transaction Reference Number (12-22 alphanumeric, >=1 digit, not repeated chars)
   const utrValidationError = useMemo(() => {
@@ -646,17 +681,165 @@ export default function CheckOut() {
     return quoteData?.territory?.state_id || selectedState?.id || selectedState?._id || null;
   }, [quoteData, selectedState, deliveryAddress.state_name]);
 
-  const lockedLooseWarehouseId = isLooseCheckout
-    ? (looseEligibility?.locked_warehouse?._id || looseEligibility?.locked_warehouse?.id || selectedWarehouseId || null)
-    : (selectedWarehouseId || null);
+  const looseCartState = useMemo(() => {
+    if (!isLooseCheckout) return { state_id: null, state_name: "", gstin: null };
+    const itemWithState = (checkoutItems || []).find(
+      (it) => it && (it.state_id || it.stateId || it.state_name || it.stateName || it.delivery_state)
+    );
+    let stId = itemWithState?.state_id || itemWithState?.stateId || null;
+    let stName = (itemWithState?.state_name || itemWithState?.stateName || itemWithState?.delivery_state || "").trim();
+
+    if (!stName && !stId && selectedState) {
+      stId = selectedState.id || selectedState._id || null;
+      stName = (selectedState.name || "").trim();
+    }
+    if (!stName && !stId && selectedDistrict) {
+      stId = selectedDistrict.state_id || selectedDistrict.parent_id || null;
+      stName = (selectedDistrict.state_name || "").trim();
+    }
+    if (!stName && !stId && looseEligibility?.active_gst_state) {
+      stId = looseEligibility.active_gst_state.state_id || null;
+      stName = (looseEligibility.active_gst_state.state_name || "").trim();
+    }
+
+    const matchedInEpcStates = (epcStatesList || []).find(
+      (s) =>
+        (stId && String(s._id || s.id) === String(stId)) ||
+        (stName && String(s.name || "").trim().toLowerCase() === stName.toLowerCase())
+    );
+    const matchedInGst = (looseEligibility?.registered_gst_states || []).find(
+      (s) =>
+        (stId && String(s.state_id) === String(stId)) ||
+        (stName && String(s.state_name || "").trim().toLowerCase() === stName.toLowerCase())
+    );
+    return {
+      state_id: stId || matchedInEpcStates?._id || matchedInEpcStates?.id || matchedInGst?.state_id || null,
+      state_name: matchedInEpcStates?.name || matchedInGst?.state_name || stName || "",
+      gstin: matchedInGst?.gstin || null,
+    };
+  }, [isLooseCheckout, checkoutItems, selectedState, selectedDistrict, epcStatesList, looseEligibility]);
+
+  const activeLooseStateId = isLooseCheckout
+    ? (looseCartState?.state_id || checkoutStateId || epcDeliveryStateId || selectedState?.id || selectedState?._id || "")
+    : (epcDeliveryStateId || checkoutStateId || selectedState?.id || selectedState?._id || "");
+  const activeLooseStateName = isLooseCheckout
+    ? (looseCartState?.state_name || deliveryAddress?.state_name || selectedState?.name || "").trim()
+    : (deliveryAddress?.state_name || selectedState?.name || "").trim();
+
+  // Keep Loose checkout locked strictly to the state from which the cart item was added
+  useEffect(() => {
+    if (!isLooseCheckout || !looseCartState?.state_name) return;
+    if (looseCartState.state_id && String(epcDeliveryStateId) !== String(looseCartState.state_id)) {
+      setEpcDeliveryStateId(String(looseCartState.state_id));
+    }
+    setDeliveryAddress((prev) => {
+      if ((prev.state_name || "").trim().toLowerCase() === looseCartState.state_name.trim().toLowerCase()) {
+        return prev;
+      }
+      return {
+        ...prev,
+        state_name: looseCartState.state_name,
+        district_name: "",
+        pincode: "",
+      };
+    });
+  }, [isLooseCheckout, looseCartState?.state_id, looseCartState?.state_name]);
+
+  // Load all districts belonging to the loose add-to-cart state
+  useEffect(() => {
+    if (!isLooseCheckout) {
+      setLooseStateDistricts([]);
+      return;
+    }
+    const stateParam = activeLooseStateId || activeLooseStateName;
+    if (!stateParam) {
+      setLooseStateDistricts([]);
+      return;
+    }
+    let cancelled = false;
+    setLooseDistrictsLoading(true);
+    axios
+      .get(`${API_URL}/india/v1/geo/districts`, {
+        params: { state_id: stateParam, scope: "all" },
+        withCredentials: true,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res.data?.districts)
+          ? res.data.districts
+          : Array.isArray(res.data?.data)
+            ? res.data.data
+            : [];
+        setLooseStateDistricts(list);
+      })
+      .catch(() => {
+        if (!cancelled) setLooseStateDistricts([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLooseDistrictsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isLooseCheckout, activeLooseStateId, activeLooseStateName]);
+
+  const selectedLooseDistrictObj = useMemo(() => {
+    if (!isLooseCheckout || looseStateDistricts.length === 0) return null;
+    const curDist = (deliveryAddress.district_name || "").trim().toLowerCase();
+    if (!curDist) return null;
+    return looseStateDistricts.find((d) => (d.name || "").trim().toLowerCase() === curDist) || null;
+  }, [isLooseCheckout, looseStateDistricts, deliveryAddress.district_name]);
+
+  // Ensure initial/draft district belongs to the loose add-to-cart state
+  useEffect(() => {
+    if (!isLooseCheckout || looseDistrictsLoading || looseStateDistricts.length === 0) return;
+    const curDist = (deliveryAddress.district_name || "").trim().toLowerCase();
+    const matchesCur = curDist && looseStateDistricts.some((d) => (d.name || "").trim().toLowerCase() === curDist);
+    if (matchesCur) return;
+    const navDist = (selectedDistrict?.name || "").trim().toLowerCase();
+    const matchedNav = navDist && looseStateDistricts.find((d) => (d.name || "").trim().toLowerCase() === navDist);
+    if (matchedNav) {
+      setDeliveryAddress((prev) => ({
+        ...prev,
+        district_name: matchedNav.name,
+      }));
+    } else if (curDist) {
+      setDeliveryAddress((prev) => ({ ...prev, district_name: "", pincode: "" }));
+    }
+  }, [isLooseCheckout, looseDistrictsLoading, looseStateDistricts, selectedDistrict?.name]);
+
+  const stateMatchedEpcWarehouses = useMemo(() => {
+    const nonInactive = (epcProfileWarehouses || []).filter((w) => w && w.status !== "inactive");
+    if (!activeLooseStateId && !activeLooseStateName) return nonInactive;
+    const stLower = activeLooseStateName.toLowerCase();
+    return nonInactive.filter((w) => {
+      const wStId = w.state_id ? String(w.state_id) : "";
+      const wStName = (w.state_name || "").trim().toLowerCase();
+      if (activeLooseStateId && wStId && wStId === String(activeLooseStateId)) return true;
+      if (stLower && wStName && wStName === stLower) return true;
+      return false;
+    });
+  }, [epcProfileWarehouses, activeLooseStateId, activeLooseStateName]);
+
+  useEffect(() => {
+    if (stateMatchedEpcWarehouses.length === 0) {
+      setSelectedEpcWarehouseId("");
+      return;
+    }
+    setSelectedEpcWarehouseId((prev) => {
+      if (prev && stateMatchedEpcWarehouses.some((w) => String(w._id || w.id) === String(prev))) {
+        return prev;
+      }
+      const def = stateMatchedEpcWarehouses.find((w) => w.is_default) || stateMatchedEpcWarehouses[0];
+      return String(def._id || def.id || "");
+    });
+  }, [stateMatchedEpcWarehouses]);
 
   useEffect(() => {
     if (!isLooseCheckout) {
       setLooseEligibility(null);
       return;
     }
-    const stId = epcDeliveryStateId || checkoutStateId || selectedState?.id || selectedState?._id || "";
-    const stName = deliveryAddress?.state_name || selectedState?.name || "";
+    const stId = activeLooseStateId || "";
+    const stName = activeLooseStateName || "";
     setLooseEligLoading(true);
     axios
       .get(`${API_URL}/india/v1/shop/delivery-eligibility/loose`, {
@@ -669,10 +852,7 @@ export default function CheckOut() {
       .then((res) => {
         const d = res.data?.data || null;
         setLooseEligibility(d);
-        if (d?.locked_warehouse?._id || d?.locked_warehouse?.id) {
-          setSelectedWarehouseId(String(d.locked_warehouse._id || d.locked_warehouse.id));
-        }
-        if (d?.active_gst_state?.state_name && !deliveryAddress.state_name) {
+        if (d?.active_gst_state?.state_name && !deliveryAddress.state_name && !looseCartState?.state_name) {
           setDeliveryAddress((prev) => ({
             ...prev,
             state_name: d.active_gst_state.state_name,
@@ -681,7 +861,7 @@ export default function CheckOut() {
       })
       .catch(() => setLooseEligibility(null))
       .finally(() => setLooseEligLoading(false));
-  }, [isLooseCheckout, epcDeliveryStateId, checkoutStateId, deliveryAddress.state_name, selectedState?.id, selectedState?._id, selectedState?.name]);
+  }, [isLooseCheckout, activeLooseStateId, activeLooseStateName]);
 
   const handleDistrictPincodesLoaded = useMemo(
     () => (meta) => {
@@ -1468,6 +1648,11 @@ export default function CheckOut() {
       return;
     }
 
+    if (isLooseCheckout && looseStateDistricts.length > 0 && !deliveryAddress.district_name?.trim()) {
+      failSubmit(`Please select a delivery district in ${activeLooseStateName || "your state"}.`);
+      return;
+    }
+
     if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
       failSubmit(pincodeValidationError || t("co_err_valid_pin"));
       return;
@@ -1501,6 +1686,18 @@ export default function CheckOut() {
     // Capacity Guard Validation
     if (fulfillmentMode === "epc_warehouse" && capacityResult && capacityResult.allowed === false) {
       failSubmit(t("co_err_wh_capacity"));
+      return;
+    }
+
+    if (hasMixedCheckoutTypes) {
+      failSubmit("Loose Order, Bulk Order, and Trial Kit orders cannot be checked out together. Please keep only one order type in your cart.");
+      return;
+    }
+
+    if (isLooseCheckout && stateMatchedEpcWarehouses.length === 0) {
+      failSubmit(
+        `No EPC warehouse found in your Profile for ${activeLooseStateName || "selected state"}. Please add a warehouse in your EPC Profile before placing a loose quantity order.`
+      );
       return;
     }
 
@@ -1588,11 +1785,31 @@ export default function CheckOut() {
         return;
       }
 
+      if (hasMixedCheckoutTypes) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message: "Loose Order, Bulk Order, and Trial Kit orders cannot be checked out together. Please keep only one order type in your cart.",
+          })
+        );
+        return;
+      }
+
       if (isLooseCheckout && looseEligibility && !looseEligibility.is_requested_state_allowed) {
         dispatch(
           setAlert({
             type: "error",
-            message: `Loose Quantity orders are locked to your verified GST state(s). Onboard "${deliveryAddress.state_name || selectedState?.name || "this state"}" + GSTIN in your EPC Profile first.`,
+            message: `Loose Quantity orders are available for your registered GST state(s). Onboard "${deliveryAddress.state_name || selectedState?.name || "this state"}" + GSTIN in your EPC Profile first.`,
+          })
+        );
+        return;
+      }
+
+      if (isLooseCheckout && stateMatchedEpcWarehouses.length === 0) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message: `No EPC warehouse found in your Profile for ${activeLooseStateName || "selected state"}. Please add a warehouse in your EPC Profile first.`,
           })
         );
         return;
@@ -1604,9 +1821,15 @@ export default function CheckOut() {
         address_line: deliveryAddress.line.trim(),
         pincode: deliveryAddress.pincode.trim(),
         district_name: deliveryAddress.district_name?.trim() || districtPincodeMeta.district?.name || selectedDistrict?.name || "",
-        district_id: districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null,
-        state_name: deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || "",
-        state_id: epcDeliveryStateId || districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null,
+        district_id: (isLooseCheckout && (selectedLooseDistrictObj?._id || selectedLooseDistrictObj?.id))
+          ? (selectedLooseDistrictObj._id || selectedLooseDistrictObj.id)
+          : (districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null),
+        state_name: isLooseCheckout
+          ? (activeLooseStateName || deliveryAddress.state_name?.trim() || "")
+          : (deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || ""),
+        state_id: isLooseCheckout
+          ? (activeLooseStateId || districtPincodeMeta.district?.state_id || null)
+          : (epcDeliveryStateId || districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null),
         contact_name: deliveryAddress.contact_name?.trim() || user?.name || "EPC Contractor",
         contact_phone: deliveryAddress.contact_phone?.trim() || user?.whatsapp || user?.mobile || "",
       };
@@ -1615,7 +1838,15 @@ export default function CheckOut() {
       formData.append("items", JSON.stringify(itemsPayload));
       formData.append("delivery_address", JSON.stringify(addressData));
       formData.append("fulfillment_mode", fulfillmentMode);
-      if (selectedWarehouseId) {
+      if (isLooseCheckout) {
+        const chosenEpcWh =
+          stateMatchedEpcWarehouses.find((w) => String(w._id || w.id) === String(selectedEpcWarehouseId)) ||
+          stateMatchedEpcWarehouses[0];
+        if (chosenEpcWh) {
+          formData.append("epc_warehouse_id", String(chosenEpcWh._id || chosenEpcWh.id));
+          formData.append("epc_warehouse_name", chosenEpcWh.warehouse_name || "");
+        }
+      } else if (selectedWarehouseId) {
         formData.append("warehouse_id", selectedWarehouseId);
         const matchedWh = servingWarehouses.find((w) => String(w._id || w.id || w.warehouse_code) === String(selectedWarehouseId));
         if (matchedWh?.warehouse_code) formData.append("warehouse_code", matchedWh.warehouse_code);
@@ -2332,29 +2563,93 @@ export default function CheckOut() {
                       <label className="block text-xs font-black uppercase tracking-wider text-text-secondary">
                         {t("co_select_fulfillment")} <span className="text-red-500">*</span>
                       </label>
-                      {/* Plan B v2: Loose Qty GST-State Locked Warehouse vs Multi-Warehouse Read-Only */}
-                      {isLooseCheckout && looseEligibility ? (
-                        <div className={`p-3.5 rounded-xl border space-y-2 ${looseEligibility.is_requested_state_allowed ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800" : "bg-rose-50/80 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800"}`}>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="text-xs">
-                              <span className="font-black text-text-primary flex items-center gap-1.5">
-                                🔒 {looseEligibility.is_requested_state_allowed ? "Loose Order Warehouse Locked to Verified GST State" : "GST State Onboarding Required for Loose Order"}
-                              </span>
-                              <span className="text-[11px] text-text-secondary block mt-0.5">
-                                {looseEligibility.locked_warehouse
-                                  ? `Locked Fulfillment Warehouse: ${looseEligibility.locked_warehouse.warehouse_name} (${looseEligibility.locked_warehouse.warehouse_code}) — ${looseEligibility.active_gst_state?.state_name || ""}`
-                                  : looseEligibility.registered_gst_states?.length > 0
-                                    ? `Your registered GST states: ${looseEligibility.registered_gst_states.map((s) => s.state_name).join(", ")}`
-                                    : "No verified GST state found on your profile."}
-                              </span>
+                      {/* Loose Qty Order: Show EPC's Own Profile Warehouse Card (no company warehouse lock) */}
+                      {isLooseCheckout ? (
+                        <div className="space-y-2.5">
+                          {epcWarehousesLoading ? (
+                            <div className="p-3.5 rounded-xl border border-border bg-surface-hover/50 text-xs text-text-secondary font-semibold">
+                              Loading warehouses from your EPC profile...
                             </div>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-900 text-white">
-                              Warehouse Locked
-                            </span>
-                          </div>
-                          {!looseEligibility.is_requested_state_allowed && (
-                            <div className="text-[11px] text-rose-700 dark:text-rose-300 font-bold flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-rose-200 dark:border-rose-800">
-                              <span>Onboard & verify GSTIN for this state in your Profile to unlock loose checkout.</span>
+                          ) : stateMatchedEpcWarehouses.length > 0 ? (() => {
+                            const activeEpcWh =
+                              stateMatchedEpcWarehouses.find((w) => String(w._id || w.id) === String(selectedEpcWarehouseId)) ||
+                              stateMatchedEpcWarehouses[0];
+                            return (
+                              <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-2">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                  <div className="text-xs">
+                                    <span className="font-bold text-blue-900 dark:text-blue-200 block">
+                                      {t("co_wh_profile_title")}
+                                    </span>
+                                    <span className="text-[11px] text-blue-700 dark:text-blue-300 block mt-0.5">
+                                      {activeEpcWh.warehouse_name}
+                                      {activeEpcWh.city ? ` • ${activeEpcWh.city}` : ""}
+                                      {activeEpcWh.pincode ? ` - ${activeEpcWh.pincode}` : ""}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="px-2.5 py-1 rounded-lg bg-blue-100 dark:bg-blue-900/50 text-blue-900 dark:text-blue-200 text-xs font-bold">
+                                      {activeEpcWh.state_name || activeLooseStateName || "Profile"}
+                                    </span>
+                                    {activeEpcWh.status === "pending_approval" && (
+                                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                        Pending Approval
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {stateMatchedEpcWarehouses.length > 1 && (
+                                  <div className="pt-1">
+                                    <select
+                                      value={selectedEpcWarehouseId}
+                                      onChange={(e) => setSelectedEpcWarehouseId(e.target.value)}
+                                      className="w-full px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-surface text-xs font-semibold text-text-primary"
+                                    >
+                                      {stateMatchedEpcWarehouses.map((w) => (
+                                        <option key={w._id || w.id} value={w._id || w.id}>
+                                          {w.warehouse_name} ({w.city}{w.pincode ? ` - ${w.pincode}` : ""}) {w.is_default ? "★ Default" : ""}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
+
+                                <div className="text-[11px] text-blue-800 dark:text-blue-200 pt-1.5 border-t border-blue-200/60 dark:border-blue-800/60 flex flex-wrap gap-x-3 gap-y-0.5">
+                                  {activeEpcWh.contact_person && (
+                                    <span><strong>{t("co_wh_manager")}</strong> {activeEpcWh.contact_person}</span>
+                                  )}
+                                  {activeEpcWh.mobile && <span>• {activeEpcWh.mobile}</span>}
+                                  {activeEpcWh.gstin && <span>• GSTIN: {activeEpcWh.gstin}</span>}
+                                  {activeEpcWh.full_address && <span className="w-full opacity-90">{activeEpcWh.full_address}</span>}
+                                </div>
+                              </div>
+                            );
+                          })() : (
+                            <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-xs">
+                                  <span className="font-black text-amber-900 dark:text-amber-200 block">
+                                    No Warehouse Added in Your EPC Profile{activeLooseStateName ? ` (${activeLooseStateName})` : ""}
+                                  </span>
+                                  <span className="text-[11px] text-amber-800 dark:text-amber-300 block mt-0.5">
+                                    Loose quantity procurement uses your EPC profile warehouse for own-state delivery. Please add a warehouse in your profile first.
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => navigate("/profile?tab=epc_warehouses")}
+                                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black cursor-pointer shrink-0"
+                                >
+                                  Add Warehouse in Profile →
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {looseEligibility && !looseEligibility.is_requested_state_allowed && (
+                            <div className="p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-300 font-bold flex flex-wrap items-center justify-between gap-2">
+                              <span>Own-state GST verification is required for {activeLooseStateName || "this state"} loose orders.</span>
                               <button
                                 type="button"
                                 onClick={() => navigate("/profile")}
@@ -2494,58 +2789,20 @@ export default function CheckOut() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          {t("co_delivery_pin_label")} <span className="text-red-500">*</span>
+                          {t("co_state_label")}
                         </label>
-                        <DistrictPincodeSelect
-                          value={deliveryAddress.pincode}
-                          onChange={(pin) => setDeliveryAddress((prev) => ({ ...prev, pincode: pin }))}
-                          districtId={checkoutDistrictId}
-                          districtName={deliveryAddress.district_name || selectedDistrict?.name || ""}
-                          stateId={checkoutStateId}
-                          stateName={deliveryAddress.state_name || selectedState?.name || ""}
-                          warehouseId={lockedLooseWarehouseId}
-                          orderType={isLooseCheckout ? "loose" : null}
-                          onPincodesLoaded={handleDistrictPincodesLoaded}
-                          error={pincodeValidationError}
-                          required
-                        />
-                        {pincodeValidationError && (
-                          <p className="text-[11px] font-bold text-red-600 mt-1">{pincodeValidationError}</p>
-                        )}
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          {t("co_district_city_label")}
-                        </label>
-                        <CustomInput
-                          placeholder="e.g. Ahmedabad"
-                          value={deliveryAddress.district_name}
-                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, district_name: e.target.value }))}
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          {t("co_state_label")} {isLooseCheckout ? "🔒" : ""}
-                        </label>
-                        {isLooseCheckout && looseEligibility?.registered_gst_states?.length > 0 ? (
+                        {isLooseCheckout && activeLooseStateName ? (
                           <select
-                            value={deliveryAddress.state_name || looseEligibility.active_gst_state?.state_name || ""}
-                            onChange={(e) => {
-                              const picked = looseEligibility.registered_gst_states.find(
-                                (s) => s.state_name === e.target.value
-                              );
-                              if (picked?.state_id) setEpcDeliveryStateId(String(picked.state_id));
-                              setDeliveryAddress((prev) => ({ ...prev, state_name: e.target.value, pincode: "" }));
-                            }}
-                            className="w-full px-3 py-2.5 rounded-xl border border-border bg-surface text-text-primary text-xs font-bold outline-none focus:border-primary"
+                            value={activeLooseStateName}
+                            onChange={() => {}}
+                            className="w-full px-3 py-2.5 rounded-xl border border-border bg-surface-hover/60 text-text-primary text-xs font-bold outline-none cursor-not-allowed"
+                            disabled
+                            title="Loose order delivery is restricted to the state selected when adding to cart."
                           >
-                            {looseEligibility.registered_gst_states.map((s) => (
-                              <option key={s.state_id || s.state_name} value={s.state_name}>
-                                {s.state_name} (GST: {s.gstin || "Verified"})
-                              </option>
-                            ))}
+                            <option value={activeLooseStateName}>
+                              {activeLooseStateName}
+                              {looseCartState?.gstin ? ` (GST: ${looseCartState.gstin})` : ""}
+                            </option>
                           </select>
                         ) : (
                           <CustomInput
@@ -2553,6 +2810,70 @@ export default function CheckOut() {
                             value={deliveryAddress.state_name}
                             onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, state_name: e.target.value }))}
                           />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          {t("co_district_city_label")} {isLooseCheckout ? <span className="text-red-500">*</span> : null}
+                        </label>
+                        {isLooseCheckout && (looseDistrictsLoading || looseStateDistricts.length > 0) ? (
+                          <select
+                            value={deliveryAddress.district_name || ""}
+                            onChange={(e) => {
+                              setDeliveryAddress((prev) => ({
+                                ...prev,
+                                district_name: e.target.value,
+                                pincode: "",
+                              }));
+                            }}
+                            disabled={looseDistrictsLoading}
+                            required
+                            className="w-full px-3 py-2.5 rounded-xl border border-border bg-surface text-text-primary text-xs font-bold outline-none focus:border-primary"
+                          >
+                            <option value="">
+                              {looseDistrictsLoading
+                                ? "Loading districts..."
+                                : `Select District in ${activeLooseStateName || "State"}`}
+                            </option>
+                            {looseStateDistricts.map((d) => (
+                              <option key={d._id || d.id || d.name} value={d.name}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <CustomInput
+                            placeholder="e.g. Ahmedabad"
+                            value={deliveryAddress.district_name}
+                            onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, district_name: e.target.value }))}
+                          />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          {t("co_delivery_pin_label")} <span className="text-red-500">*</span>
+                        </label>
+                        <DistrictPincodeSelect
+                          value={deliveryAddress.pincode}
+                          onChange={(pin) => setDeliveryAddress((prev) => ({ ...prev, pincode: pin }))}
+                          districtId={
+                            isLooseCheckout
+                              ? (selectedLooseDistrictObj?._id || selectedLooseDistrictObj?.id || null)
+                              : checkoutDistrictId
+                          }
+                          districtName={deliveryAddress.district_name || selectedDistrict?.name || ""}
+                          stateId={isLooseCheckout ? (activeLooseStateId || null) : checkoutStateId}
+                          stateName={isLooseCheckout ? activeLooseStateName : (deliveryAddress.state_name || selectedState?.name || "")}
+                          warehouseId={isLooseCheckout ? null : (selectedWarehouseId || null)}
+                          orderType={null}
+                          onPincodesLoaded={handleDistrictPincodesLoaded}
+                          error={pincodeValidationError}
+                          required
+                        />
+                        {pincodeValidationError && (
+                          <p className="text-[11px] font-bold text-red-600 mt-1">{pincodeValidationError}</p>
                         )}
                       </div>
                     </div>

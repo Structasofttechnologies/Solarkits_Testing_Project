@@ -237,6 +237,31 @@ const generateCartItemId = (kitId, variantIndex, districtId) => {
 };
 
 // ─────────────────────────────────────────────────────────────────
+export const getCartItemOrderType = (item) => {
+  if (!item) return "loose_order";
+  if (item.is_trial_kit || item.isTrialKit || item.order_type === "trial_order") return "trial_order";
+  if (item.order_type === "po_order" || item.order_type === "po" || item.order_type === "bulk_po") return "po_order";
+  return "loose_order";
+};
+
+const ORDER_TYPE_LABELS = {
+  loose_order: "Loose Order",
+  po_order: "Bulk Order",
+  trial_order: "Trial Kit Order",
+};
+
+export const getCartConflictMessage = (cartItems = [], incomingItemOrType = "loose_order") => {
+  if (!Array.isArray(cartItems) || cartItems.length === 0) return null;
+  const incomingType = typeof incomingItemOrType === "string"
+    ? getCartItemOrderType({ order_type: incomingItemOrType })
+    : getCartItemOrderType(incomingItemOrType);
+  const existingTypes = Array.from(new Set(cartItems.map(getCartItemOrderType)));
+  if (existingTypes.length === 1 && existingTypes[0] === incomingType) return null;
+  const existingLabel = existingTypes.map((typeKey) => ORDER_TYPE_LABELS[typeKey] || typeKey).join(" & ");
+  const incomingLabel = ORDER_TYPE_LABELS[incomingType] || incomingType;
+  return `Your cart already contains ${existingLabel} item(s). ${existingLabel} and ${incomingLabel} cannot be placed together in the same cart — please complete or clear your current cart first.`;
+};
+
 // Slice
 // ─────────────────────────────────────────────────────────────────
 const slice = createSlice({
@@ -315,6 +340,31 @@ const slice = createSlice({
     // ── Regular Cart ────────────────────────────────────────────
     addToCart: (state, action) => {
       const payload = action.payload;
+      const incomingConflict = getCartConflictMessage(state.cart, payload);
+      if (incomingConflict) {
+        state.alert = { status: "error", message: incomingConflict, undoItem: null };
+        return;
+      }
+
+      const incomingStateId = payload?.state_id || payload?.stateId || state.selectedState?.id || state.selectedState?._id || state.selectedDistrict?.state_id || state.selectedDistrict?.parent_id || null;
+      const incomingStateName = payload?.state_name || payload?.stateName || payload?.delivery_state || state.selectedState?.name || state.selectedDistrict?.state_name || null;
+      const incomingDistrictId = payload?.districtId || payload?.district_id || state.selectedDistrict?.id || state.selectedDistrict?._id || null;
+      const incomingDistrictName = payload?.districtName || payload?.district_name || state.selectedDistrict?.name || null;
+
+      // For loose orders, enforce single add-to-cart state per cart
+      const incomingType = getCartItemOrderType(payload);
+      if (incomingType === "loose_order" && incomingStateName && state.cart.length > 0) {
+        const existingStateItem = state.cart.find((c) => getCartItemOrderType(c) === "loose_order" && (c.state_name || c.stateName || c.delivery_state));
+        const existingStateName = existingStateItem?.state_name || existingStateItem?.stateName || existingStateItem?.delivery_state || null;
+        if (existingStateName && existingStateName.trim().toLowerCase() !== incomingStateName.trim().toLowerCase()) {
+          state.alert = {
+            status: "error",
+            message: `Your loose cart already contains item(s) added from ${existingStateName}. Complete or clear that cart before adding loose items from ${incomingStateName}.`,
+            undoItem: null,
+          };
+          return;
+        }
+      }
 
       // Handle direct catalogue items (e.g. EPC product catalogue)
       if (payload && (payload.is_catalogue_item || payload.listing_id || payload.item_type === 'product')) {
@@ -378,6 +428,13 @@ const slice = createSlice({
             milestone_group_key: directMilestones?.config_id
               ? `config_${directMilestones.config_id}`
               : `adv_${directMilestones.advance_percentage || 30}_rem_${directMilestones.remaining_percentage || 70}`,
+            districtId: incomingDistrictId,
+            districtName: incomingDistrictName,
+            state_id: incomingStateId,
+            stateId: incomingStateId,
+            state_name: incomingStateName,
+            stateName: incomingStateName,
+            delivery_state: incomingStateName,
             variants: [
               {
                 productTier: payload.sku_code || payload.productTier || 'Standard Tier-1',
@@ -452,7 +509,7 @@ const slice = createSlice({
         const deliveryCost = Number(payload?.delivery_cost || 0);
         const deliveryPincode = payload?.delivery_pincode || null;
         const deliveryDistrict = payload?.delivery_district || districtName;
-        const deliveryState = payload?.delivery_state || null;
+        const deliveryState = payload?.delivery_state || incomingStateName || null;
         const deliveryEstimatedDays = payload?.delivery_estimated_days || null;
 
         const cartItemId = isTrialKit
@@ -536,6 +593,10 @@ const slice = createSlice({
           availableStock: liveAvailable,
           districtId,
           districtName,
+          state_id: incomingStateId,
+          stateId: incomingStateId,
+          state_name: incomingStateName || deliveryState,
+          stateName: incomingStateName || deliveryState,
           payment_milestones: kitMilestoneData,
           milestone_group_key: milestoneGroupKey,
         };
@@ -925,7 +986,25 @@ const slice = createSlice({
 
     addCustomKitToCart: (state, action) => {
       const customKit = action.payload;
-      state.cart.push(customKit);
+      const customConflict = getCartConflictMessage(state.cart, customKit);
+      if (customConflict) {
+        state.alert = { status: "error", message: customConflict, undoItem: null };
+        return;
+      }
+      const customStateId = customKit?.state_id || customKit?.stateId || state.selectedState?.id || state.selectedState?._id || state.selectedDistrict?.state_id || state.selectedDistrict?.parent_id || null;
+      const customStateName = customKit?.state_name || customKit?.stateName || customKit?.delivery_state || state.selectedState?.name || state.selectedDistrict?.state_name || null;
+      const customDistId = customKit?.districtId || state.selectedDistrict?.id || state.selectedDistrict?._id || null;
+      const customDistName = customKit?.districtName || state.selectedDistrict?.name || null;
+      state.cart.push({
+        ...customKit,
+        districtId: customDistId,
+        districtName: customDistName,
+        state_id: customStateId,
+        stateId: customStateId,
+        state_name: customStateName,
+        stateName: customStateName,
+        delivery_state: customStateName,
+      });
       state.alert = {
         status: "success",
         message: `${customKit.kitName} added to cart.`,

@@ -10,4 +10,5 @@ module.exports = {
   SeoPageSpeed: require('./SeoPageSpeed.model'),
   SeoStateAnalytics: require('./SeoStateAnalytics.model'),
   SeoBlogPost: require('./SeoBlogPost.model'),
+  SeoBlogCategory: require('./SeoBlogCategory.model'),
 };

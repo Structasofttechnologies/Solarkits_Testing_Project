@@ -13,7 +13,7 @@ import {
 import { FaGem, FaSolarPanel } from "react-icons/fa";
 import { useSelector, useDispatch } from "react-redux";
 import { setAlert } from "@/features/alert.slice";
-import { selectCartGroupedByMilestones } from "@/features/slice";
+import { selectCartGroupedByMilestones, getCartItemOrderType } from "@/features/slice";
 import { hasPermission } from "@/utils/permissions";
 import SelectedKitCard from "@/Pages/dashboard/components/SelectedKitCard";
 import KitCard from "@/Pages/dashboard/components/KitCard";
@@ -169,6 +169,10 @@ export default function PreConfiguredKitOrderCart() {
     // Grouped milestone policies
     const milestoneGroups = useSelector(selectCartGroupedByMilestones);
     const hasMultipleMilestones = milestoneGroups.length > 1;
+    const hasMixedOrderTypes = useMemo(
+        () => Array.from(new Set((cart || []).map(getCartItemOrderType))).length > 1,
+        [cart]
+    );
     const [pendingTargetGroupKey, setPendingTargetGroupKey] = useState(null);
 
     // GST State Verification
@@ -188,6 +192,13 @@ export default function PreConfiguredKitOrderCart() {
             dispatch(setAlert({
                 type: 'error',
                 message: t("pkc_err_no_checkout_perm")
+            }));
+            return;
+        }
+        if (hasMixedOrderTypes) {
+            dispatch(setAlert({
+                type: 'error',
+                message: "Loose Order, Bulk Order, and Trial Kit orders cannot be checked out together. Please keep only one order type in your cart before proceeding.",
             }));
             return;
         }
@@ -903,6 +914,23 @@ export default function PreConfiguredKitOrderCart() {
                                 </div>
                             )}
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Mixed Order-Type Conflict Warning */}
+            {hasMixedOrderTypes && (
+                <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-rose-500/10 border-2 border-rose-500/40 flex items-start gap-4 shadow-xs">
+                    <div className="p-2.5 rounded-xl bg-rose-600 text-white shrink-0 mt-0.5 shadow-xs">
+                        <FiLock size={20} />
+                    </div>
+                    <div className="flex-1">
+                        <h4 className="font-black text-sm sm:text-base text-rose-700 dark:text-rose-300">
+                            Separate Checkout Required for Different Order Types
+                        </h4>
+                        <p className="text-xs sm:text-sm text-rose-700/90 dark:text-rose-200 mt-1 leading-relaxed">
+                            Loose Order, Bulk Order, and Trial Kit items cannot be checked out together in a single order. Please remove conflicting items so only one order type remains in your cart.
+                        </p>
                     </div>
                 </div>
             )}

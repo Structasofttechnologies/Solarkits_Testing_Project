@@ -48,7 +48,12 @@ const list_po_orders = async (req, res) => {
     const skip = (Number(page) - 1) * Number(limit);
     const [orders, total] = await Promise.all([
       FpoOrder.find(query)
-        .populate('franchisee_id', 'business_name mobile email contact_person')
+        .populate('franchisee_id', 'business_name mobile email contact_person state_name district_name')
+        .populate('epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name address pincode')
+        .populate('on_behalf_of_epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name')
+        .populate('po_origin.epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name')
+        .populate('state_id', 'name')
+        .populate('district_id', 'name')
         .populate('plan_id', 'name territory_level')
         .sort({ created_at: -1 })
         .skip(skip)
@@ -282,7 +287,12 @@ const get_po_order = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ status: 'error', message: 'Invalid PO id' });
 
     const order = await FpoOrder.findOne({ _id: id, deleted_at: null })
-      .populate('franchisee_id', 'business_name mobile email address contact_person')
+      .populate('franchisee_id', 'business_name mobile email address contact_person state_name district_name')
+      .populate('epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name address pincode')
+      .populate('on_behalf_of_epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name')
+      .populate('po_origin.epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name')
+      .populate('state_id', 'name')
+      .populate('district_id', 'name')
       .populate('plan_id', 'name territory_level')
       .lean();
 

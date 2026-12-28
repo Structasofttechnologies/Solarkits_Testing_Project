@@ -138,6 +138,31 @@ export const getSeoPageSpeed = async (params = {}) => {
 };
 
 // SEO Blogs
+export const getSeoBlogCategories = async () => {
+  const res = await axios.get(seoUrl("/blogs/categories"), config());
+  return res.data;
+};
+
+export const createSeoBlogCategory = async (payload) => {
+  const res = await axios.post(seoUrl("/blogs/categories"), payload, config());
+  return res.data;
+};
+
+export const updateSeoBlogCategory = async (id, payload) => {
+  const res = await axios.put(seoUrl(`/blogs/categories/${id}`), payload, config());
+  return res.data;
+};
+
+export const reorderSeoBlogCategories = async (orderedIds) => {
+  const res = await axios.put(seoUrl("/blogs/categories/reorder"), { orderedIds }, config());
+  return res.data;
+};
+
+export const deleteSeoBlogCategory = async (id) => {
+  const res = await axios.delete(seoUrl(`/blogs/categories/${id}`), config());
+  return res.data;
+};
+
 export const getSeoBlogs = async (params = {}) => {
   const res = await axios.get(seoUrl("/blogs"), { ...config(), params });
   return res.data;

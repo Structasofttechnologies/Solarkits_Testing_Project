@@ -216,7 +216,25 @@ function renderFooter() {
   </footer>`;
 }
 
-function renderBlogIndexHtml({ items = [], categories = [], activeCategory = '', search = '', pagination = {} }) {
+const CATEGORY_COLOR_MAP = {
+  blue: { bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe', activeBg: '#253880' },
+  rose: { bg: '#fff1f2', text: '#be123c', border: '#fecdd3', activeBg: '#be123c' },
+  amber: { bg: '#fffbeb', text: '#b45309', border: '#fde68a', activeBg: '#b45309' },
+  orange: { bg: '#fff7ed', text: '#c2410c', border: '#fed7aa', activeBg: '#c2410c' },
+  emerald: { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0', activeBg: '#047857' },
+  violet: { bg: '#f5f3ff', text: '#6d28d9', border: '#ddd6fe', activeBg: '#6d28d9' },
+  cyan: { bg: '#ecfeff', text: '#0e7490', border: '#a5f3fc', activeBg: '#0e7490' },
+  slate: { bg: '#f1f5f9', text: '#334155', border: '#cbd5e1', activeBg: '#334155' },
+};
+
+function getCategoryStyle(categoryMeta = {}, catName = '') {
+  const meta = categoryMeta[catName] || {};
+  const cKey = String(meta.color || 'blue').toLowerCase();
+  const palette = CATEGORY_COLOR_MAP[cKey] || CATEGORY_COLOR_MAP.blue;
+  return { palette, badgeLabel: meta.badgeLabel || '' };
+}
+
+function renderBlogIndexHtml({ items = [], categories = [], categoryMeta = {}, activeCategory = '', search = '', pagination = {} }) {
   const title = activeCategory
     ? `${activeCategory} — SolarKits Blog & EPC Guides`
     : 'SolarKits Blog — Solar EPC Guides, PM Surya Ghar & Kit Insights';
@@ -254,7 +272,10 @@ function renderBlogIndexHtml({ items = [], categories = [], activeCategory = '',
             <a href="/blog/${esc(post.slug)}" aria-label="${esc(post.title)}">${img}</a>
             <div style="padding:14px 16px;flex:1;display:flex;flex-direction:column;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:0.74rem;color:#64748b;">
-                <span class="sk-chip">${esc(post.category || 'Solar Guides')}</span>
+                ${(() => {
+                  const { palette, badgeLabel } = getCategoryStyle(categoryMeta, post.category || 'Solar Guides');
+                  return `<span class="sk-chip" style="background:${palette.bg};color:${palette.text};border-color:${palette.border};">${esc(post.category || 'Solar Guides')}${badgeLabel ? ` • ${esc(badgeLabel)}` : ''}</span>`;
+                })()}
                 <span>${fmtDate(post.publishedAt)} • ${Number(post.readTimeMinutes || 1)}m read</span>
               </div>
               <h2 class="sk-line-2" style="font-size:1.02rem;line-height:1.35;margin:0 0 6px;color:#0f172a;">
@@ -275,7 +296,11 @@ function renderBlogIndexHtml({ items = [], categories = [], activeCategory = '',
     `<a href="/blog" class="sk-chip" style="${!activeCategory ? 'background:#253880;color:#fff;border-color:#253880;' : ''}">All Articles</a>`,
     ...categories.map((cat) => {
       const isAct = activeCategory === cat;
-      return `<a href="/blog?category=${encodeURIComponent(cat)}" class="sk-chip" style="${isAct ? 'background:#253880;color:#fff;border-color:#253880;' : ''}">${esc(cat)}</a>`;
+      const { palette, badgeLabel } = getCategoryStyle(categoryMeta, cat);
+      const chipStyle = isAct
+        ? `background:${palette.activeBg};color:#fff;border-color:${palette.activeBg};`
+        : `background:${palette.bg};color:${palette.text};border-color:${palette.border};`;
+      return `<a href="/blog?category=${encodeURIComponent(cat)}" class="sk-chip" style="${chipStyle}">${esc(cat)}${badgeLabel ? ` <span style="font-size:0.68rem;opacity:0.9;">(${esc(badgeLabel)})</span>` : ''}</a>`;
     }),
   ].join('');
 

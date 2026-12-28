@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import axios from "axios";
 import { useSelector, useDispatch } from "react-redux";
 import { setAlert } from "../../features/alert.slice";
-import { addToCart, syncCartWithBackend, getAvailableKitData, fetchShopHierarchy } from "../../features/slice";
+import { addToCart, syncCartWithBackend, getAvailableKitData, fetchShopHierarchy, getCartConflictMessage } from "../../features/slice";
 import { hasPermission } from "@/utils/permissions";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import Dropdown from "@/Components/Dropdown";
@@ -77,6 +77,7 @@ export default function SolarBosKit() {
   const selectedDistrict = useSelector((state) => state.slice?.selectedDistrict);
   const rawKits = useSelector((state) => state.slice?.availableKits);
   const shopHierarchy = useSelector((state) => state.slice?.shopHierarchy || []);
+  const cart = useSelector((state) => state.slice?.cart || []);
 
   // Tab mode: 'preconfigured' | 'customize'
   const [activeTab, setActiveTab] = useState("preconfigured");
@@ -640,6 +641,12 @@ export default function SolarBosKit() {
       return;
     }
 
+    const conflictMsg = getCartConflictMessage(cart, "loose_order");
+    if (conflictMsg) {
+      dispatch(setAlert({ type: 'error', message: conflictMsg }));
+      return;
+    }
+
     const districtId = selectedDistrict?.id || selectedDistrict?._id || "dist_default";
     const districtName = selectedDistrict?.name || "Pan India Supply";
 
@@ -760,6 +767,12 @@ export default function SolarBosKit() {
 
     if (selectedCustomItems.length === 0) {
       dispatch(setAlert({ type: "warning", message: "Please select at least 1 component to add to cart!" }));
+      return;
+    }
+
+    const conflictMsg = getCartConflictMessage(cart, "loose_order");
+    if (conflictMsg) {
+      dispatch(setAlert({ type: 'error', message: conflictMsg }));
       return;
     }
 

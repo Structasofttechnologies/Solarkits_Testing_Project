@@ -1375,11 +1375,28 @@ export default function ProjectOrderStatus() {
                       <div className="p-6 border-b border-border bg-surface">
                         <div className="relative max-w-5xl mx-auto">
                           {(() => {
+                            const tlMilestones = order.payment_milestones?.milestones || [];
+                            const tlM2 = tlMilestones.find(m => m.milestone_number === 2);
+                            const tlHasMilestones = Boolean(tlMilestones.length > 1 || (order.payment_milestones?.remaining_amount > 0 && order.payment_milestones?.advance_amount > 0));
+                            const tlM2Cleared = tlHasMilestones
+                              ? Boolean((tlM2?.payment_status === "verified" || tlM2?.payment_status === "approved") || (order.payment_milestones?.milestone_verification_status === "fully_paid" && tlM2?.payment_status !== "unpaid" && tlM2?.payment_status !== "pending_verification"))
+                              : (order.payment_status === "captured" || order.payment_status === "paid");
+
                             const STAGE_ORDER = [
                               { key: "confirmed", label: "1. Confirmed", sub: "Payment verified" },
                               { key: "in_production", label: "2. In Production", sub: "In production" },
-                              { key: "vehicle_assigned", label: "3. Fleet Assigned", sub: "Vehicle & Driver" },
-                              { key: "ready_for_dispatch", label: "4. Ready", sub: "Staged at gate" },
+                              { key: "ready_for_dispatch", label: "3. Ready", sub: "Staged at gate" },
+                              {
+                                key: "second_payment",
+                                label: "4. 2nd Payment",
+                                sub: !tlHasMilestones
+                                  ? "Full payment"
+                                  : tlM2Cleared
+                                    ? "Balance verified"
+                                    : tlM2?.payment_status === "pending_verification"
+                                      ? "Verifying payment"
+                                      : "Balance payment",
+                              },
                               { key: "dispatched", label: "5. Dispatched", sub: "Out for delivery" },
                               { key: "in_transit", label: "6. In Transit", sub: "En route" },
                               { key: "reached_destination", label: "7. Arrived", sub: "At site / hub" },
@@ -1392,9 +1409,8 @@ export default function ProjectOrderStatus() {
                             else if (rawStatus === "reached_destination") stageIndex = 6;
                             else if (rawStatus === "in_transit") stageIndex = 5;
                             else if (rawStatus === "dispatched" || Boolean(order.dispatch_tracking?.tracking_number)) stageIndex = 4;
-                            else if (rawStatus === "ready_for_dispatch") stageIndex = 3;
-                            else if (rawStatus === "vehicle_assigned" || Boolean(order.assigned_vehicle?.vehicle_id || order.assigned_vehicle?.vehicle_name)) stageIndex = 2;
-                            else if (rawStatus === "in_production" || rawStatus === "processing") stageIndex = 1;
+                            else if (rawStatus === "ready_for_dispatch") stageIndex = (tlHasMilestones && !tlM2Cleared) ? 3 : 4;
+                            else if (rawStatus === "in_production" || rawStatus === "processing" || rawStatus === "vehicle_assigned" || Boolean(order.assigned_vehicle?.vehicle_id || order.assigned_vehicle?.vehicle_name)) stageIndex = 1;
                             else if (rawStatus === "confirmed" || order.payment_status === "captured" || order.payment_status === "paid") stageIndex = 0;
                             else stageIndex = 0;
 
@@ -1414,7 +1430,7 @@ export default function ProjectOrderStatus() {
                                 }
                               );
 
-                              const fallbackDays = [1, 2, 1, 2, 1, 3, 1, 1][sIdx];
+                              const fallbackDays = [1, 2, 2, 1, 1, 3, 1, 1][sIdx];
                               const stepDays = matchConfig?.tat_days !== undefined && matchConfig?.tat_days !== null && matchConfig?.tat_days !== ""
                                 ? Number(matchConfig.tat_days)
                                 : (matchConfig?.tat_hours ? Math.max(1, Math.round(Number(matchConfig.tat_hours) / 24)) : fallbackDays);
@@ -1463,12 +1479,6 @@ export default function ProjectOrderStatus() {
 
                                 {/* Connecting Progress Track & Steps */}
                                 {(() => {
-                                  const tlMilestones = order.payment_milestones?.milestones || [];
-                                  const tlM2 = tlMilestones.find(m => m.milestone_number === 2);
-                                  const tlHasMilestones = Boolean(tlMilestones.length > 1 || (order.payment_milestones?.remaining_amount > 0 && order.payment_milestones?.advance_amount > 0));
-                                  const tlM2Cleared = tlHasMilestones
-                                    ? Boolean((tlM2?.payment_status === "verified" || tlM2?.payment_status === "approved") || (order.payment_milestones?.milestone_verification_status === "fully_paid" && tlM2?.payment_status !== "unpaid" && tlM2?.payment_status !== "pending_verification"))
-                                    : (order.payment_status === "captured" || order.payment_status === "paid");
                                   const tlRawStatus = String(order.order_status || order.status || "").toLowerCase();
                                   const tlDispatchReady = ["ready_for_dispatch", "dispatched", "in_transit", "reached_destination", "delivered", "completed"].includes(tlRawStatus) || order.follow_up?.status === "details_sent";
                                   const lockFutureStages = tlHasMilestones && !tlM2Cleared;

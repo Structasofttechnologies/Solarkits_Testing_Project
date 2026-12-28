@@ -10,7 +10,7 @@ import { useDispatch, useSelector } from "react-redux";
 import Button from "@/Components/Button";
 import IconButton from "@/Components/IconButton";
 import Dialog from "@/Components/Dialog";
-import { addToCart, decreaseQty, increaseQty, removeFromCart, setShowAuthDialog } from "@/features/slice";
+import { addToCart, decreaseQty, increaseQty, removeFromCart, setShowAuthDialog, getCartItemOrderType, getCartConflictMessage } from "@/features/slice";
 import { setAlert } from "@/features/alert.slice";
 import { hasPermission } from "@/utils/permissions";
 import TrialKitOrderModal from "./TrialKitOrderModal";
@@ -355,25 +355,38 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
   // Cart actions
+  const desiredOrderType = hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order";
+  const isSameModeInCart = Boolean(cartItem && getCartItemOrderType(cartItem) === desiredOrderType);
+
   const proceedAddToCart = useCallback(() => {
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
+      return;
+    }
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
 
     dispatch(addToCart({
       id: kit.id,
       variantIndex: selectedVariant,
       qty: qtyToAdd,
-      order_type: hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order",
+      order_type: desiredOrderType,
       price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
     }));
-  }, [dispatch, kit?.id, selectedVariant, hasOrderQuantities, activeTierType, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+  }, [dispatch, cart, desiredOrderType, kit?.id, selectedVariant, hasOrderQuantities, activeTierType, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
 
   const handleAddToCart = useCallback(() => {
     if (!isAuthenticated) {
       dispatch(setShowAuthDialog(true));
       return;
     }
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
     if (hasOrderQuantities && activeTierType === "po") {
       setShowPoCartPrompt(true);
+      return;
+    }
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
       return;
     }
     if (hasOrderQuantities && activeTierType === "loose" && canShowTrialForLoose) {
@@ -381,7 +394,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       return;
     }
     proceedAddToCart();
-  }, [dispatch, isAuthenticated, hasOrderQuantities, activeTierType, canShowTrialForLoose, proceedAddToCart]);
+  }, [dispatch, isAuthenticated, cart, desiredOrderType, hasOrderQuantities, activeTierType, canShowTrialForLoose, proceedAddToCart]);
 
   const handleDecreaseQty = useCallback(() => {
     if (hasOrderQuantities) {
@@ -1181,7 +1194,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                 </div>
               )}
 
-              {!cartItem ? (
+              {!isSameModeInCart ? (
                 <>
                   <div className="flex flex-wrap gap-2">
                     {currentCategoryQuantities.map((qty) => (
@@ -1218,12 +1231,17 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                         key={qty}
                         type="button"
                         onClick={() => {
+                          const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+                          if (conflictMsg) {
+                            dispatch(setAlert({ type: "error", message: conflictMsg }));
+                            return;
+                          }
                           dispatch(addToCart({
                             id: kit.id,
                             variantIndex: selectedVariant,
                             qty,
                             replace: true,
-                            order_type: activeTierType === "po" ? "po_order" : "loose_order",
+                            order_type: desiredOrderType,
                             price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
                           }));
                           setSelectedOrderQty(qty);

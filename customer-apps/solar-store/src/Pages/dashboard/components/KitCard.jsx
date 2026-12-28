@@ -15,6 +15,8 @@ import {
   removeFromCart,
   setShowAuthDialog,
   selectLiveStock,
+  getCartItemOrderType,
+  getCartConflictMessage,
 } from "@/features/slice";
 import Button from "@/Components/Button";
 import { setAlert } from "@/features/alert.slice";
@@ -425,14 +427,22 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
     };
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
+  const desiredOrderType = hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order";
+  const isSameModeInCart = Boolean(cartItem && getCartItemOrderType(cartItem) === desiredOrderType);
+
   const proceedAddToCart = useCallback(() => {
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
+      return;
+    }
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
     const unitPrice = Number(activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice || 0);
     dispatch(addToCart({
       id: kit.id,
       variantIndex: selectedVariant,
       qty: qtyToAdd,
-      order_type: hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order",
+      order_type: desiredOrderType,
       price_per_kit: unitPrice,
     }));
     trackEvent('add_to_cart', {
@@ -446,7 +456,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
         quantity: qtyToAdd,
       }],
     });
-  }, [dispatch, kit.id, kit._id, kit.kitName, kit.name, kit.title, kit.category, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, activeTierType, formattedPrices?.rawOurPrice]);
+  }, [dispatch, cart, desiredOrderType, kit.id, kit._id, kit.kitName, kit.name, kit.title, kit.category, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, activeTierType, formattedPrices?.rawOurPrice]);
 
 
   const handleAddToCart = useCallback((e) => {
@@ -455,8 +465,13 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       dispatch(setShowAuthDialog(true));
       return;
     }
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
     if (hasOrderQuantities && activeTierType === "po") {
       setShowPoCartPrompt(true);
+      return;
+    }
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
       return;
     }
     if (hasOrderQuantities && activeTierType === "loose" && canShowTrialForLoose) {
@@ -464,7 +479,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       return;
     }
     proceedAddToCart();
-  }, [dispatch, isAuthenticated, hasOrderQuantities, activeTierType, canShowTrialForLoose, proceedAddToCart]);
+  }, [dispatch, isAuthenticated, cart, desiredOrderType, hasOrderQuantities, activeTierType, canShowTrialForLoose, proceedAddToCart]);
 
   const handleDecreaseQty = useCallback((e) => {
     e.stopPropagation();
@@ -1007,7 +1022,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 </div>
               )}
 
-              {!cartItem && (
+              {!isSameModeInCart && (
                 <div data-tour="kit-qty-chips" className="flex flex-wrap gap-1.5 mb-1.5">
                   {currentCategoryQuantities.map((qty) => (
                     <button
@@ -1025,7 +1040,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                   ))}
                 </div>
               )}
-              {!cartItem ? (
+              {!isSameModeInCart ? (
                 <div data-tour="kit-primary-cta">
                   <Button
                     onClick={handleAddToCart}
@@ -1047,12 +1062,17 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+                          if (conflictMsg) {
+                            dispatch(setAlert({ type: "error", message: conflictMsg }));
+                            return;
+                          }
                           dispatch(addToCart({
                             id: kit.id,
                             variantIndex: selectedVariant,
                             qty,
                             replace: true,
-                            order_type: activeTierType === "po" ? "po_order" : "loose_order",
+                            order_type: desiredOrderType,
                             price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
                           }));
                           setSelectedOrderQty(qty);
@@ -1540,7 +1560,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                     </div>
                   )}
 
-                  {!cartItem && (
+                  {!isSameModeInCart && (
                     <div className="flex flex-wrap gap-1.5 mb-1.5">
                       {currentCategoryQuantities.map((qty) => (
                         <button
@@ -1558,7 +1578,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                       ))}
                     </div>
                   )}
-                  {!cartItem ? (
+                  {!isSameModeInCart ? (
                     <Button
                       onClick={handleAddToCart}
                       variant="primary"
@@ -1578,11 +1598,17 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+                              if (conflictMsg) {
+                                dispatch(setAlert({ type: "error", message: conflictMsg }));
+                                return;
+                              }
                               dispatch(addToCart({
                                 id: kit.id,
                                 variantIndex: selectedVariant,
                                 qty,
                                 replace: true,
+                                order_type: desiredOrderType,
                                 price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
                               }));
                               setSelectedOrderQty(qty);

@@ -15,6 +15,11 @@ import {
   FileText,
   Sparkles,
   Link2,
+  FolderPlus,
+  X,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
 } from "lucide-react";
 import {
   getSeoBlogs,
@@ -23,6 +28,11 @@ import {
   updateSeoBlog,
   deleteSeoBlog,
   uploadSeoBlogImage,
+  getSeoBlogCategories,
+  createSeoBlogCategory,
+  updateSeoBlogCategory,
+  reorderSeoBlogCategories,
+  deleteSeoBlogCategory,
 } from "../../api/seoApi";
 
 const SITE_BASE = "https://solarkits.in";
@@ -39,7 +49,7 @@ const resolveAssetUrl = (url = "") => {
   if (!s) return "";
   return s.startsWith("/") ? `${LIVE_BLOG_ORIGIN}${s}` : s;
 };
-const CATEGORIES = [
+const DEFAULT_CATEGORY_NAMES = [
   "Solar Guides",
   "PM Surya Ghar",
   "EPC Procurement",
@@ -47,6 +57,79 @@ const CATEGORIES = [
   "Product Deep Dives",
   "Case Studies",
 ];
+
+const CATEGORY_COLORS = {
+  blue: {
+    label: "Blue",
+    swatch: "bg-blue-600",
+    pill: "bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100",
+    active: "bg-[#263880] text-white border-[#263880]",
+    badge: "bg-blue-600 text-white",
+    count: "bg-blue-200/80 text-blue-900",
+  },
+  rose: {
+    label: "Red (Hot)",
+    swatch: "bg-rose-600",
+    pill: "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100",
+    active: "bg-rose-600 text-white border-rose-600",
+    badge: "bg-rose-600 text-white",
+    count: "bg-rose-200/80 text-rose-900",
+  },
+  amber: {
+    label: "Amber (Imp)",
+    swatch: "bg-amber-500",
+    pill: "bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100",
+    active: "bg-amber-600 text-white border-amber-600",
+    badge: "bg-amber-500 text-white",
+    count: "bg-amber-200/80 text-amber-900",
+  },
+  orange: {
+    label: "Orange",
+    swatch: "bg-orange-500",
+    pill: "bg-orange-50 text-orange-800 border-orange-200 hover:bg-orange-100",
+    active: "bg-orange-600 text-white border-orange-600",
+    badge: "bg-orange-600 text-white",
+    count: "bg-orange-200/80 text-orange-900",
+  },
+  emerald: {
+    label: "Green",
+    swatch: "bg-emerald-600",
+    pill: "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100",
+    active: "bg-emerald-600 text-white border-emerald-600",
+    badge: "bg-emerald-600 text-white",
+    count: "bg-emerald-200/80 text-emerald-900",
+  },
+  violet: {
+    label: "Purple",
+    swatch: "bg-violet-600",
+    pill: "bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100",
+    active: "bg-violet-600 text-white border-violet-600",
+    badge: "bg-violet-600 text-white",
+    count: "bg-violet-200/80 text-violet-900",
+  },
+  cyan: {
+    label: "Teal",
+    swatch: "bg-cyan-600",
+    pill: "bg-cyan-50 text-cyan-800 border-cyan-200 hover:bg-cyan-100",
+    active: "bg-cyan-600 text-white border-cyan-600",
+    badge: "bg-cyan-600 text-white",
+    count: "bg-cyan-200/80 text-cyan-900",
+  },
+  slate: {
+    label: "Slate",
+    swatch: "bg-slate-600",
+    pill: "bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200",
+    active: "bg-slate-700 text-white border-slate-700",
+    badge: "bg-slate-700 text-white",
+    count: "bg-slate-200 text-slate-800",
+  },
+};
+
+const BADGE_PRESETS = ["", "Hot", "Important", "Trending", "New", "Featured"];
+
+function getCategoryTheme(colorKey = "blue") {
+  return CATEGORY_COLORS[String(colorKey || "blue").toLowerCase()] || CATEGORY_COLORS.blue;
+}
 
 function slugify(val = "") {
   return String(val)
@@ -134,6 +217,22 @@ const EMPTY_FORM = {
 
 export default function SeoBlogsManager() {
   const [blogs, setBlogs] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [showAddCategoryBar, setShowAddCategoryBar] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryColor, setNewCategoryColor] = useState("blue");
+  const [newCategoryBadge, setNewCategoryBadge] = useState("");
+  const [reorderMode, setReorderMode] = useState(false);
+  const [reorderDraft, setReorderDraft] = useState([]);
+  const [categorySaving, setCategorySaving] = useState(false);
+  const [categoryFeedback, setCategoryFeedback] = useState(null);
+  const [showEditorNewCategory, setShowEditorNewCategory] = useState(false);
+  const [editorNewCategoryName, setEditorNewCategoryName] = useState("");
+  const [editorNewCategoryColor, setEditorNewCategoryColor] = useState("blue");
+  const [editorNewCategoryBadge, setEditorNewCategoryBadge] = useState("");
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -154,30 +253,198 @@ export default function SeoBlogsManager() {
   const coverInputRef = useRef(null);
   const inlineImgInputRef = useRef(null);
 
+  const loadCategories = useCallback(async () => {
+    setCategoriesLoading(true);
+    try {
+      const res = await getSeoBlogCategories();
+      const list = res?.data?.categories || [];
+      setCategories(Array.isArray(list) ? list : []);
+    } catch (err) {
+      console.error("Failed loading blog categories:", err);
+      setCategories(
+        DEFAULT_CATEGORY_NAMES.map((name) => ({ _id: name, name, isDefault: true, postCount: 0 }))
+      );
+    } finally {
+      setCategoriesLoading(false);
+    }
+  }, []);
+
   const loadBlogs = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getSeoBlogs({ status: statusFilter, search });
+      const res = await getSeoBlogs({ status: statusFilter, category: categoryFilter, search });
       setBlogs(res.data?.items || []);
     } catch (err) {
       console.error("Failed loading blogs:", err);
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, search]);
+  }, [statusFilter, categoryFilter, search]);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
 
   useEffect(() => {
     loadBlogs();
   }, [loadBlogs]);
 
+  const categoryNames = useMemo(() => {
+    const names = categories.map((c) => c.name).filter(Boolean);
+    const base = names.length > 0 ? names : DEFAULT_CATEGORY_NAMES;
+    if (form.category && !base.some((n) => n.toLowerCase() === String(form.category).trim().toLowerCase())) {
+      return [...base, form.category];
+    }
+    return base;
+  }, [categories, form.category]);
+
   const checklist = useMemo(() => analyzeSeoChecklist(form), [form]);
 
-  const openNewEditor = () => {
-    setForm(EMPTY_FORM);
+  const openNewEditor = (presetCategory = null) => {
+    const chosenCat =
+      (typeof presetCategory === "string" && presetCategory.trim()) ||
+      (categoryFilter !== "all" ? categoryFilter : categoryNames[0] || "Solar Guides");
+    setForm({ ...EMPTY_FORM, category: chosenCat });
     setSlugLocked(false);
     setCoverSourceMode("upload");
+    setShowEditorNewCategory(false);
+    setEditorNewCategoryName("");
     setErrorMsg("");
     setMode("editor");
+  };
+
+  const handleCreateCategory = async ({
+    name,
+    color = "blue",
+    badgeLabel = "",
+    selectInFilter = false,
+    selectInEditor = false,
+  }) => {
+    const clean = String(name || "").trim();
+    if (!clean) return;
+    setCategorySaving(true);
+    setCategoryFeedback(null);
+    try {
+      const res = editingCategoryId && selectInFilter
+        ? await updateSeoBlogCategory(editingCategoryId, { name: clean, color, badgeLabel })
+        : await createSeoBlogCategory({ name: clean, color, badgeLabel });
+      const createdCat = res?.data?.category;
+      const alreadyExists = Boolean(res?.data?.alreadyExists);
+      await loadCategories();
+      if (editingCategoryId && selectInFilter) {
+        await loadBlogs();
+      }
+      const finalName = createdCat?.name || clean;
+      if (selectInFilter) {
+        setCategoryFilter(finalName);
+        setEditingCategoryId(null);
+        setNewCategoryName("");
+        setNewCategoryColor("blue");
+        setNewCategoryBadge("");
+        setShowAddCategoryBar(false);
+      }
+      if (selectInEditor) {
+        setForm((prev) => ({ ...prev, category: finalName }));
+        setEditorNewCategoryName("");
+        setEditorNewCategoryColor("blue");
+        setEditorNewCategoryBadge("");
+        setShowEditorNewCategory(false);
+      }
+      setCategoryFeedback({
+        type: "success",
+        text: editingCategoryId && selectInFilter
+          ? `Category "${finalName}" updated successfully!`
+          : alreadyExists
+            ? `"${finalName}" already exists — selected!`
+            : `Category "${finalName}" added successfully!`,
+      });
+    } catch (err) {
+      setCategoryFeedback({
+        type: "error",
+        text: err?.response?.data?.message || "Failed to save category",
+      });
+    } finally {
+      setCategorySaving(false);
+    }
+  };
+
+  const openCategoryFormForAdd = () => {
+    setEditingCategoryId(null);
+    setNewCategoryName("");
+    setNewCategoryColor("blue");
+    setNewCategoryBadge("");
+    setCategoryFeedback(null);
+    setShowAddCategoryBar((v) => !v);
+  };
+
+  const openCategoryFormForEdit = (cat) => {
+    if (!cat?._id) return;
+    setEditingCategoryId(cat._id);
+    setNewCategoryName(cat.name || "");
+    setNewCategoryColor(cat.color || "blue");
+    setNewCategoryBadge(cat.badgeLabel || "");
+    setCategoryFeedback(null);
+    setReorderMode(false);
+    setShowAddCategoryBar(true);
+  };
+
+  const handleToggleReorder = () => {
+    if (!reorderMode) {
+      setReorderDraft([...categories]);
+      setShowAddCategoryBar(false);
+      setCategoryFeedback(null);
+      setReorderMode(true);
+    } else {
+      setReorderMode(false);
+    }
+  };
+
+  const moveReorderItem = (idx, dir) => {
+    setReorderDraft((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const handleSaveCategoryOrder = async () => {
+    const orderedIds = reorderDraft.map((c) => c._id).filter(Boolean);
+    if (orderedIds.length === 0) return;
+    setCategorySaving(true);
+    setCategoryFeedback(null);
+    try {
+      await reorderSeoBlogCategories(orderedIds);
+      await loadCategories();
+      setReorderMode(false);
+      setCategoryFeedback({ type: "success", text: "Category display order saved!" });
+    } catch (err) {
+      setCategoryFeedback({
+        type: "error",
+        text: err?.response?.data?.message || "Failed to save category order",
+      });
+    } finally {
+      setCategorySaving(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat) => {
+    if (!cat?._id) return;
+    if (!window.confirm(`Delete category "${cat.name}"?`)) return;
+    setCategoryFeedback(null);
+    try {
+      await deleteSeoBlogCategory(cat._id);
+      if (categoryFilter === cat.name) setCategoryFilter("all");
+      await loadCategories();
+      setCategoryFeedback({ type: "success", text: `Category "${cat.name}" deleted.` });
+    } catch (err) {
+      setCategoryFeedback({
+        type: "error",
+        text: err?.response?.data?.message || "Failed to delete category",
+      });
+    }
   };
 
   const openEditEditor = async (id) => {
@@ -334,7 +601,7 @@ export default function SeoBlogsManager() {
           canonicalUrl: saved.canonicalUrl || prev.canonicalUrl,
         }));
       }
-      await loadBlogs();
+      await Promise.all([loadBlogs(), loadCategories()]);
       if (targetStatus === "published") {
         setMode("list");
       }
@@ -349,7 +616,7 @@ export default function SeoBlogsManager() {
     if (!window.confirm(`Delete blog "${blog.title}"?`)) return;
     try {
       await deleteSeoBlog(blog._id);
-      loadBlogs();
+      await Promise.all([loadBlogs(), loadCategories()]);
     } catch (err) {
       alert(err?.response?.data?.message || "Delete failed");
     }
@@ -578,16 +845,98 @@ export default function SeoBlogsManager() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-700">Category</label>
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-slate-700">Category</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowEditorNewCategory((v) => !v);
+                        setCategoryFeedback(null);
+                      }}
+                      className="text-[11px] font-bold text-[#263880] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FolderPlus className="w-3 h-3" /> {showEditorNewCategory ? "Cancel" : "+ New Category"}
+                    </button>
+                  </div>
                   <select
                     value={form.category}
                     onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
                     className="mt-1 w-full h-9 rounded-lg border border-slate-300 px-2.5 text-xs bg-white"
                   >
-                    {CATEGORIES.map((c) => (
+                    {categoryNames.map((c) => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
+                  {showEditorNewCategory && (
+                    <div className="mt-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 space-y-2">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={editorNewCategoryName}
+                          onChange={(e) => setEditorNewCategoryName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleCreateCategory({
+                                name: editorNewCategoryName,
+                                color: editorNewCategoryColor,
+                                badgeLabel: editorNewCategoryBadge,
+                                selectInEditor: true,
+                              });
+                            }
+                          }}
+                          placeholder="Enter new category name..."
+                          className="flex-1 h-8 rounded-lg border border-slate-300 px-2.5 text-xs bg-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={categorySaving || !editorNewCategoryName.trim()}
+                          onClick={() =>
+                            handleCreateCategory({
+                              name: editorNewCategoryName,
+                              color: editorNewCategoryColor,
+                              badgeLabel: editorNewCategoryBadge,
+                              selectInEditor: true,
+                            })
+                          }
+                          className="h-8 px-3 rounded-lg bg-[#263880] text-white text-xs font-semibold hover:bg-[#1e2d66] disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          {categorySaving ? "..." : "Add & Use"}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-semibold text-slate-600">Color:</span>
+                        <div className="flex items-center gap-1">
+                          {Object.entries(CATEGORY_COLORS).map(([key, cfg]) => (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => setEditorNewCategoryColor(key)}
+                              title={cfg.label}
+                              className={`w-5 h-5 rounded-full ${cfg.swatch} cursor-pointer transition ${
+                                editorNewCategoryColor === key ? "ring-2 ring-offset-1 ring-slate-900 scale-110" : "opacity-75 hover:opacity-100"
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="font-semibold text-slate-600 ml-2">Tag:</span>
+                        <select
+                          value={editorNewCategoryBadge}
+                          onChange={(e) => setEditorNewCategoryBadge(e.target.value)}
+                          className="h-7 rounded border border-slate-300 bg-white px-2 text-[11px]"
+                        >
+                          {BADGE_PRESETS.map((bp) => (
+                            <option key={bp || "none"} value={bp}>{bp ? bp : "No Tag"}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                  {categoryFeedback && (
+                    <p className={`text-[11px] mt-1 font-semibold ${categoryFeedback.type === "error" ? "text-rose-600" : "text-emerald-700"}`}>
+                      {categoryFeedback.text}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1062,13 +1411,23 @@ export default function SeoBlogsManager() {
             Write SEO-ready solar guides published directly to <span className="font-mono font-medium">solarkits.in/blog</span> &amp; <span className="font-mono font-medium">blog-sitemap.xml</span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNewEditor}
-          className="h-9 px-4 rounded-lg bg-[#263880] text-white text-xs font-semibold hover:bg-[#1e2d66] inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" /> Write New Blog
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={openCategoryFormForAdd}
+            className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <FolderPlus className="w-4 h-4 text-[#263880]" /> Add Category
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewEditor()}
+            className="h-9 px-4 rounded-lg bg-[#263880] text-white text-xs font-semibold hover:bg-[#1e2d66] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />{" "}
+            {categoryFilter !== "all" ? `Write Blog in ${categoryFilter}` : "Write New Blog"}
+          </button>
+        </div>
       </div>
 
       {/* Stats */}
@@ -1084,6 +1443,307 @@ export default function SeoBlogsManager() {
             <p className="text-xl font-bold text-slate-900 mt-0.5">{c.val}</p>
           </div>
         ))}
+      </div>
+
+      {/* Dynamic Category Filter, Color/Tag & Ordering Manager */}
+      <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
+            <span>Blog Categories ({categories.length})</span>
+            {categoriesLoading && <span className="text-[11px] font-normal text-slate-400">Syncing...</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {categoryFilter !== "all" && !reorderMode && (
+              <button
+                type="button"
+                onClick={() => openNewEditor(categoryFilter)}
+                className="h-7 px-3 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Blog to &quot;{categoryFilter}&quot;
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleReorder}
+              className={`h-7 px-3 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                reorderMode
+                  ? "bg-amber-50 border-amber-300 text-amber-800"
+                  : "bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              <ArrowUpDown className="w-3.5 h-3.5" /> {reorderMode ? "Cancel Reorder" : "Arrange Order"}
+            </button>
+          </div>
+        </div>
+
+        {showAddCategoryBar && (
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800">
+                {editingCategoryId ? "Edit Category Color, Highlight Tag & Name" : "Create New Blog Category"}
+              </span>
+              {newCategoryName.trim() && (() => {
+                const previewTheme = getCategoryTheme(newCategoryColor);
+                return (
+                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold ${previewTheme.pill}`}>
+                    <span>{newCategoryName.trim()}</span>
+                    {newCategoryBadge.trim() && (
+                      <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase ${previewTheme.badge}`}>
+                        {newCategoryBadge.trim()}
+                      </span>
+                    )}
+                  </span>
+                );
+              })()}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleCreateCategory({
+                      name: newCategoryName,
+                      color: newCategoryColor,
+                      badgeLabel: newCategoryBadge,
+                      selectInFilter: true,
+                    });
+                  }
+                }}
+                placeholder="Category name (e.g. Commercial Rooftops, Inverter Guides)..."
+                className="flex-1 min-w-[220px] h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs"
+              />
+              <button
+                type="button"
+                disabled={categorySaving || !newCategoryName.trim()}
+                onClick={() =>
+                  handleCreateCategory({
+                    name: newCategoryName,
+                    color: newCategoryColor,
+                    badgeLabel: newCategoryBadge,
+                    selectInFilter: true,
+                  })
+                }
+                className="h-8 px-3.5 rounded-lg bg-[#263880] text-white text-xs font-semibold hover:bg-[#1e2d66] disabled:opacity-50 cursor-pointer"
+              >
+                {categorySaving ? "Saving..." : editingCategoryId ? "Update Category" : "Save Category"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddCategoryBar(false);
+                  setEditingCategoryId(null);
+                }}
+                className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-semibold text-slate-600">Color:</span>
+                {Object.entries(CATEGORY_COLORS).map(([key, cfg]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setNewCategoryColor(key)}
+                    title={cfg.label}
+                    className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                      newCategoryColor === key
+                        ? "border-slate-900 bg-white shadow-xs text-slate-900"
+                        : "border-slate-200 bg-white/70 text-slate-600 hover:bg-white"
+                    }`}
+                  >
+                    <span className={`w-2.5 h-2.5 rounded-full ${cfg.swatch}`} />
+                    <span>{cfg.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-semibold text-slate-600">Highlight Tag:</span>
+                {BADGE_PRESETS.map((bp) => (
+                  <button
+                    key={bp || "none"}
+                    type="button"
+                    onClick={() => setNewCategoryBadge(bp)}
+                    className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer ${
+                      newCategoryBadge === bp
+                        ? "bg-[#263880] text-white border-[#263880]"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {bp || "None"}
+                  </button>
+                ))}
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={newCategoryBadge}
+                  onChange={(e) => setNewCategoryBadge(e.target.value)}
+                  placeholder="Custom tag..."
+                  className="w-24 h-6 px-2 rounded border border-slate-300 bg-white text-[11px]"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {categoryFeedback && (
+          <div
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+              categoryFeedback.type === "error"
+                ? "bg-rose-50 text-rose-700 border border-rose-200"
+                : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+            }`}
+          >
+            {categoryFeedback.text}
+          </div>
+        )}
+
+        {reorderMode ? (
+          <div className="space-y-2 p-3 rounded-xl bg-amber-50/50 border border-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-amber-900">
+                Set Category Display Sequence (applies to Admin Portal &amp; Public Blog)
+              </span>
+              <button
+                type="button"
+                disabled={categorySaving}
+                onClick={handleSaveCategoryOrder}
+                className="h-8 px-4 rounded-lg bg-[#263880] text-white text-xs font-bold hover:bg-[#1e2d66] disabled:opacity-50 cursor-pointer"
+              >
+                {categorySaving ? "Saving Order..." : "Save Order"}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {reorderDraft.map((cat, idx) => {
+                const theme = getCategoryTheme(cat.color);
+                return (
+                  <div
+                    key={cat._id || cat.name}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-700 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${theme.swatch}`} />
+                      <span className="font-semibold text-slate-800 truncate">{cat.name}</span>
+                      {cat.badgeLabel && (
+                        <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-bold uppercase shrink-0 ${theme.badge}`}>
+                          {cat.badgeLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveReorderItem(idx, -1)}
+                        title="Move Up"
+                        className="p-1 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === reorderDraft.length - 1}
+                        onClick={() => moveReorderItem(idx, 1)}
+                        title="Move Down"
+                        className="p-1 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter("all")}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                categoryFilter === "all"
+                  ? "bg-[#263880] text-white border-[#263880]"
+                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              All Categories
+            </button>
+
+            {categories.map((cat) => {
+              const active = categoryFilter === cat.name;
+              const theme = getCategoryTheme(cat.color);
+              return (
+                <div
+                  key={cat._id || cat.name}
+                  className={`inline-flex items-center rounded-full border text-xs transition ${
+                    active ? theme.active : theme.pill
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter(cat.name)}
+                    className="px-3 py-1 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{cat.name}</span>
+                    {cat.badgeLabel && (
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase ${
+                          active ? "bg-white/25 text-white" : theme.badge
+                        }`}
+                      >
+                        {cat.badgeLabel}
+                      </span>
+                    )}
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                        active ? "bg-white/20 text-white" : theme.count
+                      }`}
+                    >
+                      {cat.postCount ?? 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewEditor(cat.name)}
+                    title={`Write new blog in ${cat.name}`}
+                    className={`px-1 py-1 cursor-pointer ${active ? "text-white/90 hover:text-white" : "opacity-80 hover:opacity-100"}`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  {cat._id && (
+                    <button
+                      type="button"
+                      onClick={() => openCategoryFormForEdit(cat)}
+                      title={`Edit color/tag/name for "${cat.name}"`}
+                      className={`pr-2 pl-0.5 py-1 cursor-pointer ${active ? "text-white/90 hover:text-white" : "opacity-75 hover:opacity-100"}`}
+                    >
+                      <Edit3 className="w-3 h-3" />
+                    </button>
+                  )}
+                  {!cat.isDefault && (cat.postCount ?? 0) === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCategory(cat)}
+                      title={`Delete empty category "${cat.name}"`}
+                      className={`pr-2 py-1 cursor-pointer ${
+                        active ? "text-rose-200 hover:text-white" : "text-rose-600 hover:text-rose-800"
+                      }`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Filter Bar */}
@@ -1155,7 +1815,24 @@ export default function SeoBlogsManager() {
                       </div>
                     </div>
                   </td>
-                  <td className="py-3 px-3 text-slate-700">{b.category}</td>
+                  <td className="py-3 px-3">
+                    {(() => {
+                      const matchedCat = categories.find(
+                        (c) => String(c.name || "").trim().toLowerCase() === String(b.category || "").trim().toLowerCase()
+                      );
+                      const theme = getCategoryTheme(matchedCat?.color);
+                      return (
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${theme.pill}`}>
+                          <span>{b.category}</span>
+                          {matchedCat?.badgeLabel && (
+                            <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase ${theme.badge}`}>
+                              {matchedCat.badgeLabel}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   <td className="py-3 px-3 text-slate-600">{b.primaryKeyword || "—"}</td>
                   <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
                     {b.wordCount || 0}w • {b.internalLinksCount || 0} links

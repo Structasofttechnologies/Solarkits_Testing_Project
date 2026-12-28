@@ -552,17 +552,24 @@ export default function EpcPoAllocations() {
   // Plan B v2: Formal PO Delivery Amendment Modal State
   const [amendModal, setAmendModal] = useState(false);
   const [amendOrder, setAmendOrder] = useState(null);
-  const [amendWarehouses, setAmendWarehouses] = useState([]);
+  const [amendGstSnapshot, setAmendGstSnapshot] = useState(null);
+  const [amendStatesList, setAmendStatesList] = useState([]);
+  const [amendStatesLoading, setAmendStatesLoading] = useState(false);
+  const [amendDistrictsList, setAmendDistrictsList] = useState([]);
+  const [amendDistrictsLoading, setAmendDistrictsLoading] = useState(false);
   const [amendHistory, setAmendHistory] = useState([]);
   const [amendForm, setAmendForm] = useState({
-    warehouse_id: "",
+    state_id: "",
     state_name: "",
+    district_id: "",
     district_name: "",
     pincode: "",
     address: "",
     contact_person: "",
     contact_phone: "",
     site_type: "project_site",
+    map_link: "",
+    delivery_instructions: "",
     reason: "",
   });
   const [amendSubmitting, setAmendSubmitting] = useState(false);
@@ -1090,6 +1097,14 @@ export default function EpcPoAllocations() {
       setReorderError("Please enter the Site Street Address / Plot / Industrial Area.");
       return;
     }
+    if (!reorderAddress.district_name.trim()) {
+      setReorderError("Please enter the Delivery District / City.");
+      return;
+    }
+    if (!reorderAddress.state_name.trim()) {
+      setReorderError("Please verify the Delivery State.");
+      return;
+    }
     const cleanReorderPin = reorderAddress.pincode.trim();
     if (!cleanReorderPin || !/^[1-9][0-9]{5}$/.test(cleanReorderPin)) {
       setReorderError("Please select or enter a valid 6-digit Delivery PIN Code.");
@@ -1102,6 +1117,10 @@ export default function EpcPoAllocations() {
       setReorderError(
         `PIN code ${cleanReorderPin} does not belong to ${reorderPincodeMeta.district?.name || reorderAddress.district_name || "the selected district"}.`
       );
+      return;
+    }
+    if (!reorderAddress.contact_name.trim()) {
+      setReorderError("Please enter the Site Contact Person Name.");
       return;
     }
     if (!reorderAddress.contact_phone.trim()) {
@@ -1259,49 +1278,149 @@ export default function EpcPoAllocations() {
     setAmendOrder(order);
     setAmendMsg(null);
     const loc = order.delivery_location || order.delivery_address || {};
+    setAmendGstSnapshot(order.epc_profile_gst_state_snapshot || null);
     setAmendForm({
-      warehouse_id: String(order.locked_warehouse_id || loc.warehouse_id || order.warehouse_id || ""),
+      state_id: loc.state_id ? String(loc.state_id) : (order.state_id ? String(order.state_id) : ""),
       state_name: loc.state_name || "",
+      district_id: loc.district_id ? String(loc.district_id) : (order.district_id ? String(order.district_id) : ""),
       district_name: loc.district_name || "",
       pincode: loc.pincode || "",
       address: loc.address || loc.line || "",
-      contact_person: loc.contact_person || loc.contact_name || "",
-      contact_phone: loc.contact_phone || "",
+      contact_person: loc.contact_person || loc.contact_name || user?.name || order.buyer_name || "",
+      contact_phone: loc.contact_phone || user?.whatsapp || user?.mobile || order.buyer_phone || "",
       site_type: loc.site_type || "project_site",
+      map_link: loc.map_link || "",
+      delivery_instructions: loc.delivery_instructions || "",
       reason: "",
     });
     setAmendModal(true);
+    setAmendStatesLoading(true);
+    axiosInstance.get("/india/v1/geo/states?scope=all")
+      .then((res) => {
+        const list = res.data?.states || res.data?.data || [];
+        const sorted = Array.isArray(list)
+          ? [...list].sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")))
+          : [];
+        setAmendStatesList(sorted);
+      })
+      .catch(() => setAmendStatesList([]))
+      .finally(() => setAmendStatesLoading(false));
     axiosInstance.get("/india/v1/shop/delivery-eligibility/warehouses", { params: { order_type: "po" } })
-      .then((res) => setAmendWarehouses(res.data?.data?.warehouses || []))
-      .catch(() => setAmendWarehouses([]));
+      .then((res) => {
+        if (res.data?.data?.epc_gst_snapshot) {
+          setAmendGstSnapshot(res.data.data.epc_gst_snapshot);
+        }
+      })
+      .catch(() => {});
     axiosInstance.get(`/india/v1/shop/po/${order._id}/delivery-amendments`)
       .then((res) => setAmendHistory(res.data?.data || []))
       .catch(() => setAmendHistory([]));
   };
 
-  const handleSubmitAmend = async (e) => {
-    e.preventDefault();
-    if (!amendOrder || !amendForm.reason.trim()) {
-      setAmendMsg({ type: "error", text: "Please enter a clear reason for the PO delivery amendment." });
+  useEffect(() => {
+    if (!amendModal || amendForm.state_id || !amendForm.state_name || amendStatesList.length === 0) return;
+    const match = amendStatesList.find(
+      (s) => String(s.name || "").trim().toLowerCase() === String(amendForm.state_name || "").trim().toLowerCase()
+    );
+    if (match) {
+      setAmendForm((p) => ({ ...p, state_id: String(match._id || match.id), state_name: match.name }));
+    }
+  }, [amendModal, amendForm.state_id, amendForm.state_name, amendStatesList]);
+
+  useEffect(() => {
+    if (!amendModal) return;
+    const stId = amendForm.state_id;
+    if (!stId) {
+      setAmendDistrictsList([]);
       return;
     }
-    const selWh = amendWarehouses.find((w) => String(w._id || w.id) === String(amendForm.warehouse_id));
+    let cancelled = false;
+    setAmendDistrictsLoading(true);
+    axiosInstance
+      .get("/india/v1/geo/districts", { params: { state_id: stId, scope: "all" } })
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.data?.districts || res.data?.data || [];
+        const sorted = Array.isArray(list)
+          ? [...list].sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")))
+          : [];
+        setAmendDistrictsList(sorted);
+        setAmendForm((prev) => {
+          if (!prev.district_name || sorted.length === 0) return prev;
+          const matched = sorted.find(
+            (d) =>
+              String(d._id || d.id) === String(prev.district_id || "") ||
+              String(d.name || "").trim().toLowerCase() === String(prev.district_name || "").trim().toLowerCase()
+          );
+          if (matched) {
+            return {
+              ...prev,
+              district_id: String(matched._id || matched.id),
+              district_name: matched.name,
+            };
+          }
+          return prev;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setAmendDistrictsList([]);
+      })
+      .finally(() => {
+        if (!cancelled) setAmendDistrictsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [amendModal, amendForm.state_id]);
+
+  const handleSubmitAmend = async (e) => {
+    e.preventDefault();
+    if (!amendOrder) return;
+    if (!amendForm.site_type) {
+      setAmendMsg({ type: "error", text: "Please select Delivery Site Type." });
+      return;
+    }
+    if (!amendForm.state_name.trim()) {
+      setAmendMsg({ type: "error", text: "Please select Target State." });
+      return;
+    }
+    if (!amendForm.district_name.trim()) {
+      setAmendMsg({ type: "error", text: "Please select District / City." });
+      return;
+    }
+    if (!amendForm.pincode.trim() || !/^[1-9][0-9]{5}$/.test(amendForm.pincode.trim())) {
+      setAmendMsg({ type: "error", text: "Please select or enter a valid 6-digit Delivery PIN Code." });
+      return;
+    }
+    if (!amendForm.contact_person.trim() || !amendForm.contact_phone.trim()) {
+      setAmendMsg({ type: "error", text: "Please enter Site Contact Person Name and Phone." });
+      return;
+    }
+    if (!amendForm.address.trim()) {
+      setAmendMsg({ type: "error", text: "Please enter Full Site / Depot Address." });
+      return;
+    }
+    if (!amendForm.reason.trim()) {
+      setAmendMsg({ type: "error", text: "Please enter a clear reason / description for the PO delivery amendment." });
+      return;
+    }
     setAmendSubmitting(true);
     setAmendMsg(null);
     try {
       const res = await axiosInstance.post(`/india/v1/shop/po/${amendOrder._id}/delivery-amendment`, {
         proposed_location: {
-          warehouse_id: amendForm.warehouse_id || null,
-          warehouse_name: selWh?.warehouse_name || null,
-          warehouse_code: selWh?.warehouse_code || null,
-          state_id: selWh?.state_id || null,
-          state_name: amendForm.state_name.trim() || selWh?.state_name || "",
+          state_id: amendForm.state_id || null,
+          state_name: amendForm.state_name.trim(),
+          district_id: amendForm.district_id || null,
           district_name: amendForm.district_name.trim(),
+          city: amendForm.district_name.trim() || null,
           pincode: amendForm.pincode.trim(),
           address: amendForm.address.trim(),
+          site_type: amendForm.site_type || "project_site",
           contact_person: amendForm.contact_person.trim(),
           contact_phone: amendForm.contact_phone.trim(),
-          site_type: amendForm.site_type || "project_site",
+          map_link: amendForm.map_link.trim() || null,
+          delivery_instructions: amendForm.delivery_instructions.trim() || null,
         },
         reason: amendForm.reason.trim(),
       });
@@ -2721,6 +2840,45 @@ export default function EpcPoAllocations() {
                     </span>
                   </div>
                 </div>
+
+                {/* Locked Delivery Site Details */}
+                {(selectedDirectOrder.delivery_location || selectedDirectOrder.delivery_address) && (() => {
+                  const dl = selectedDirectOrder.delivery_location || selectedDirectOrder.delivery_address || {};
+                  const siteLabel = dl.site_type === "epc_warehouse" ? "EPC Warehouse" : dl.site_type === "other" ? "Other Site" : "Project Site";
+                  return (
+                    <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                          <FiLock size={11} /> Locked Delivery Site
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-200">
+                          {siteLabel}
+                        </span>
+                      </div>
+                      <div className="font-bold text-text-primary">
+                        {[dl.district_name, dl.state_name, dl.pincode].filter(Boolean).join(", ") || "—"}
+                      </div>
+                      {(dl.address || dl.line) && (
+                        <div className="text-[11px] text-text-secondary">{dl.address || dl.line}</div>
+                      )}
+                      {(dl.contact_person || dl.contact_name || dl.contact_phone) && (
+                        <div className="text-[11px] text-text-muted">
+                          Contact: {[dl.contact_person || dl.contact_name, dl.contact_phone].filter(Boolean).join(" • ")}
+                        </div>
+                      )}
+                      {(dl.delivery_instructions || dl.map_link) && (
+                        <div className="text-[11px] text-text-muted flex flex-wrap items-center gap-3 pt-0.5">
+                          {dl.delivery_instructions && <span>Note: {dl.delivery_instructions}</span>}
+                          {dl.map_link && (
+                            <a href={dl.map_link} target="_blank" rel="noreferrer" className="text-primary underline font-bold">
+                              Google Map Link
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </motion.div>
           </div>
@@ -3188,24 +3346,46 @@ export default function EpcPoAllocations() {
 
                           {/* 4. Step 1: Delivery Site Address */}
                           <div className="p-5 rounded-2xl bg-surface border border-border shadow-xs space-y-4">
-                            {(reorderOrder?.locked_warehouse_id || reorderOrder?.delivery_location?.warehouse_name || reorderOrder?.delivery_location?.state_name) && (
+                            {(reorderOrder?.delivery_location?.state_name || reorderOrder?.delivery_address?.state_name || reorderOrder?.locked_warehouse_id) && (
                               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div className="flex items-center gap-2">
-                                  <FiLock className="text-amber-600 shrink-0" size={13} />
+                                <div className="flex items-start gap-2 flex-1 min-w-0">
+                                  <FiLock className="text-amber-600 shrink-0 mt-0.5" size={13} />
                                   <div>
                                     <span className="font-black text-amber-900 dark:text-amber-200 block">
-                                      PO Locked Delivery Warehouse: {reorderOrder.locked_warehouse_name || reorderOrder.delivery_location?.warehouse_name || reorderOrder.warehouse_code || "Assigned Hub"}
+                                      PO Locked Delivery Location:{" "}
+                                      {[
+                                        reorderOrder.delivery_location?.district_name || reorderAddress.district_name,
+                                        reorderOrder.delivery_location?.state_name || reorderAddress.state_name,
+                                        reorderOrder.delivery_location?.pincode,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(", ") || "Assigned Location"}
                                     </span>
                                     <span className="text-[11px] text-amber-800 dark:text-amber-300">
-                                      Locked State: <strong>{reorderOrder.delivery_location?.state_name || reorderAddress.state_name}</strong> • Only serviceable PINs of this locked warehouse can be selected.
+                                      Locked State: <strong>{reorderOrder.delivery_location?.state_name || reorderAddress.state_name}</strong> • Yeh location is poore PO order aur reorders ke liye locked hai.
                                     </span>
                                   </div>
                                 </div>
-                                {reorderOrder.is_cross_state_delivery && (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-600 text-white">
-                                    CROSS-STATE PO
-                                  </span>
-                                )}
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {reorderOrder.is_cross_state_delivery && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-600 text-white">
+                                      CROSS-STATE PO
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const targetPo = reorderOrder;
+                                      setReorderModal(false);
+                                      handleOpenAmendModal(targetPo);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black cursor-pointer transition"
+                                    title="Request Formal PO Delivery Amendment"
+                                  >
+                                    <FiLock size={11} />
+                                    <span>Change Delivery</span>
+                                  </button>
+                                </div>
                               </div>
                             )}
                             <div className="flex items-center justify-between pb-3 border-b border-border">
@@ -3333,10 +3513,11 @@ export default function EpcPoAllocations() {
 
                                 <div>
                                   <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    District / City
+                                    District / City <span className="text-rose-500">*</span>
                                   </label>
                                   <input
                                     type="text"
+                                    required
                                     placeholder="e.g. Devbhoomi Dwarka"
                                     value={reorderAddress.district_name}
                                     onChange={(e) => setReorderAddress((prev) => ({ ...prev, district_name: e.target.value }))}
@@ -3346,10 +3527,11 @@ export default function EpcPoAllocations() {
 
                                 <div>
                                   <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    State {(reorderOrder?.delivery_lock?.is_locked || reorderOrder?.locked_warehouse_id) ? "🔒" : ""}
+                                    State <span className="text-rose-500">*</span> {(reorderOrder?.delivery_lock?.is_locked || reorderOrder?.locked_warehouse_id) ? "🔒" : ""}
                                   </label>
                                   <input
                                     type="text"
+                                    required
                                     placeholder="e.g. Gujarat"
                                     readOnly={Boolean(reorderOrder?.delivery_lock?.is_locked || reorderOrder?.locked_warehouse_id || reorderOrder?.delivery_location?.state_name)}
                                     value={reorderAddress.state_name}
@@ -3362,10 +3544,11 @@ export default function EpcPoAllocations() {
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                   <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    Site Contact Person
+                                    Site Contact Person <span className="text-rose-500">*</span>
                                   </label>
                                   <input
                                     type="text"
+                                    required
                                     placeholder="Receiver / Site Engineer Name"
                                     value={reorderAddress.contact_name}
                                     onChange={(e) => setReorderAddress((prev) => ({ ...prev, contact_name: e.target.value }))}
@@ -4742,127 +4925,289 @@ export default function EpcPoAllocations() {
       />
 
       {/* Plan B v2: Formal PO Delivery Amendment Modal */}
-      {amendModal && amendOrder && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
-          <div className="bg-surface w-full max-w-xl rounded-2xl border border-border shadow-2xl overflow-hidden my-6">
-            <div className="p-4 sm:p-5 border-b border-border flex items-center justify-between bg-amber-500/10">
-              <div>
-                <h3 className="text-sm sm:text-base font-black text-text-primary flex items-center gap-2">
-                  <FiLock className="text-amber-600" /> Request PO Delivery Amendment — {amendOrder.po_number}
-                </h3>
-                <p className="text-[11px] text-text-secondary mt-0.5">
-                  Locked locations require formal Admin approval, freight re-costing & tax review. Historical dispatches remain untouched.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAmendModal(false)}
-                className="p-1.5 rounded-lg hover:bg-surface-hover text-text-muted cursor-pointer"
-              >
-                <FiX size={16} />
-              </button>
-            </div>
-            <form onSubmit={handleSubmitAmend} className="p-4 sm:p-5 space-y-3 text-xs">
-              {amendMsg && (
-                <div className={`p-3 rounded-xl font-bold ${amendMsg.type === "error" ? "bg-rose-500/10 text-rose-600 border border-rose-500/30" : "bg-emerald-500/10 text-emerald-700 border border-emerald-500/30"}`}>
-                  {amendMsg.text}
-                </div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {amendModal && amendOrder && (() => {
+        const cleanAmendState = (amendForm.state_name || "").trim().toLowerCase();
+        const isAmendCrossState = Boolean(
+          cleanAmendState &&
+          amendGstSnapshot &&
+          ((amendGstSnapshot.registered_states?.length > 0 &&
+            !amendGstSnapshot.registered_states.some(
+              (s) => s.state_name && s.state_name.trim().toLowerCase() === cleanAmendState
+            )) ||
+            (!amendGstSnapshot.registered_states?.length &&
+              amendGstSnapshot.primary_state_name &&
+              amendGstSnapshot.primary_state_name.trim().toLowerCase() !== cleanAmendState))
+        );
+        return (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
+            <div className="bg-surface w-full max-w-2xl rounded-2xl border border-border shadow-2xl overflow-hidden my-6 max-h-[92vh] flex flex-col">
+              <div className="p-4 sm:p-5 border-b border-border flex items-center justify-between bg-amber-500/10 shrink-0">
                 <div>
-                  <label className="font-bold text-text-primary block mb-1">Proposed Warehouse</label>
-                  <select
-                    value={amendForm.warehouse_id}
-                    onChange={(e) => {
-                      const wh = amendWarehouses.find((w) => String(w._id || w.id) === e.target.value);
-                      setAmendForm((p) => ({
-                        ...p,
-                        warehouse_id: e.target.value,
-                        state_name: wh?.state_name || p.state_name,
-                        pincode: "",
-                      }));
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
-                  >
-                    <option value="">Select target warehouse...</option>
-                    {amendWarehouses.map((w) => (
-                      <option key={w._id || w.id} value={w._id || w.id}>
-                        {w.warehouse_name || w.warehouse_code} ({w.warehouse_code}){w.state_name ? ` — ${w.state_name}` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <h3 className="text-sm sm:text-base font-black text-text-primary flex items-center gap-2">
+                    <FiLock className="text-amber-600" /> Request PO Delivery Amendment — {amendOrder.po_number}
+                  </h3>
+                  <p className="text-[11px] text-text-secondary mt-0.5">
+                    Locked locations require formal Admin approval, freight re-costing &amp; tax review. Historical dispatches remain untouched.
+                  </p>
                 </div>
-                <div>
-                  <label className="font-bold text-text-primary block mb-1">Proposed State</label>
-                  <input
-                    value={amendForm.state_name}
-                    onChange={(e) => setAmendForm((p) => ({ ...p, state_name: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-text-primary block mb-1">District / City</label>
-                  <input
-                    value={amendForm.district_name}
-                    onChange={(e) => setAmendForm((p) => ({ ...p, district_name: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-text-primary block mb-1">PIN Code</label>
-                  <DistrictPincodeSelect
-                    compact
-                    value={amendForm.pincode}
-                    onChange={(pin) => setAmendForm((p) => ({ ...p, pincode: pin }))}
-                    warehouseId={amendForm.warehouse_id || null}
-                    orderType="po"
-                    stateName={amendForm.state_name}
-                    districtName={amendForm.district_name}
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setAmendModal(false)}
+                  className="p-1.5 rounded-lg hover:bg-surface-hover text-text-muted cursor-pointer"
+                >
+                  <FiX size={16} />
+                </button>
               </div>
-              <div>
-                <label className="font-bold text-text-primary block mb-1">Proposed Full Address</label>
-                <input
-                  value={amendForm.address}
-                  onChange={(e) => setAmendForm((p) => ({ ...p, address: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
-                />
-              </div>
-              <div>
-                <label className="font-bold text-text-primary block mb-1">Amendment Reason *</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={amendForm.reason}
-                  onChange={(e) => setAmendForm((p) => ({ ...p, reason: e.target.value }))}
-                  placeholder="Explain why delivery site/warehouse needs to change..."
-                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
-                />
-              </div>
-              {amendHistory.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-surface-hover border border-border space-y-1.5 max-h-36 overflow-y-auto">
-                  <div className="font-black text-[11px] text-text-secondary">Amendment History ({amendHistory.length})</div>
-                  {amendHistory.map((h) => (
-                    <div key={h._id} className="flex items-center justify-between text-[11px] border-t border-border/50 pt-1">
-                      <span><strong>{h.amendment_number}</strong> • {h.proposed_location?.state_name || ""} ({h.proposed_location?.pincode || "—"})</span>
-                      <span className="px-2 py-0.5 rounded-full font-bold uppercase text-[10px] bg-amber-500/15 text-amber-700">{h.status}</span>
+              <form onSubmit={handleSubmitAmend} className="p-4 sm:p-5 space-y-3 text-xs overflow-y-auto flex-1">
+                {amendMsg && (
+                  <div className={`p-3 rounded-xl font-bold ${amendMsg.type === "error" ? "bg-rose-500/10 text-rose-600 border border-rose-500/30" : "bg-emerald-500/10 text-emerald-700 border border-emerald-500/30"}`}>
+                    {amendMsg.text}
+                  </div>
+                )}
+
+                {/* Delivery Location Lock Notice */}
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/70 flex items-start gap-2">
+                  <FiLock size={14} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-black text-amber-900 dark:text-amber-200">
+                        Important: Delivery Location Lock for PO Order &amp; Future Reorders *
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {amendGstSnapshot?.primary_state_name && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                            Profile GST State: {amendGstSnapshot.primary_state_name}
+                          </span>
+                        )}
+                        {isAmendCrossState && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white">
+                            CROSS-STATE DELIVERY
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  ))}
+                    <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 mt-0.5 leading-snug">
+                      Admin approval ke baad yeh updated delivery location (State, District, PIN Code aur Site Address) is poore PO order aur aane wale saare reorders ke liye lock ho jayegi.
+                    </p>
+                  </div>
                 </div>
-              )}
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setAmendModal(false)} className="px-4 py-2 rounded-xl border border-border text-xs font-bold cursor-pointer">
-                  Close
-                </button>
-                <button type="submit" disabled={amendSubmitting} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer disabled:opacity-50">
-                  {amendSubmitting ? "Submitting..." : "Submit Amendment Request"}
-                </button>
-              </div>
-            </form>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="font-bold text-text-primary block mb-1">
+                      Delivery Site Type <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      required
+                      value={amendForm.site_type}
+                      onChange={(e) => setAmendForm((p) => ({ ...p, site_type: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                    >
+                      <option value="project_site">Project Site</option>
+                      <option value="epc_warehouse">EPC Warehouse</option>
+                      <option value="other">Other Site</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-text-primary block mb-1">
+                      Target State <span className="text-rose-500">*</span>
+                    </label>
+                    {amendStatesList.length > 0 || amendStatesLoading ? (
+                      <select
+                        required
+                        value={amendForm.state_id}
+                        onChange={(e) => {
+                          const st = amendStatesList.find((s) => String(s._id || s.id) === e.target.value);
+                          setAmendForm((p) => ({
+                            ...p,
+                            state_id: e.target.value,
+                            state_name: st?.name || "",
+                            district_id: "",
+                            district_name: "",
+                            pincode: "",
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                      >
+                        <option value="">
+                          {amendStatesLoading ? "Loading states..." : "Select Target State..."}
+                        </option>
+                        {amendStatesList.map((st) => (
+                          <option key={st._id || st.id} value={st._id || st.id}>
+                            {st.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        required
+                        value={amendForm.state_name}
+                        onChange={(e) => setAmendForm((p) => ({ ...p, state_name: e.target.value, state_id: "", district_id: "", district_name: "", pincode: "" }))}
+                        placeholder="e.g. Uttar Pradesh / Gujarat"
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-text-primary block mb-1">
+                      District / City <span className="text-rose-500">*</span>
+                    </label>
+                    {!amendForm.state_id || amendDistrictsLoading || amendDistrictsList.length > 0 ? (
+                      <select
+                        required
+                        disabled={!amendForm.state_id || amendDistrictsLoading}
+                        value={amendForm.district_id}
+                        onChange={(e) => {
+                          const dist = amendDistrictsList.find((d) => String(d._id || d.id) === e.target.value);
+                          setAmendForm((p) => ({
+                            ...p,
+                            district_id: e.target.value,
+                            district_name: dist?.name || "",
+                            pincode: "",
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary disabled:opacity-60"
+                      >
+                        <option value="">
+                          {!amendForm.state_id
+                            ? "Select state first..."
+                            : amendDistrictsLoading
+                              ? "Loading districts..."
+                              : "Select District / City..."}
+                        </option>
+                        {amendDistrictsList.map((d) => (
+                          <option key={d._id || d.id} value={d._id || d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        required
+                        value={amendForm.district_name}
+                        onChange={(e) => setAmendForm((p) => ({ ...p, district_id: "", district_name: e.target.value, pincode: "" }))}
+                        placeholder="e.g. Lucknow / Ahmedabad"
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-text-primary block mb-1">
+                      Delivery PIN Code <span className="text-rose-500">*</span>
+                    </label>
+                    <DistrictPincodeSelect
+                      compact
+                      required
+                      value={amendForm.pincode}
+                      onChange={(pin) => setAmendForm((p) => ({ ...p, pincode: pin }))}
+                      stateId={amendForm.state_id || null}
+                      stateName={amendForm.state_name}
+                      districtId={amendForm.district_id || null}
+                      districtName={amendForm.district_name}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-text-primary block mb-1">
+                      Site Contact Person &amp; Phone <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        required
+                        placeholder="Contact name"
+                        value={amendForm.contact_person}
+                        onChange={(e) => setAmendForm((p) => ({ ...p, contact_person: e.target.value }))}
+                        className="w-full px-2.5 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                      />
+                      <input
+                        required
+                        placeholder="10-digit phone"
+                        value={amendForm.contact_phone}
+                        onChange={(e) => setAmendForm((p) => ({ ...p, contact_phone: e.target.value }))}
+                        className="w-full px-2.5 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">
+                    Full Site / Depot Address <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    required
+                    placeholder="Plot / Industrial Area / Village / Landmark"
+                    value={amendForm.address}
+                    onChange={(e) => setAmendForm((p) => ({ ...p, address: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-text-primary block mb-1">Google Map Link (Optional)</label>
+                    <input
+                      placeholder="https://maps.google.com/..."
+                      value={amendForm.map_link}
+                      onChange={(e) => setAmendForm((p) => ({ ...p, map_link: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-text-primary block mb-1">Delivery Instructions (Optional)</label>
+                    <input
+                      placeholder="Crane/unloading notes, gate timings..."
+                      value={amendForm.delivery_instructions}
+                      onChange={(e) => setAmendForm((p) => ({ ...p, delivery_instructions: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">
+                    Amendment Reason / Change Description <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={amendForm.reason}
+                    onChange={(e) => setAmendForm((p) => ({ ...p, reason: e.target.value }))}
+                    placeholder="Explain why delivery site/state needs to change..."
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+
+                {amendHistory.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-surface-hover border border-border space-y-1.5 max-h-36 overflow-y-auto">
+                    <div className="font-black text-[11px] text-text-secondary">Amendment History ({amendHistory.length})</div>
+                    {amendHistory.map((h) => (
+                      <div key={h._id} className="flex items-center justify-between gap-2 text-[11px] border-t border-border/50 pt-1">
+                        <span>
+                          <strong>{h.amendment_number}</strong> • {[h.proposed_location?.district_name, h.proposed_location?.state_name].filter(Boolean).join(", ") || "—"} ({h.proposed_location?.pincode || "—"})
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full font-bold uppercase text-[10px] bg-amber-500/15 text-amber-700 shrink-0">{h.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setAmendModal(false)} className="px-4 py-2 rounded-xl border border-border text-xs font-bold cursor-pointer">
+                    Close
+                  </button>
+                  <button type="submit" disabled={amendSubmitting} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer disabled:opacity-50">
+                    {amendSubmitting ? "Submitting..." : "Submit Amendment Request"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

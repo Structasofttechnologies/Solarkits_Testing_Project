@@ -35,12 +35,12 @@ const ADMIN_API = rawApiUrl.endsWith("/admin-api") ? rawApiUrl : `${API_BASE}/ad
 
 const DEFAULT_STAGES = [
   { sequence: 1, stage_number: 1, stage_key: "CONFIRMED", stage_name: "Confirmed (Payment Verified)", tat_days: 1, tat_hours: 24, description: "Advance Payment Verified by Accounts" },
-  { sequence: 2, stage_number: 2, stage_key: "PROCESSING", stage_name: "Processing (Picking & Packing)", tat_days: 2, tat_hours: 48, description: "Warehouse BOM picking & packing" },
-  { sequence: 3, stage_number: 3, stage_key: "VEHICLE_ASSIGNED", stage_name: "Vehicle Assigned", tat_days: 1, tat_hours: 24, description: "Vehicle & driver allocated to route" },
-  { sequence: 4, stage_number: 4, stage_key: "READY_FOR_DISPATCH", stage_name: "Ready for Dispatch / Before Dispatch", tat_days: 2, tat_hours: 48, description: "Staged at gate; Remaining Payment verified before release" },
+  { sequence: 2, stage_number: 2, stage_key: "IN_PRODUCTION", stage_name: "In Production", tat_days: 2, tat_hours: 48, description: "Warehouse BOM picking, assembly & packing" },
+  { sequence: 3, stage_number: 3, stage_key: "READY_FOR_DISPATCH", stage_name: "Ready for Dispatch", tat_days: 2, tat_hours: 48, description: "Order packed and staged at warehouse gate" },
+  { sequence: 4, stage_number: 4, stage_key: "SECOND_PAYMENT", stage_name: "2nd Payment (Balance Payment)", tat_days: 1, tat_hours: 24, description: "Remaining balance payment verified before dispatch" },
   { sequence: 5, stage_number: 5, stage_key: "DISPATCHED", stage_name: "Dispatched", tat_days: 1, tat_hours: 12, description: "Vehicle gate exit from warehouse" },
   { sequence: 6, stage_number: 6, stage_key: "IN_TRANSIT", stage_name: "In Transit", tat_days: 3, tat_hours: 72, description: "Carrier movement to destination" },
-  { sequence: 7, stage_number: 7, stage_key: "REACHED_DESTINATION", stage_name: "Reached Destination", tat_days: 1, tat_hours: 12, description: "Arrived at delivery location" },
+  { sequence: 7, stage_number: 7, stage_key: "REACHED_DESTINATION", stage_name: "Arrived (Reached Destination)", tat_days: 1, tat_hours: 12, description: "Arrived at delivery location / site" },
   { sequence: 8, stage_number: 8, stage_key: "DELIVERED", stage_name: "Delivered", tat_days: 1, tat_hours: 6, description: "Sign-off and customer handover completed" },
 ];
 

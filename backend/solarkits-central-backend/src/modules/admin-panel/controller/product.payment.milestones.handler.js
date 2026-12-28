@@ -32,15 +32,60 @@ const DEFAULT_MILESTONES = [
 ];
 
 const DEFAULT_STAGES = [
-  { stage_key: 'CONFIRMED',          stage_name: 'Confirmed (Payment Verified)', sequence: 1, tat_hours: 24,  tat_days: 1, tat_description: 'Advance Payment Verified by Accounts', payment_required: false },
-  { stage_key: 'PROCESSING',         stage_name: 'Processing (Picking & Packing)', sequence: 2, tat_hours: 48,  tat_days: 2, tat_description: 'Warehouse BOM picking & packing', payment_required: false },
-  { stage_key: 'VEHICLE_ASSIGNED',   stage_name: 'Vehicle Assigned', sequence: 3, tat_hours: 24,  tat_days: 1, tat_description: 'Vehicle & driver allocated to route', payment_required: false },
-  { stage_key: 'READY_FOR_DISPATCH', stage_name: 'Ready for Dispatch / Before Dispatch', sequence: 4, tat_hours: 48,  tat_days: 2, tat_description: 'Staged at gate; 70% Remaining Payment verified before release', payment_required: true },
-  { stage_key: 'DISPATCHED',         stage_name: 'Dispatched', sequence: 5, tat_hours: 12,  tat_days: 1, tat_description: 'Vehicle gate exit from warehouse', payment_required: false },
-  { stage_key: 'IN_TRANSIT',         stage_name: 'In Transit', sequence: 6, tat_hours: 72,  tat_days: 3, tat_description: 'Carrier movement to destination', payment_required: false },
-  { stage_key: 'REACHED_DESTINATION',stage_name: 'Reached Destination', sequence: 7, tat_hours: 12,  tat_days: 1, tat_description: 'Arrived at delivery location', payment_required: false },
-  { stage_key: 'DELIVERED',          stage_name: 'Delivered', sequence: 8, tat_hours: 6,   tat_days: 1, tat_description: 'Sign-off and customer handover completed', payment_required: false },
+  { stage_key: 'CONFIRMED',           stage_name: 'Confirmed (Payment Verified)',  sequence: 1, tat_hours: 24,  tat_days: 1, tat_description: 'Advance Payment Verified by Accounts', payment_required: false },
+  { stage_key: 'IN_PRODUCTION',       stage_name: 'In Production',                 sequence: 2, tat_hours: 48,  tat_days: 2, tat_description: 'Warehouse BOM picking, assembly & packing', payment_required: false },
+  { stage_key: 'READY_FOR_DISPATCH',  stage_name: 'Ready for Dispatch',            sequence: 3, tat_hours: 48,  tat_days: 2, tat_description: 'Order packed and staged at warehouse gate', payment_required: false },
+  { stage_key: 'SECOND_PAYMENT',      stage_name: '2nd Payment (Balance Payment)', sequence: 4, tat_hours: 24,  tat_days: 1, tat_description: 'Remaining balance payment verified before dispatch', payment_required: true },
+  { stage_key: 'DISPATCHED',          stage_name: 'Dispatched',                    sequence: 5, tat_hours: 12,  tat_days: 1, tat_description: 'Vehicle gate exit from warehouse', payment_required: false },
+  { stage_key: 'IN_TRANSIT',          stage_name: 'In Transit',                    sequence: 6, tat_hours: 72,  tat_days: 3, tat_description: 'Carrier movement to destination', payment_required: false },
+  { stage_key: 'REACHED_DESTINATION', stage_name: 'Arrived (Reached Destination)', sequence: 7, tat_hours: 12,  tat_days: 1, tat_description: 'Arrived at delivery location / site', payment_required: false },
+  { stage_key: 'DELIVERED',           stage_name: 'Delivered',                     sequence: 8, tat_hours: 6,   tat_days: 1, tat_description: 'Sign-off and customer handover completed', payment_required: false },
 ];
+
+/**
+ * Upgrade legacy stage arrays (PROCESSING / VEHICLE_ASSIGNED without SECOND_PAYMENT)
+ * to the synced 8-stage pipeline while keeping any custom TAT values where applicable.
+ */
+function normalizeOrderStagesConfig(stages) {
+  if (!Array.isArray(stages) || stages.length === 0) return DEFAULT_STAGES;
+  const keys = new Set(stages.map((s) => String(s.stage_key || '').toUpperCase().trim()));
+  const hasLegacyVehicle = keys.has('VEHICLE_ASSIGNED') || (keys.has('PROCESSING') && !keys.has('IN_PRODUCTION'));
+  const missingSecondPayment = !keys.has('SECOND_PAYMENT');
+
+  if (!hasLegacyVehicle && !missingSecondPayment) {
+    return stages;
+  }
+
+  const byKey = new Map(stages.map((s) => [String(s.stage_key || '').toUpperCase().trim(), s]));
+  return DEFAULT_STAGES.map((def, idx) => {
+    const k = def.stage_key;
+    const match =
+      k === 'IN_PRODUCTION'
+        ? (byKey.get('IN_PRODUCTION') || byKey.get('PROCESSING'))
+        : byKey.get(k);
+
+    if (!match) {
+      return { ...def, sequence: idx + 1, is_active: true };
+    }
+
+    const preserveCustomName =
+      k === 'CONFIRMED' || k === 'DISPATCHED' || k === 'IN_TRANSIT' || k === 'DELIVERED';
+
+    return {
+      stage_key: def.stage_key,
+      stage_name: preserveCustomName && match.stage_name ? match.stage_name : def.stage_name,
+      sequence: idx + 1,
+      tat_days: match.tat_days ?? def.tat_days,
+      tat_hours: match.tat_hours ?? def.tat_hours,
+      tat_description:
+        k === 'READY_FOR_DISPATCH' || k === 'SECOND_PAYMENT' || k === 'IN_PRODUCTION'
+          ? def.tat_description
+          : (match.tat_description || match.description || def.tat_description),
+      payment_required: def.payment_required,
+      is_active: match.is_active !== false,
+    };
+  });
+}
 
 /**
  * Helper to ensure a Global Default configuration always exists in the DB.
@@ -604,9 +649,10 @@ const get_kits_milestones_overview = async (req, res) => {
 const get_order_stages_tat = async (req, res) => {
   try {
     const policy = await ensureGlobalDefault();
-    const stages = Array.isArray(policy.order_stages_config) && policy.order_stages_config.length > 0
+    const rawStages = Array.isArray(policy.order_stages_config) && policy.order_stages_config.length > 0
       ? policy.order_stages_config
       : DEFAULT_STAGES;
+    const stages = normalizeOrderStagesConfig(rawStages);
 
     const totalSlaDays = stages.reduce((acc, stg) => {
       const d = Number(stg.tat_days) || (stg.tat_hours ? Math.ceil(Number(stg.tat_hours) / 24) : 1);
@@ -717,6 +763,7 @@ module.exports = {
   get_kits_milestones_overview,
   get_order_stages_tat,
   update_order_stages_tat,
+  normalizeOrderStagesConfig,
   DEFAULT_MILESTONES,
   DEFAULT_STAGES,
 };

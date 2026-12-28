@@ -23,7 +23,8 @@ import Dialog from "@/Components/Dialog";
 import Button from "@/Components/Button";
 import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import axiosInstance from "@/utils/axiosInstance";
-import { addToCart, setAlert, setShowAuthDialog } from "@/features/slice";
+import { addToCart, setShowAuthDialog, getCartConflictMessage } from "@/features/slice";
+import { setAlert } from "@/features/alert.slice";
 import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function TrialKitOrderModal({
@@ -42,7 +43,7 @@ export default function TrialKitOrderModal({
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { isAuthenticated, user } = useSelector((state) => state.auth_slice);
-  const { selectedState, selectedDistrict, selectedPincode } = useSelector((state) => state.slice || {});
+  const { selectedState, selectedDistrict, selectedPincode, cart = [] } = useSelector((state) => state.slice || {});
 
   const activeStateId = selectedState?.id || selectedState?._id || user?.primaryLocation?.state?.id || user?.primaryLocation?.state?._id || null;
   const activeStateName = selectedState?.name || user?.primaryLocation?.state?.name || user?.state_name || "";
@@ -397,6 +398,13 @@ export default function TrialKitOrderModal({
       return;
     }
 
+    const trialConflictMsg = getCartConflictMessage(cart, "trial_order");
+    if (trialConflictMsg) {
+      setErrorMsg(trialConflictMsg);
+      dispatch(setAlert({ type: "error", message: trialConflictMsg }));
+      return;
+    }
+
     const effectiveQty = Number(selectedQuantity) || (purchaseMode === "loose" ? looseOrderQuantities[0] : poOrderQuantities[0]) || 25;
 
     const futureIntentPayload = {
@@ -435,14 +443,12 @@ export default function TrialKitOrderModal({
       })
     );
 
-    if (dispatch(setAlert)) {
-      dispatch(
-        setAlert({
-          status: "success",
-          message: `${trialQty} Trial Kits added for PIN ${pincode}! Proceeding to trial checkout.`,
-        })
-      );
-    }
+    dispatch(
+      setAlert({
+        type: "success",
+        message: `${trialQty} Trial Kits added for PIN ${pincode}! Proceeding to trial checkout.`,
+      })
+    );
 
     onClose();
     if (goToCheckout) {
