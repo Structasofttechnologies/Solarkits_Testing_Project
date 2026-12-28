@@ -442,7 +442,11 @@ const list_loose_orders = async (req, res) => {
         reseller_margin_inr: Math.round((o.items || []).reduce((acc, it) => acc + (it.reseller_margin_paise || 0), 0)) / 100,
         status: (o.order_status || o.status || 'CONFIRMED').toUpperCase(),
         payment_status: (o.payment_status || (o.status === 'PAID' || o.status === 'COMPLETED' ? 'PAID' : 'PENDING')).toUpperCase(),
-        payment_utr: o.payment_utr || o.payment_reference || null,
+        payment_utr: o.payment_utr || o.payment_reference || o.offline_payment?.utr_number || null,
+        offline_payment: o.offline_payment || null,
+        payment_milestones: o.payment_milestones || null,
+        assigned_vehicle: o.assigned_vehicle || null,
+        dispatch_tracking: o.dispatch_tracking || null,
         delivery_address: o.delivery_address || null,
         items: (o.items || []).map((it) => ({
           item_name: it.item_name || 'Solar Combo Kit',
@@ -658,22 +662,50 @@ const update_order_stage = async (req, res) => {
 const assign_order_vehicle = async (req, res) => {
   try {
     const { id } = req.params;
-    const { vehicle_id, is_override, override_reason } = req.body;
+    const { vehicle_id, vehicle: vehiclePayload, driver = null, is_override, override_reason } = req.body;
     const admin_user_id = req.user?._id || req.user?.id || 'admin';
 
-    const order = await assignVehicleToOrder({
-      order_id: id,
-      vehicle_id,
-      admin_user_id,
-      is_override,
+    let vehicle = vehiclePayload || null;
+    if (!vehicle && vehicle_id && mongoose.Types.ObjectId.isValid(vehicle_id)) {
+      const { DeliveryVehicle } = require('../../warehouse-panel/models/company_warehouse_db');
+      vehicle = await DeliveryVehicle.findById(vehicle_id).lean();
+    }
+    if (!vehicle) {
+      return res.status(400).json({ status: 'error', message: 'Valid vehicle_id is required.' });
+    }
+
+    const isEpc = await EpcOrder.exists({ _id: id });
+    if (isEpc) {
+      const order = await assignVehicleToOrder({
+        order_id: id,
+        vehicle,
+        driver,
+        is_recommended: is_override !== true,
+        override_reason,
+        admin_user_id,
+        req,
+      });
+      return res.json({
+        status: 'success',
+        data: order,
+        message: 'Vehicle assigned to order successfully.',
+      });
+    }
+
+    const { assignVehicleToPo } = require('../services/franchisee.po.service');
+    const fpoOrder = await assignVehicleToPo({
+      po_id: id,
+      vehicle,
+      driver,
+      is_recommended: is_override !== true,
       override_reason,
+      admin_user_id,
       req,
     });
-
     return res.json({
       status: 'success',
-      data: order,
-      message: 'Vehicle assigned to order successfully.',
+      data: fpoOrder,
+      message: 'Vehicle assigned to PO order successfully.',
     });
   } catch (err) {
     console.error('[assign_order_vehicle] Error:', err);

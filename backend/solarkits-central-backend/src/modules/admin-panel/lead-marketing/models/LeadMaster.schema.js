@@ -172,6 +172,12 @@ const leadMasterSchema = new mongoose.Schema(
       default: 'upload',
       index: true
     },
+    source_panel: {
+      type: String,
+      enum: ['lead_marketing', 'epc_marketing', null],
+      default: null,
+      index: true
+    },
     source_histories: { type: [sourceHistorySchema], default: [] },
     import_batch_ids: [{ type: String, trim: true }],
     gst_number: {

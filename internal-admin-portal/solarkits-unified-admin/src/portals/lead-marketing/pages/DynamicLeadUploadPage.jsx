@@ -193,7 +193,9 @@ export default function DynamicLeadUploadPage() {
       const mapped = buildMappedRows(new Set());
       const res = await leadMarketingHttp.post('/imports/preview', {
         rows: mapped,
-        primary_segment_key: primarySegmentKey
+        primary_segment_key: primarySegmentKey,
+        default_group_ids: groupIds,
+        default_group_names: (meta.groups || []).filter((g) => groupIds.includes(g._id)).map((g) => g.name)
       });
       if (res.data?.success) setPreviewData(res.data.data);
     } catch (err) {
@@ -303,7 +305,7 @@ export default function DynamicLeadUploadPage() {
             <FaFileUpload className="text-teal-600" /> Dynamic Multi-Sheet Excel / CSV Lead Upload
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Upload any workbook structure without fixed templates. Choose sheets, select rows, dynamically map columns &amp; custom fields, detect duplicates across sheets, and retain complete source history.
+            Upload any workbook structure without fixed templates. 1 DB Record per Lead: uploading an existing lead into a new group automatically merges that group into the existing record (no duplicate DB docs; duplicate in the same group is skipped). Campaigns auto-deduplicate on send.
           </p>
         </div>
         <button
@@ -451,11 +453,11 @@ export default function DynamicLeadUploadPage() {
             <FaFileUpload /> {fileName ? `Loaded: ${fileName}` : 'Choose Excel (.xlsx / .xls) or CSV Workbook'}
           </label>
           <p className="text-[11px] text-slate-500">
-            Supports multi-sheet Excel workbooks, dynamic header renaming, custom fields &amp; cross-sheet deduplication.
+            Supports multi-sheet Excel workbooks, dynamic header renaming, custom fields &amp; multi-group imports (duplicates allowed across Lead Marketing groups).
           </p>
         </div>
 
-        {/* Multi-Sheet Selector + Row Range + Duplicate Handling */}
+        {/* Multi-Sheet Selector + Row Range */}
         {sheetNames.length > 0 && (
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -486,12 +488,8 @@ export default function DynamicLeadUploadPage() {
                   <label className="text-[10px] font-bold block">To (0 = All)</label>
                   <input type="number" min={0} value={rowEnd} onChange={(e) => setRowEnd(e.target.value)} className="w-24 p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
                 </div>
-                <div>
-                  <label className="text-[10px] font-bold block">Duplicate Rule</label>
-                  <select value={duplicateRule} onChange={(e) => setDuplicateRule(e.target.value)} className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold">
-                    <option value="skip">Skip Duplicates (Keep Source History)</option>
-                    <option value="update">Update Existing Records &amp; Merge Tags</option>
-                  </select>
+                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  1 Lead per Email/Mobile per Group • Cross-Group Allowed
                 </div>
               </div>
             </div>
@@ -559,7 +557,7 @@ export default function DynamicLeadUploadPage() {
               disabled={busy}
               className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
             >
-              {busy ? 'Validating...' : 'Preview & Check Duplicates'}
+              {busy ? 'Validating...' : 'Preview & Check Same-Group Duplicates'}
             </button>
           </div>
         </div>
@@ -582,15 +580,17 @@ export default function DynamicLeadUploadPage() {
                 onClick={() => setPreviewFilter('valid_new')}
                 className={`px-3 py-1 rounded-lg font-bold cursor-pointer border ${previewFilter === 'valid_new' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}
               >
-                New Valid: {previewData.summary.valid_new}
+                Valid: {previewData.summary.valid_new}
               </button>
-              <button
-                type="button"
-                onClick={() => setPreviewFilter('duplicates')}
-                className={`px-3 py-1 rounded-lg font-bold cursor-pointer border ${previewFilter === 'duplicates' ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-700 border-amber-200'}`}
-              >
-                Duplicates: {(previewData.summary.duplicates_in_db || 0) + (previewData.summary.duplicates_in_file || 0)}
-              </button>
+              {((previewData.summary.duplicates_in_db || 0) + (previewData.summary.duplicates_in_file || 0)) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewFilter('duplicates')}
+                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer border ${previewFilter === 'duplicates' ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-700 border-amber-200'}`}
+                >
+                  Duplicates: {(previewData.summary.duplicates_in_db || 0) + (previewData.summary.duplicates_in_file || 0)}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setPreviewFilter('invalid')}
@@ -605,7 +605,7 @@ export default function DynamicLeadUploadPage() {
               disabled={busy || (previewData.preview_rows || []).length === 0}
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold cursor-pointer"
             >
-              {busy ? 'Importing...' : `Confirm & Import (${duplicateRule === 'update' ? 'Update Duplicates' : 'Skip Duplicates'})`}
+              {busy ? 'Importing...' : 'Confirm & Import Leads'}
             </button>
           </div>
 

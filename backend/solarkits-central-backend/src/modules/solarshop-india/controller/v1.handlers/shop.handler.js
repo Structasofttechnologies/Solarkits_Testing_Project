@@ -4247,17 +4247,29 @@ const gst_verify_otp = async (req, res) => {
     );
 
     if (!companyId) {
-      // Create new EpcCompany in database — do NOT add state_id to working_states until Admin verifies GSTIN
-      const company = await EpcCompany.create({
-        name: tradeName || legalName,
-        legal_name: legalName,
-        brand_name: tradeName || null,
+      // Prevent duplicate EpcCompany creation: check email, phone variants, and GSTIN first
+      const { findExistingEpcCompany } = require("../../utils/epcDedup.util");
+      const existingCompany = await findExistingEpcCompany(EpcCompany, {
         email: account.email,
-        source: 'verified',
-        working_states: []
+        phone: account.whatsapp || account.mobile || account.registered_whatsapp,
+        gstin: formattedGst || account.gstin,
       });
+      if (existingCompany) {
+        companyId = existingCompany._id;
+      } else {
+        const company = await EpcCompany.create({
+          name: tradeName || legalName,
+          legal_name: legalName,
+          brand_name: tradeName || null,
+          email: account.email,
+          mobile_number: account.whatsapp || account.mobile || null,
+          gst_number: formattedGst || account.gstin || null,
+          source: 'verified',
+          working_states: []
+        });
+        companyId = company._id;
+      }
 
-      companyId = company._id;
       account.company_id = companyId;
       await account.save();
     }

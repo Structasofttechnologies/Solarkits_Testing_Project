@@ -26,9 +26,17 @@ const schema = new mongoose.Schema({
         index: true
     },
     sku_id:       { type: mongoose.Schema.Types.ObjectId, ref: 'pc_product_skus', default: null },
+    sku_code:     { type: String, trim: true, default: null },
     combo_kit_id: { type: mongoose.Schema.Types.ObjectId, default: null },
+    kit_name:     { type: String, trim: true, default: null },
+    template_id:  { type: mongoose.Schema.Types.ObjectId, default: null },
+    subtype_id:   { type: mongoose.Schema.Types.ObjectId, default: null },
+    product_id:   { type: mongoose.Schema.Types.ObjectId, default: null },
     brand_id:     { type: mongoose.Schema.Types.ObjectId, ref: 'brands', default: null },
     product_name: { type: String, trim: true, default: null },
+    supply_capacity: { type: Number, default: 0, min: 0 },
+    moq:             { type: Number, default: 0, min: 0 },
+    lead_time_days:  { type: Number, default: 0, min: 0 },
 
     // Boss SS 4 (10:03 am): choose rates under project type and product type
     project_type: { type: String, trim: true, required: true, index: true }, // e.g. residential / commercial / industrial (from master)

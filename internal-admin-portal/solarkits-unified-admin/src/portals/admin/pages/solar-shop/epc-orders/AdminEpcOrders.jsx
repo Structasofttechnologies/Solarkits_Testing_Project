@@ -144,17 +144,11 @@ export default function AdminEpcOrders() {
       if (dateRange.from) params.from_date = dateRange.from;
       if (dateRange.to) params.to_date = dateRange.to;
 
-      // Map quick tabs
-      if (activeTab === "awaiting_admin") {
-        params.verification_status = "submitted_for_approval";
-      } else if (activeTab === "approved_paid") {
-        params.verification_status = "approved";
+      // Map quick tabs to backend tab filters (keeps counts & rows 100% aligned)
+      if (["awaiting_admin", "approved_paid", "rejected", "offline_pending"].includes(activeTab)) {
+        params.tab = activeTab;
       } else if (activeTab === "returned") {
         params.verification_status = "returned";
-      } else if (activeTab === "rejected") {
-        params.verification_status = "rejected";
-      } else if (activeTab === "offline_pending") {
-        params.verification_status = "pending";
       } else if (activeTab === "delays") {
         params.delay_only = "true";
       }
@@ -982,7 +976,7 @@ export default function AdminEpcOrders() {
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
                             <MdClose size={11} /> Rejected
                           </span>
-                        ) : offStatus === "submitted_for_approval" ? (
+                        ) : (offStatus === "submitted_for_approval" || (offStatus === "approved" && admStatus !== "approved" && admStatus !== "rejected")) ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 animate-pulse">
                             Awaiting Admin
                           </span>
@@ -1021,8 +1015,8 @@ export default function AdminEpcOrders() {
                       {/* 11. Actions */}
                       <td className="py-3 px-3 text-center">
                         <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                          {/* Admin Review & Approval Button - only for offline payments submitted for approval */}
-                          {(!isOnlineOrder && offStatus === "submitted_for_approval") && (
+                          {/* Admin Review & Approval Button - for offline payments verified by Accounts / submitted for approval */}
+                          {(!isOnlineOrder && (offStatus === "submitted_for_approval" || (offStatus === "approved" && admStatus !== "approved" && admStatus !== "rejected"))) && (
                             <button
                               type="button"
                               onClick={() => handleOpenAdminModal(o)}

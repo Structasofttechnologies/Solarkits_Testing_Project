@@ -3442,7 +3442,7 @@ const get_unified_epc_orders = async (req, res) => {
         payment_gateway_used: { $ne: 'icici_ecollection' },
         $or: [
           { 'offline_payment.verification_status': 'submitted_for_approval' },
-          { 'offline_payment.admin_approval_status': 'pending', 'offline_payment.verification_status': 'approved' }
+          { 'offline_payment.admin_approval_status': { $in: ['pending', null] }, 'offline_payment.verification_status': 'approved' }
         ]
       });
       fpoAndConditions.push({
@@ -3450,7 +3450,7 @@ const get_unified_epc_orders = async (req, res) => {
         payment_gateway_used: { $ne: 'icici_ecollection' },
         $or: [
           { 'offline_payment.verification_status': 'submitted_for_approval' },
-          { 'offline_payment.admin_approval_status': 'pending', 'offline_payment.verification_status': 'approved' }
+          { 'offline_payment.admin_approval_status': { $in: ['pending', null] }, 'offline_payment.verification_status': 'approved' }
         ]
       });
     } else if (tab === 'approved_paid') {
@@ -3973,15 +3973,18 @@ const get_unified_epc_orders = async (req, res) => {
       }
 
       const isOnline = o.payment_method === 'icici_ecollection' || o.payment_gateway_used === 'icici_ecollection';
+      const offVer = o.offline_payment?.verification_status || 'pending';
+      const admApp = o.offline_payment?.admin_approval_status || 'pending';
+      const isAwaitingAdmin = !isOnline && (offVer === 'submitted_for_approval' || (offVer === 'approved' && admApp === 'pending'));
       if (isOnline) {
         onlineCount++;
         onlineVolume += amt;
       } else {
         offlineCount++;
-        if (tracking.customer_payment_status === 'Verification Pending') {
-          offlinePendingCount++;
-        } else if (tracking.customer_payment_status === 'Awaiting Admin Approval') {
+        if (isAwaitingAdmin) {
           awaitingAdminCount++;
+        } else if (tracking.customer_payment_status === 'Verification Pending') {
+          offlinePendingCount++;
         }
       }
 

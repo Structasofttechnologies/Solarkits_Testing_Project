@@ -660,9 +660,12 @@ const resolveCampaignTargetLeads = async (targeting = {}) => {
   );
 
   const eligible = [];
+  const seenEmails = new Set();
+  const seenPhones = new Set();
   let suppressedSkipped = 0;
   let noEmailSkipped = 0;
   let noPhoneSkipped = 0;
+  let duplicateSkipped = 0;
 
   for (const lead of candidates) {
     const em = normalizeEmail(lead.email);
@@ -679,6 +682,11 @@ const resolveCampaignTargetLeads = async (targeting = {}) => {
         suppressedSkipped += 1;
         continue;
       }
+      if (seenEmails.has(em)) {
+        duplicateSkipped += 1;
+        continue;
+      }
+      seenEmails.add(em);
     } else if (channel === 'whatsapp') {
       if (!hasPhone) {
         noPhoneSkipped += 1;
@@ -688,6 +696,11 @@ const resolveCampaignTargetLeads = async (targeting = {}) => {
         suppressedSkipped += 1;
         continue;
       }
+      if (seenPhones.has(ph10)) {
+        duplicateSkipped += 1;
+        continue;
+      }
+      seenPhones.add(ph10);
     } else {
       // 'both': keep lead if at least one active, non-suppressed channel exists
       const emailOk = hasEmail && !unsubEmailSet.has(em);
@@ -700,11 +713,17 @@ const resolveCampaignTargetLeads = async (targeting = {}) => {
         suppressedSkipped += 1;
         continue;
       }
+      if ((emailOk && seenEmails.has(em)) || (phoneOk && seenPhones.has(ph10))) {
+        duplicateSkipped += 1;
+        continue;
+      }
+      if (emailOk) seenEmails.add(em);
+      if (phoneOk) seenPhones.add(ph10);
     }
     eligible.push(lead);
   }
 
-  return { eligible, suppressedSkipped, noEmailSkipped, noPhoneSkipped };
+  return { eligible, suppressedSkipped, noEmailSkipped, noPhoneSkipped, duplicateSkipped };
 };
 
 const previewCampaignAudience = async (req, res) => {
@@ -720,6 +739,7 @@ const previewCampaignAudience = async (req, res) => {
       data: {
         eligible_count: result.eligible.length,
         suppressed_skipped: result.suppressedSkipped,
+        duplicates_skipped: result.duplicateSkipped || 0,
         no_email_skipped: result.noEmailSkipped,
         no_phone_skipped: result.noPhoneSkipped || 0,
         email_eligible_count: emailEligibleCount,

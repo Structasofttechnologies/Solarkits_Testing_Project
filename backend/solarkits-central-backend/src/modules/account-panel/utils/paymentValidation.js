@@ -231,48 +231,51 @@ async function checkDuplicateUtr(
 ) {
   if (!normalizedUtr) return { isDuplicate: false, conflictSource: null };
 
-  if (PurchaseOrder) {
-    const poQuery = { 'payment_details.reference_no': normalizedUtr };
-    if (excludePoId) {
-      poQuery._id = { $ne: excludePoId };
-    }
-    const existingPo = await PurchaseOrder.findOne(poQuery).select('po_number').lean();
-    if (existingPo) {
-      return {
-        isDuplicate: true,
-        conflictSource: `Purchase Order ${existingPo.po_number || existingPo._id}`,
-      };
-    }
+  const [existingPo, existingPi] = await Promise.all([
+    PurchaseOrder
+      ? PurchaseOrder.findOne(
+          excludePoId
+            ? { 'payment_details.reference_no': normalizedUtr, _id: { $ne: excludePoId } }
+            : { 'payment_details.reference_no': normalizedUtr }
+        ).select('po_number').lean()
+      : Promise.resolve(null),
+    PurchaseIndent
+      ? PurchaseIndent.findOne({
+          $or: [
+            { 'payment.advance_payment.utr_number': normalizedUtr },
+            { 'payment.balance_payment.utr_number': normalizedUtr },
+            { 'payment.actual_payment.utr_number': normalizedUtr },
+          ],
+        })
+          .select('pi_number payment.advance_payment.utr_number payment.balance_payment.utr_number payment.actual_payment.utr_number')
+          .lean()
+      : Promise.resolve(null),
+  ]);
+
+  if (existingPo) {
+    return {
+      isDuplicate: true,
+      conflictSource: `Purchase Order ${existingPo.po_number || existingPo._id}`,
+    };
   }
 
-  if (PurchaseIndent) {
-    const orClauses = [
-      { 'payment.advance_payment.utr_number': normalizedUtr },
-      { 'payment.balance_payment.utr_number': normalizedUtr },
-      { 'payment.actual_payment.utr_number': normalizedUtr },
-    ];
-    const existingPi = await PurchaseIndent.findOne({ $or: orClauses })
-      .select('pi_number payment.advance_payment.utr_number payment.balance_payment.utr_number payment.actual_payment.utr_number')
-      .lean();
+  if (existingPi) {
+    const samePi = excludePiId && String(existingPi._id) === String(excludePiId);
+    const advSame = existingPi.payment?.advance_payment?.utr_number === normalizedUtr;
+    const balSame = existingPi.payment?.balance_payment?.utr_number === normalizedUtr;
+    const actSame = existingPi.payment?.actual_payment?.utr_number === normalizedUtr;
 
-    if (existingPi) {
-      const samePi = excludePiId && String(existingPi._id) === String(excludePiId);
-      const advSame = existingPi.payment?.advance_payment?.utr_number === normalizedUtr;
-      const balSame = existingPi.payment?.balance_payment?.utr_number === normalizedUtr;
-      const actSame = existingPi.payment?.actual_payment?.utr_number === normalizedUtr;
+    const isSelfOverwrite =
+      samePi &&
+      ((excludeMilestone === 'advance' && advSame && !balSame) ||
+        (excludeMilestone === 'balance' && balSame && !advSame) ||
+        (excludeMilestone === 'full' && actSame));
 
-      const isSelfOverwrite =
-        samePi &&
-        ((excludeMilestone === 'advance' && advSame && !balSame) ||
-          (excludeMilestone === 'balance' && balSame && !advSame) ||
-          (excludeMilestone === 'full' && actSame));
-
-      if (!isSelfOverwrite) {
-        return {
-          isDuplicate: true,
-          conflictSource: `Purchase Indent ${existingPi.pi_number || existingPi._id}`,
-        };
-      }
+    if (!isSelfOverwrite) {
+      return {
+        isDuplicate: true,
+        conflictSource: `Purchase Indent ${existingPi.pi_number || existingPi._id}`,
+      };
     }
   }
 

@@ -104,9 +104,20 @@ export default function NewOrdersProcurement() {
   // State: Modals & Submission
   // ───────────────────────────────────────────────────────────────────────────
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [approvalBlockModal, setApprovalBlockModal] = useState({ isOpen: false, orders: [] });
   const [submitting, setSubmitting] = useState(false);
   const [submittedGroup, setSubmittedGroup] = useState(null);
   const [notification, setNotification] = useState(null);
+
+  const isOrderBlockedByApproval = (o) => {
+    const s = String(o?.status || "").trim();
+    return [
+      "Pending Payment Verification",
+      "Awaiting Admin Approval",
+      "Awaiting Payment",
+      "Pending Account Processing",
+    ].includes(s);
+  };
 
   const showNotification = (type, message) => {
     setNotification({ type, message });
@@ -180,13 +191,16 @@ export default function NewOrdersProcurement() {
           setFilterCounts(res.filter_counts);
         }
 
-        // Automatic order-count selection up to limit if 'auto' method is chosen
+        // Automatic order-count selection up to limit if 'auto' method is chosen (approved orders only)
         if (selectionMethod === "auto") {
-          const autoSelected = list.slice(0, orderCountLimit).map((o) => o.id);
+          const eligibleList = list.filter((o) => !isOrderBlockedByApproval(o));
+          const autoSelected = eligibleList.slice(0, orderCountLimit).map((o) => o.id);
           setSelectedOrderIds(autoSelected);
         } else {
-          // In manual mode, retain only previously selected orders that still exist in the new list
-          setSelectedOrderIds((prev) => prev.filter((id) => list.some((o) => o.id === id)));
+          // In manual mode, retain only previously selected eligible orders that still exist in the new list
+          setSelectedOrderIds((prev) =>
+            prev.filter((id) => list.some((o) => o.id === id && !isOrderBlockedByApproval(o)))
+          );
         }
       }
     } catch (err) {
@@ -205,10 +219,11 @@ export default function NewOrdersProcurement() {
     fetchOrders();
   }, [fetchOrders]);
 
-  // When order count limit changes, auto-select if in auto mode
+  // When order count limit changes, auto-select only eligible approved orders if in auto mode
   useEffect(() => {
     if (selectionMethod === "auto" && orders.length > 0) {
-      const autoSelected = orders.slice(0, orderCountLimit).map((o) => o.id);
+      const eligibleList = orders.filter((o) => !isOrderBlockedByApproval(o));
+      const autoSelected = eligibleList.slice(0, orderCountLimit).map((o) => o.id);
       setSelectedOrderIds(autoSelected);
     }
   }, [orderCountLimit, selectionMethod, orders]);
@@ -251,14 +266,30 @@ export default function NewOrdersProcurement() {
   // 4. Selection Handlers
   // ───────────────────────────────────────────────────────────────────────────
   const handleToggleSelectAll = () => {
-    if (selectedOrderIds.length === orders.length) {
+    const eligibleOrders = orders.filter((o) => !isOrderBlockedByApproval(o));
+    const blockedOrders = orders.filter((o) => isOrderBlockedByApproval(o));
+    if (eligibleOrders.length === 0) {
+      if (blockedOrders.length > 0) {
+        setApprovalBlockModal({ isOpen: true, orders: blockedOrders.slice(0, 8) });
+      }
+      return;
+    }
+    if (selectedOrderIds.length === eligibleOrders.length) {
       setSelectedOrderIds([]);
     } else {
-      setSelectedOrderIds(orders.slice(0, orderCountLimit).map((o) => o.id));
+      setSelectedOrderIds(eligibleOrders.slice(0, orderCountLimit).map((o) => o.id));
+      if (blockedOrders.length > 0) {
+        setApprovalBlockModal({ isOpen: true, orders: blockedOrders.slice(0, 8) });
+      }
     }
   };
 
   const handleToggleOrder = (id) => {
+    const targetOrder = orders.find((o) => o.id === id);
+    if (targetOrder && isOrderBlockedByApproval(targetOrder) && !selectedOrderIds.includes(id)) {
+      setApprovalBlockModal({ isOpen: true, orders: [targetOrder] });
+      return;
+    }
     setSelectionMethod("manual");
     setSelectedOrderIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -327,6 +358,14 @@ export default function NewOrdersProcurement() {
   const handleConfirmSendToProcurement = async () => {
     if (selectedOrderIds.length === 0) {
       showNotification("error", "Please select at least one order to proceed.");
+      return;
+    }
+    const blockedSelected = orders.filter(
+      (o) => selectedOrderIds.includes(o.id) && isOrderBlockedByApproval(o)
+    );
+    if (blockedSelected.length > 0) {
+      setShowConfirmModal(false);
+      setApprovalBlockModal({ isOpen: true, orders: blockedSelected });
       return;
     }
 
@@ -1880,7 +1919,16 @@ export default function NewOrdersProcurement() {
         <div className="flex justify-end">
           <button
             type="button"
-            onClick={() => setShowConfirmModal(true)}
+            onClick={() => {
+              const blockedSelected = orders.filter(
+                (o) => selectedOrderIds.includes(o.id) && isOrderBlockedByApproval(o)
+              );
+              if (blockedSelected.length > 0) {
+                setApprovalBlockModal({ isOpen: true, orders: blockedSelected });
+                return;
+              }
+              setShowConfirmModal(true);
+            }}
             disabled={selectedOrderIds.length === 0 || submitting}
             className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-black text-sm uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -2012,6 +2060,60 @@ export default function NewOrdersProcurement() {
                   Confirm &amp; Send to Supplier Payment
                 </>
               )}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Admin Approval Restriction Popup */}
+      <Dialog
+        isOpen={approvalBlockModal.isOpen}
+        onClose={() => setApprovalBlockModal({ isOpen: false, orders: [] })}
+        title="Admin Approval Required First"
+      >
+        <div className="space-y-4 p-2 text-xs">
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 space-y-1.5">
+            <div className="font-black text-sm flex items-center gap-2">
+              <FaExclamationTriangle className="text-amber-600 shrink-0" />
+              <span>Order abhi Admin se approve nahi hua hai</span>
+            </div>
+            <p className="leading-relaxed">
+              Pehle <strong>Admin Panel → Solar Shop → EPC Orders &amp; Approvals</strong> mein jaakar niche diye gaye order(s) ko verify / approve karein. Approval ke baad hi aap inhe select karke Procurement mein bhej sakte hain.
+            </p>
+          </div>
+
+          <div className="max-h-48 overflow-y-auto divide-y divide-border rounded-xl border border-border bg-surface">
+            {approvalBlockModal.orders.map((ord) => (
+              <div key={ord.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono font-black text-text-primary">{ord.order_number}</span>
+                  <span className="block text-[10px] text-text-muted">{ord.customer_name}</span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
+                  {ord.status}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setApprovalBlockModal({ isOpen: false, orders: [] })}
+              className="px-4 py-2 rounded-xl border border-border bg-surface hover:bg-surface-hover text-text-secondary font-bold cursor-pointer"
+            >
+              OK, Samajh Gaya
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setApprovalBlockModal({ isOpen: false, orders: [] });
+                window.open("/admin-panel/solar-shop/order-approvals", "_blank", "noopener,noreferrer");
+              }}
+              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <FaArrowRight className="w-3 h-3" />
+              Open EPC Orders &amp; Approvals
             </button>
           </div>
         </div>

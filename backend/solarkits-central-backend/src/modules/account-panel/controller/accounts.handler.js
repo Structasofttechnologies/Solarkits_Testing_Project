@@ -2480,36 +2480,44 @@ const get_pending_epc_franchise_orders = async (req, res) => {
   try {
     const { EpcOrder, FpoOrder, EpcAccount, Reseller } = require('../../admin-panel/models/india_solarshop_db');
 
-    // 1. Fetch EPC orders awaiting stock procurement
-    // Orders that are paid/verified and not yet delivered or cancelled qualify for supplier procurement.
-    const epcOrders = await EpcOrder.find({
-      order_status: { $nin: ['cancelled', 'delivered'] },
-      payment_status: { $in: ['captured', 'pending_verification', 'pending'] },
-    })
-      .populate('epc_id', 'name email whatsapp gstin company_name gstin_trade_name gstin_legal_name')
-      .populate('warehouse_id', 'warehouse_code address')
-      .sort({ created_at: -1 })
-      .lean();
-
-    // 2. Fetch Franchise orders (FpoOrder) awaiting stock procurement
-    // CRITICAL: Only paid/confirmed orders (Accounts payment verified) qualify for supplier procurement.
-    // Master PO quota containers (order_type === 'po_order') await actual repeat kit orders and are excluded.
-    const fpoOrders = await FpoOrder.find({
-      status: { $nin: ['DRAFT', 'SUBMITTED', 'PENDING_PAYMENT', 'PAYMENT_PENDING_VERIFICATION', 'REJECTED', 'CANCELLED', 'DELIVERED', 'COMPLETED'] },
-      order_type: { $ne: 'po_order' },
-      deleted_at: null,
-    })
-      .populate('franchisee_id', 'business_name name company_name email mobile gst_number gstin contact_person')
-      .populate('epc_id', 'name company_name email whatsapp gstin')
-      .sort({ created_at: -1 })
-      .lean();
-
+    // 1-3. Fetch EPC orders, Franchise orders, and existing POs in parallel
     const targetProcurementType = (req.query.procurement_type || 'all').toLowerCase(); // 'panel' | 'inverter' | 'bos' | 'all'
 
-    // 3. Check which orders are linked to paid/pending POs separately for Panel, Inverter and BOS/Kit
-    const existingPOs = await PurchaseOrder.find({
-      status: { $in: ['pending', 'accepted', 'invoiced', 'paid', 'delivered'] }
-    }).select('source_orders status procurement_type po_number supplier_id supplier_name supplier_brand').populate('supplier_id', 'company_name brand_name gst_number').lean();
+    const [epcOrders, fpoOrders, existingPOs] = await Promise.all([
+      EpcOrder.find({
+        order_status: { $nin: ['cancelled', 'delivered'] },
+        payment_status: { $in: ['captured', 'pending_verification', 'pending'] },
+      })
+        .populate('epc_id', 'name email whatsapp gstin company_name gstin_trade_name gstin_legal_name')
+        .populate('warehouse_id', 'warehouse_code address')
+        .sort({ created_at: -1 })
+        .lean(),
+      // CRITICAL: Only paid/confirmed orders (Accounts payment verified) qualify for supplier procurement.
+      // Master PO quota containers (order_type === 'po_order') await actual repeat kit orders and are excluded.
+      FpoOrder.find({
+        status: { $nin: ['DRAFT', 'SUBMITTED', 'PENDING_PAYMENT', 'PAYMENT_PENDING_VERIFICATION', 'REJECTED', 'CANCELLED', 'DELIVERED', 'COMPLETED'] },
+        order_type: { $ne: 'po_order' },
+        deleted_at: null,
+      })
+        .populate('franchisee_id', 'business_name name company_name email mobile gst_number gstin contact_person')
+        .populate('epc_id', 'name company_name email whatsapp gstin')
+        .sort({ created_at: -1 })
+        .lean(),
+      // Check which orders are linked to paid/pending POs separately for Panel, Inverter and BOS/Kit
+      PurchaseOrder.find({
+        status: { $in: ['pending', 'accepted', 'invoiced', 'paid', 'delivered'] }
+      }).select('source_orders status procurement_type po_number supplier_id supplier_name supplier_brand').populate('supplier_id', 'company_name brand_name gst_number').lean(),
+    ]);
+
+    // Per-request promise cache to avoid N+1 MongoDB queries for identical kits across orders
+    const kitPromiseCache = new Map();
+    const resolveKitCached = (kitId, qty, name, cap) => {
+      const key = `${kitId}|${qty}|${name || ''}|${cap || ''}`;
+      if (!kitPromiseCache.has(key)) {
+        kitPromiseCache.set(key, resolveKitComponents(kitId, qty, name, cap));
+      }
+      return kitPromiseCache.get(key);
+    };
 
     const panelLinkedMap = new Map();   // order_id -> { po_id, po_number, status, supplier_name, supplier_brand }
     const inverterLinkedMap = new Map(); // order_id -> { po_id, po_number, status, supplier_name, supplier_brand }
@@ -2592,7 +2600,7 @@ const get_pending_epc_franchise_orders = async (req, res) => {
       const items = await Promise.all((o.items || []).map(async it => {
         const isKitItem = Boolean(it.kit_id) || it.scope_type === 'kit' || (it.item_name || '').toLowerCase().includes('kit') || (it.item_name || '').toLowerCase().includes('solution') || (it.item_name === 'Solar Component' && Boolean(it.kit_id));
         const breakdown = (isKitItem && it.kit_id)
-          ? await resolveKitComponents(it.kit_id, it.quantity, it.item_name, it.capacity)
+          ? await resolveKitCached(it.kit_id, it.quantity, it.item_name, it.capacity)
           : null;
 
         const resolvedItemName = (it.item_name && it.item_name !== 'Solar Component')
@@ -2710,7 +2718,7 @@ const get_pending_epc_franchise_orders = async (req, res) => {
       const items = await Promise.all((o.items || []).map(async it => {
         const isKitItem = Boolean(it.kit_id) || it.scope_type === 'kit' || (it.item_name || '').toLowerCase().includes('kit') || (it.item_name || '').toLowerCase().includes('solution');
         const breakdown = (isKitItem && it.kit_id)
-          ? await resolveKitComponents(it.kit_id, it.quantity, it.item_name, null)
+          ? await resolveKitCached(it.kit_id, it.quantity, it.item_name, null)
           : null;
 
         const resolvedItemName = (it.item_name && it.item_name !== 'Solar Component')
@@ -4614,6 +4622,38 @@ const create_procurement_group = async (req, res) => {
       FpoOrder.find({ _id: { $in: order_ids } }),
     ]);
 
+    // Strict gate: Block unapproved EPC / FPO orders from being sent to Procurement
+    const unapprovedEpc = epcList.filter((o) => {
+      const isOnlinePaid =
+        (o.payment_method === 'icici_ecollection' || o.payment_gateway_used === 'icici_ecollection') &&
+        ['captured', 'paid'].includes(String(o.payment_status || '').toLowerCase());
+      const isApprovedOffline = o.offline_payment?.admin_approval_status === 'approved';
+      const isOfficial = o.is_official_order_generated !== false;
+      const isPaymentVerified =
+        (isApprovedOffline || isOnlinePaid || String(o.payment_status || '').toLowerCase() === 'captured') && isOfficial;
+      return !isPaymentVerified;
+    });
+    const unapprovedFpo = fpoList.filter((o) => {
+      const m1 = (o.payment_milestones?.milestones || []).find((m) => m.milestone_number === 1);
+      const isM1Approved =
+        ['APPROVED', 'CONFIRMED', 'ADVANCE_PAID', 'PROCESSING', 'PAID', 'VALIDATED'].includes(o.status) ||
+        ['advance_paid', 'paid'].includes(String(o.payment_status || '').toLowerCase()) ||
+        m1?.payment_status === 'approved' ||
+        o.offline_payment?.verification_status === 'approved';
+      return !isM1Approved;
+    });
+    if (unapprovedEpc.length > 0 || unapprovedFpo.length > 0) {
+      const blockedNums = [
+        ...unapprovedEpc.map((o) => o.order_number || String(o._id)),
+        ...unapprovedFpo.map((o) => o.order_number || o.po_number || String(o._id)),
+      ].join(', ');
+      return res.status(400).json({
+        status: 'error',
+        code: 'ADMIN_APPROVAL_REQUIRED',
+        message: `Pehle Admin Panel → EPC Orders & Approvals mein jaakar order (${blockedNums}) ko verify / approve karein. Approval ke baad hi Procurement mein bhej sakte hain.`,
+      });
+    }
+
     let orderNumbers = [
       ...epcList.map(o => o.order_number),
       ...fpoList.map(o => o.order_number || o.po_number),
@@ -4815,8 +4855,94 @@ const list_procurement_groups = async (req, res) => {
       .lean();
 
     const { EpcOrder, FpoOrder } = require('../../admin-panel/models/india_solarshop_db');
+    const PurchaseIndentModel = require('../models/company_warehouse_db/PurchaseIndent.schema');
+    const allGroupIds = list.map(g => g.group_id).filter(Boolean);
+    const allMatchingPis = allGroupIds.length
+      ? await PurchaseIndentModel.find({
+          $or: [
+            { group_id: { $in: allGroupIds } },
+            { batch_id: { $in: allGroupIds } }
+          ]
+        }).lean().catch(() => [])
+      : [];
 
-    const enrichedList = await Promise.all(list.map(async (group) => {
+    // Batch-fetch all EpcOrders, FpoOrders, and linked PurchaseOrders once in parallel (eliminates N+1 per-group queries)
+    const missingOrderIds = [];
+    const allGroupOrderIds = [];
+    const allGroupOrderNums = [];
+    for (const group of list) {
+      const hasInlineOrders = Array.isArray(group.source_orders) && group.source_orders.length > 0;
+      if (hasInlineOrders) {
+        for (const o of group.source_orders) {
+          const id = o.id || o._id;
+          if (id && mongoose.Types.ObjectId.isValid(String(id))) allGroupOrderIds.push(new mongoose.Types.ObjectId(String(id)));
+          if (o.order_number) allGroupOrderNums.push(o.order_number);
+        }
+      } else {
+        for (const id of group.order_ids || []) {
+          if (id && mongoose.Types.ObjectId.isValid(String(id))) {
+            const oid = new mongoose.Types.ObjectId(String(id));
+            missingOrderIds.push(oid);
+            allGroupOrderIds.push(oid);
+          }
+        }
+        for (const num of group.order_numbers || []) {
+          if (num) allGroupOrderNums.push(num);
+        }
+      }
+    }
+
+    const poOrAll = [];
+    if (allGroupOrderIds.length > 0) poOrAll.push({ 'source_orders.order_id': { $in: allGroupOrderIds } });
+    if (allGroupOrderNums.length > 0) poOrAll.push({ 'source_orders.order_number': { $in: allGroupOrderNums } });
+
+    const [batchedEpcs, batchedFpos, batchedPos] = await Promise.all([
+      missingOrderIds.length > 0
+        ? EpcOrder.find({ _id: { $in: missingOrderIds } })
+            .populate('epc_id', 'name email company_name whatsapp gstin')
+            .select('order_number epc_id delivery_address items grand_total_paise created_at payment_status')
+            .lean()
+            .catch(() => [])
+        : [],
+      missingOrderIds.length > 0
+        ? FpoOrder.find({ _id: { $in: missingOrderIds } })
+            .populate('franchisee_id', 'business_name name company_name email mobile gst_number')
+            .select('order_number franchisee_id state_name district_name pincode items total_amount created_at')
+            .lean()
+            .catch(() => [])
+        : [],
+      poOrAll.length > 0
+        ? PurchaseOrder.find({
+            status: { $ne: 'cancelled' },
+            $or: poOrAll,
+          })
+            .select('po_number supplier_id supplier_name supplier_brand procurement_type po_type status payment_details source_orders')
+            .lean()
+            .catch(() => [])
+        : [],
+    ]);
+
+    const epcOrderMap = new Map(batchedEpcs.map(o => [String(o._id), o]));
+    const fpoOrderMap = new Map(batchedFpos.map(o => [String(o._id), o]));
+
+    const posByOrderId = new Map();
+    const posByOrderNum = new Map();
+    for (const po of batchedPos) {
+      for (const so of po.source_orders || []) {
+        if (so.order_id) {
+          const k = String(so.order_id);
+          if (!posByOrderId.has(k)) posByOrderId.set(k, []);
+          posByOrderId.get(k).push(po);
+        }
+        if (so.order_number) {
+          const k = String(so.order_number);
+          if (!posByOrderNum.has(k)) posByOrderNum.set(k, []);
+          posByOrderNum.get(k).push(po);
+        }
+      }
+    }
+
+    const enrichedList = list.map((group) => {
       let sourceOrders = [];
 
       // A. Check if direct source_orders array was saved with the document
@@ -4836,51 +4962,39 @@ const list_procurement_groups = async (req, res) => {
         }));
       }
 
-      // B. Lookup in EpcOrder and FpoOrder
+      // B. Lookup in pre-fetched epcOrderMap and fpoOrderMap
       if (sourceOrders.length === 0) {
-        try {
-          const [epcs, fpos] = await Promise.all([
-            EpcOrder.find({ _id: { $in: group.order_ids || [] } })
-              .populate('epc_id', 'name email company_name whatsapp gstin')
-              .select('order_number epc_id delivery_address items grand_total_paise created_at payment_status')
-              .lean(),
-            FpoOrder.find({ _id: { $in: group.order_ids || [] } })
-              .populate('franchisee_id', 'business_name name company_name email mobile gst_number')
-              .select('order_number franchisee_id state_name district_name pincode items total_amount created_at')
-              .lean(),
-          ]);
-
-          sourceOrders = [
-            ...epcs.map(o => ({
-              id: o._id,
-              order_number: o.order_number,
-              order_type: 'epc',
-              customer_name: o.epc_id?.name || o.epc_id?.company_name || 'EPC Buyer',
-              contact: o.epc_id?.whatsapp || o.epc_id?.email || '-',
-              state: o.delivery_address?.state_name || 'Gujarat',
-              district: o.delivery_address?.district_name || 'Rajkot',
-              pincode: o.delivery_address?.pincode || '-',
-              kits: (o.items || []).reduce((acc, it) => acc + (Number(it.quantity) || 1), 0),
-              amount: (o.grand_total_paise || 0) / 100,
-              payment_status: o.payment_status || 'captured',
-            })),
-            ...fpos.map(o => ({
-              id: o._id,
-              order_number: o.order_number,
-              order_type: 'franchise',
-              customer_name: o.franchisee_id?.business_name || o.franchisee_id?.name || 'Franchise Partner',
-              contact: o.franchisee_id?.mobile || o.franchisee_id?.email || '-',
-              state: o.state_name || 'Gujarat',
-              district: o.district_name || 'Ahmedabad',
-              pincode: o.pincode || '-',
-              kits: (o.items || []).reduce((acc, it) => acc + (Number(it.quantity) || 1), 0),
-              amount: Number(o.total_amount) || 0,
-              payment_status: 'captured',
-            })),
-          ];
-        } catch (errPopulate) {
-          console.error('Error populating source orders for group:', errPopulate.message);
-        }
+        const gIds = (group.order_ids || []).map(id => String(id));
+        const epcs = gIds.map(id => epcOrderMap.get(id)).filter(Boolean);
+        const fpos = gIds.map(id => fpoOrderMap.get(id)).filter(Boolean);
+        sourceOrders = [
+          ...epcs.map(o => ({
+            id: o._id,
+            order_number: o.order_number,
+            order_type: 'epc',
+            customer_name: o.epc_id?.name || o.epc_id?.company_name || 'EPC Buyer',
+            contact: o.epc_id?.whatsapp || o.epc_id?.email || '-',
+            state: o.delivery_address?.state_name || 'Gujarat',
+            district: o.delivery_address?.district_name || 'Rajkot',
+            pincode: o.delivery_address?.pincode || '-',
+            kits: (o.items || []).reduce((acc, it) => acc + (Number(it.quantity) || 1), 0),
+            amount: (o.grand_total_paise || 0) / 100,
+            payment_status: o.payment_status || 'captured',
+          })),
+          ...fpos.map(o => ({
+            id: o._id,
+            order_number: o.order_number,
+            order_type: 'franchise',
+            customer_name: o.franchisee_id?.business_name || o.franchisee_id?.name || 'Franchise Partner',
+            contact: o.franchisee_id?.mobile || o.franchisee_id?.email || '-',
+            state: o.state_name || 'Gujarat',
+            district: o.district_name || 'Ahmedabad',
+            pincode: o.pincode || '-',
+            kits: (o.items || []).reduce((acc, it) => acc + (Number(it.quantity) || 1), 0),
+            amount: Number(o.total_amount) || 0,
+            payment_status: 'captured',
+          })),
+        ];
       }
 
       // C. Robust fallback if no orders found yet (e.g. mock orders, newly generated IDs)
@@ -5003,19 +5117,26 @@ const list_procurement_groups = async (req, res) => {
 
       const totalValue = sourceOrders.reduce((sum, o) => sum + (o.amount || 0), 0) || (group.total_kits * 125000);
 
-      // F. Cross-check existing PurchaseOrders (CPO-...) for orders in this group to mark paid BOM rows
-      const groupOrderIds = sourceOrders.map(o => o.id).filter(id => mongoose.Types.ObjectId.isValid(String(id)));
-      const groupOrderNums = sourceOrders.map(o => o.order_number).filter(Boolean);
-      let linkedPos = [];
-      if (groupOrderIds.length > 0 || groupOrderNums.length > 0) {
-        const poOr = [];
-        if (groupOrderIds.length > 0) poOr.push({ 'source_orders.order_id': { $in: groupOrderIds } });
-        if (groupOrderNums.length > 0) poOr.push({ 'source_orders.order_number': { $in: groupOrderNums } });
-        linkedPos = await PurchaseOrder.find({
-          status: { $ne: 'cancelled' },
-          $or: poOr,
-        }).select('po_number supplier_id supplier_name supplier_brand procurement_type status payment_details').lean();
+      // F. Cross-check pre-fetched PurchaseOrders (CPO-...) for orders in this group to mark paid BOM rows
+      const linkedPoMap = new Map();
+      for (const o of sourceOrders) {
+        if (o.id) {
+          for (const po of posByOrderId.get(String(o.id)) || []) {
+            linkedPoMap.set(String(po._id), po);
+          }
+        }
+        if (o.order_number) {
+          for (const po of posByOrderNum.get(String(o.order_number)) || []) {
+            linkedPoMap.set(String(po._id), po);
+          }
+        }
       }
+      const linkedPos = Array.from(linkedPoMap.values());
+
+      const groupPis = allMatchingPis.filter(pi =>
+        (pi.group_id && pi.group_id === group.group_id) ||
+        (pi.batch_id && pi.batch_id === group.group_id)
+      );
 
       const enrichedBom = supplierBreakdown.map(bom => {
         const cat = `${bom.category || ''} ${bom.component_name || ''}`.toLowerCase();
@@ -5027,11 +5148,41 @@ const list_procurement_groups = async (req, res) => {
           const typeMatch = po.procurement_type === 'mixed' || po.procurement_type === bomProcType || !po.procurement_type;
           return supMatch && typeMatch;
         });
+        const matchedPi = groupPis.find(pi => {
+          const piSup = `${pi.supplier_name || ''} ${pi.supplier_brand || ''}`.toLowerCase();
+          return bomSup && piSup && (piSup.includes(bomSup) || bomSup.includes(piSup) || bomSup.split(' ')[0] === piSup.split(' ')[0]);
+        }) || null;
+
+        const advPct = matchedPi?.advance_percentage ?? 30;
+        const balPct = matchedPi?.balance_percentage ?? (100 - advPct);
+        const totalPiVal = Number(matchedPi?.total_pi_value || matchedPi?.grand_total || bom.total_estimated_cost || 0);
+        const paidAmt = Number(matchedPi?.total_paid_amount || matchedPo?.payment_details?.amount || 0);
+        const balDue = Math.max(0, Math.round((totalPiVal - paidAmt) * 100) / 100);
+        const advApprovalStatus = matchedPi?.advance_approval?.status || 'pending';
+        const balApprovalStatus = matchedPi?.balance_approval?.status || 'pending';
+        const readyToDispatch = Boolean(matchedPi?.ready_to_dispatch);
+        const piPaidFlag = matchedPi && ['advance_paid', 'partially_paid', 'paid', 'completed'].includes(String(matchedPi.payment_status || '').toLowerCase());
+
         return {
           ...bom,
-          is_paid: Boolean(matchedPo),
-          paid_po_number: matchedPo?.po_number || null,
-          paid_po_status: matchedPo?.status || null,
+          is_paid: Boolean(matchedPo || piPaidFlag),
+          paid_po_number: matchedPo?.po_number || matchedPi?.pi_number || null,
+          paid_po_status: matchedPo?.status || matchedPi?.payment_status || null,
+          // 2-way sync fields from PurchaseIndent (Plan A v4)
+          pi_id: matchedPi?._id || null,
+          pi_number: matchedPi?.pi_number || null,
+          advance_percentage: advPct,
+          balance_percentage: balPct,
+          advance_amount: Number(matchedPi?.advance_amount ?? Math.round((totalPiVal * advPct) / 100)),
+          balance_amount: Number(matchedPi?.balance_amount ?? Math.round((totalPiVal * balPct) / 100)),
+          total_paid_amount: paidAmt,
+          balance_due: balDue,
+          payment_status: matchedPi?.payment_status || (matchedPo ? 'advance_paid' : 'pending'),
+          advance_approval_status: advApprovalStatus,
+          balance_approval_status: balApprovalStatus,
+          ready_to_dispatch: readyToDispatch,
+          can_pay_advance: matchedPi ? (advApprovalStatus === 'approved' && paidAmt <= 0) : true,
+          can_pay_balance: matchedPi ? (balApprovalStatus === 'approved' && readyToDispatch && balDue > 0) : false
         };
       });
 
@@ -5065,7 +5216,7 @@ const list_procurement_groups = async (req, res) => {
           pincodes,
         },
       };
-    }));
+    });
 
     return res.status(200).json({ status: 'success', data: enrichedList });
   } catch (err) {

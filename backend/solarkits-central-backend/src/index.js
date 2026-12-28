@@ -645,6 +645,11 @@ supplierRouter.use('/supplier', require('./modules/supplier-panel/routes/supplie
 supplierRouter.use('/plans', require('./modules/supplier-panel/routes/plans.route'));
 supplierRouter.use('/admin', require('./modules/supplier-panel/routes/admin.route'));
 supplierRouter.use('/admin/mgmt', require('./modules/supplier-panel/routes/supplier_mgmt.route'));
+supplierRouter.use('/admin/mgmt', require('./modules/supplier-panel/routes/plan_a_ext.route'));
+// Public QR Scan lookup & front-end service ticket submission (Plan A — Section 9C)
+const planAExtCtrl = require('./modules/supplier-panel/controller/plan_a_ext.handler');
+supplierRouter.get('/public/qr/:qrCode', planAExtCtrl.publicLookupQr);
+supplierRouter.post('/public/qr/:qrCode/ticket', planAExtCtrl.publicRaiseQrTicket);
 app.use('/supplier-api', supplierRouter);
 
 
@@ -723,8 +728,11 @@ const server = app.listen(port, '0.0.0.0', () => {
   console.log(`[Queue]     Marketing email queue ready (${queueTarget})`);
   console.log('[Scheduler] Active: marketing campaigns, inventory reservations, warehouse auto-submit');
 
-  // Sequential non-blocking cache warm-up (avoids cold contention & heap spikes)
-  const warmTimer = setTimeout(async () => {
+  // Sequential non-blocking cache warm-up (wait until MongoDB is connected to avoid 30s buffering timeouts)
+  let warmupStarted = false;
+  const runWarmup = async () => {
+    if (warmupStarted) return;
+    warmupStarted = true;
     const t0 = Date.now();
     try {
       const { warmAudienceSnapshots } = require('./modules/admin-panel/marketing/services/audience.service');
@@ -736,8 +744,18 @@ const server = app.listen(port, '0.0.0.0', () => {
     } catch (err) {
       console.warn('[MarketingWarmup] Error:', err?.message || err);
     }
-  }, 3000);
-  if (typeof warmTimer.unref === 'function') warmTimer.unref();
+  };
+
+  if (mongoose.connection.readyState === 1) {
+    const warmTimer = setTimeout(runWarmup, 1000);
+    if (typeof warmTimer.unref === 'function') warmTimer.unref();
+  } else {
+    console.log('[MarketingWarmup] Waiting for MongoDB connection before warming caches...');
+    mongoose.connection.once('connected', () => {
+      const warmTimer = setTimeout(runWarmup, 500);
+      if (typeof warmTimer.unref === 'function') warmTimer.unref();
+    });
+  }
 });
 
 server.on('error', (err) => {
