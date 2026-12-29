@@ -15,7 +15,7 @@ const fs = require('fs');
 // Multer storage for supplier invoice PDFs
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        const dir = path.join(__dirname, '../../public/uploads/supplier_invoices');
+        const dir = path.join(__dirname, '../../../../public/uploads/supplier_invoices');
         fs.mkdirSync(dir, { recursive: true });
         cb(null, dir);
     },
