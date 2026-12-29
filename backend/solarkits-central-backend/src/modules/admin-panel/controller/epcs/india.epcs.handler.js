@@ -631,6 +631,7 @@ const add_epcs = async (req, res) => {
                     }
                     if (groupMeta.group_ids.length > 0) addToSetDoc.group_ids = { $each: groupMeta.group_ids };
                     if (groupMeta.group_names.length > 0) addToSetDoc.group_names = { $each: groupMeta.group_names };
+                    if (csvEpcType) addToSetDoc.epc_tags = csvEpcType;
                     if (groupMeta.kit_capacity_kw && !matchedEpc.kit_capacity_kw) optionalSet.kit_capacity_kw = groupMeta.kit_capacity_kw;
 
                     if (Object.keys(addToSetDoc).length > 0 || Object.keys(optionalSet).length > 0) {
@@ -680,6 +681,9 @@ const add_epcs = async (req, res) => {
                                 epc_type: cleanEpcType,
                                 epc_type_code: cleanEpcTypeCode || null,
                                 epc_type_id: cleanEpcTypeId || null,
+                                epc_tags: csvEpcType ? [csvEpcType] : [],
+                                source_file_type: (epc.source_file_type || default_settings.source_file_type || null) ? String(epc.source_file_type || default_settings.source_file_type).toLowerCase() : null,
+                                gst_state_code: cleanGst && cleanGst.length >= 2 ? cleanGst.substring(0, 2) : null,
                                 group_ids: groupMeta.group_ids,
                                 group_names: groupMeta.group_names,
                                 kit_capacity_kw: groupMeta.kit_capacity_kw,

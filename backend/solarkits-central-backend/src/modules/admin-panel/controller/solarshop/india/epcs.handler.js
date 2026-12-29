@@ -337,9 +337,38 @@ const update_epc_request_status = async (req, res) => {
                 accountUpdate.gst_verification_context = null;
                 accountUpdate.is_gstin_active = true;
                 accountUpdate.gstin_verified_at = new Date();
-                const regDt = req.body?.gstin_registered_at || req.body?.gst_registration_date || null;
-                accountUpdate.verified_epc_subtype =
-                    regDt && (Date.now() - new Date(regDt).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new';
+                accountUpdate.gst_state_code = cleanGstin.length >= 2 ? cleanGstin.substring(0, 2) : null;
+
+                // Pull real GST registration date from request body or latest valid GstVerificationLog
+                let regDt = req.body?.gstin_registered_at || req.body?.gst_registration_date || null;
+                if (!regDt) {
+                    try {
+                        const { GstVerificationLog } = require("../../../models/india_solarshop_db");
+                        const latestLog = await GstVerificationLog.findOne({ gstin: cleanGstin, is_valid: true })
+                            .sort({ verified_at: -1 })
+                            .select('registration_date response_snapshot')
+                            .lean();
+                        regDt = latestLog?.registration_date
+                            || latestLog?.response_snapshot?.data?.date_of_registration
+                            || latestLog?.response_snapshot?.data?.rgdt
+                            || null;
+                    } catch (_) {}
+                }
+                if (regDt) {
+                    accountUpdate.gstin_registered_at = new Date(regDt);
+                }
+
+                // Compute verified_epc_subtype dynamically from active rule thresholds (strict: missing date -> 'pending_gst_date')
+                let experiencedMinDays = 365;
+                try {
+                    const clsService = require("../../../services/epc.classification.service");
+                    const ruleCfg = await clsService.getActiveRuleConfig();
+                    if (ruleCfg?.experiencedMinDays) experiencedMinDays = ruleCfg.experiencedMinDays;
+                } catch (_) {}
+                accountUpdate.verified_epc_subtype = regDt
+                    ? ((Date.now() - new Date(regDt).getTime()) >= experiencedMinDays * 86400 * 1000 ? 'experienced' : 'new')
+                    : 'pending_gst_date';
+
                 if (request.state_id) {
                     const gstFilter = existingGstDoc
                         ? { _id: existingGstDoc._id }
@@ -376,20 +405,34 @@ const update_epc_request_status = async (req, res) => {
                         }
                     );
                 }
-                const verifiedTypeDoc = await EpcType.findOne({ code: 'verified_epc', deleted_at: null }).lean();
-                if (verifiedTypeDoc) {
-                    accountUpdate.epc_type = verifiedTypeDoc.name;
-                    accountUpdate.epc_type_id = verifiedTypeDoc._id;
+
+                // Preserve any manual onboarding tag (e.g. Government Contractor / Electrical Contractor)
+                const existingAccForTags = await EpcAccount.findById(request.account_id).select('epc_type epc_type_id epc_tags epc_tag_ids').lean();
+                const legacyTag = existingAccForTags?.epc_type ? String(existingAccForTags.epc_type).trim() : '';
+                const isGenericLegacy = !legacyTag || ['registered epc', 'verified epc', 'buyer epc', 'new epc', 'experienced epc'].includes(legacyTag.toLowerCase());
+                if (!isGenericLegacy) {
+                    accountUpdate.epc_tags = Array.from(new Set([...(existingAccForTags?.epc_tags || []), legacyTag]));
+                    if (existingAccForTags?.epc_type_id) {
+                        accountUpdate.epc_tag_ids = Array.from(new Set([...(existingAccForTags?.epc_tag_ids || []).map(String), String(existingAccForTags.epc_type_id)]));
+                    }
                 } else {
-                    accountUpdate.epc_type = 'Verified EPC';
+                    const verifiedTypeDoc = await EpcType.findOne({ $or: [{ system_key: 'verified_epc' }, { code: 'verified_epc' }], deleted_at: null }).lean();
+                    if (verifiedTypeDoc) {
+                        accountUpdate.epc_type = verifiedTypeDoc.name;
+                        accountUpdate.epc_type_id = verifiedTypeDoc._id;
+                    } else {
+                        accountUpdate.epc_type = 'Verified EPC';
+                    }
                 }
+
+                const verifiedTypeDocForComp = await EpcType.findOne({ $or: [{ system_key: 'verified_epc' }, { code: 'verified_epc' }], deleted_at: null }).lean();
                 await EpcCompany.updateOne(
                     { _id: epcCompany._id },
                     {
                         $set: {
-                            epc_type: verifiedTypeDoc?.name || 'Verified EPC',
+                            epc_type: verifiedTypeDocForComp?.name || 'Verified EPC',
                             epc_type_code: 'verified_epc',
-                            ...(verifiedTypeDoc?._id ? { epc_type_id: verifiedTypeDoc._id } : {}),
+                            ...(verifiedTypeDocForComp?._id ? { epc_type_id: verifiedTypeDocForComp._id } : {}),
                             source: 'verified'
                         }
                     }
@@ -424,6 +467,10 @@ const update_epc_request_status = async (req, res) => {
 
             // ⚡ Update EPC Account status to approved
             await EpcAccount.updateOne({ _id: request.account_id }, { $set: accountUpdate });
+            try {
+                const clsService = require("../../../services/epc.classification.service");
+                clsService.classifyAndSyncAccount(request.account_id).catch(() => {});
+            } catch (_) {}
 
             const reviewerId = (req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id))
                 ? req.user.id
@@ -595,19 +642,54 @@ async function promoteToVerifiedEpc({ account, companyId, stateId, gstNumber, le
         account.status = 'approved';
         if (!account.gstin && gstNumber) account.gstin = gstNumber;
         if (!account.gstin_verified_at) account.gstin_verified_at = new Date();
-        const regDt = gstRegisteredAt || account.gstin_registered_at || account.gst_registration_date || null;
-        if (!account.verified_epc_subtype) {
-            account.verified_epc_subtype =
-                regDt && (Date.now() - new Date(regDt).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new';
+        let regDt = gstRegisteredAt || account.gstin_registered_at || account.gst_registration_date || null;
+        if (!regDt && (gstNumber || account.gstin)) {
+            try {
+                const { GstVerificationLog } = require("../../../models/india_solarshop_db");
+                const latestLog = await GstVerificationLog.findOne({ gstin: String(gstNumber || account.gstin).toUpperCase(), is_valid: true })
+                    .sort({ verified_at: -1 })
+                    .select('registration_date response_snapshot')
+                    .lean();
+                regDt = latestLog?.registration_date
+                    || latestLog?.response_snapshot?.data?.date_of_registration
+                    || latestLog?.response_snapshot?.data?.rgdt
+                    || null;
+            } catch (_) {}
         }
+        if (regDt && !account.gstin_registered_at) account.gstin_registered_at = new Date(regDt);
+        if ((gstNumber || account.gstin) && !account.gst_state_code) {
+            account.gst_state_code = String(gstNumber || account.gstin).trim().substring(0, 2);
+        }
+        let experiencedMinDays = 365;
+        try {
+            const clsService = require("../../../services/epc.classification.service");
+            const ruleCfg = await clsService.getActiveRuleConfig();
+            if (ruleCfg?.experiencedMinDays) experiencedMinDays = ruleCfg.experiencedMinDays;
+        } catch (_) {}
+        account.verified_epc_subtype = regDt
+            ? ((Date.now() - new Date(regDt).getTime()) >= experiencedMinDays * 86400 * 1000 ? 'experienced' : 'new')
+            : 'pending_gst_date';
         if (legalName && !account.gstin_legal_name) account.gstin_legal_name = legalName;
         if (tradeName && !account.gstin_trade_name) account.gstin_trade_name = tradeName;
         if (stateId && !account.states.some(s => String(s) === String(stateId))) {
             account.states.push(stateId);
         }
-        // Only upgrade if not already a higher tier like Buyer
-        const currentTypeLower = String(account.epc_type || '').toLowerCase();
-        if (!currentTypeLower.includes('buyer')) {
+        // Preserve manual onboarding tag (e.g. Government Contractor) in epc_tags instead of overwriting it!
+        const currentTypeStr = String(account.epc_type || '').trim();
+        const currentTypeLower = currentTypeStr.toLowerCase();
+        const isGenericCurrent = !currentTypeStr || ['registered epc', 'verified epc', 'new epc', 'experienced epc'].includes(currentTypeLower);
+        if (!isGenericCurrent && !currentTypeLower.includes('buyer')) {
+            const existingTags = Array.isArray(account.epc_tags) ? account.epc_tags : [];
+            if (!existingTags.some(t => String(t).toLowerCase() === currentTypeLower)) {
+                account.epc_tags = [...existingTags, currentTypeStr];
+            }
+            if (account.epc_type_id) {
+                const existingIds = Array.isArray(account.epc_tag_ids) ? account.epc_tag_ids.map(String) : [];
+                if (!existingIds.includes(String(account.epc_type_id))) {
+                    account.epc_tag_ids = [...(account.epc_tag_ids || []), account.epc_type_id];
+                }
+            }
+        } else if (!currentTypeLower.includes('buyer')) {
             account.epc_type = verifiedLabel;
             if (verifiedTypeId) account.epc_type_id = verifiedTypeId;
         }
@@ -615,6 +697,10 @@ async function promoteToVerifiedEpc({ account, companyId, stateId, gstNumber, le
             account.company_id = companyId;
         }
         await account.save();
+        try {
+            const clsService = require("../../../services/epc.classification.service");
+            clsService.classifyAndSyncAccount(account._id).catch(() => {});
+        } catch (_) {}
     }
 
     if (companyId) {

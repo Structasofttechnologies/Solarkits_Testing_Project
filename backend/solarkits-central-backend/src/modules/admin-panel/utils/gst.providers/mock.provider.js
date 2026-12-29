@@ -72,6 +72,7 @@ async function verifyGstinMock(cleanGstin) {
     center_jurisdiction: `Center Jurisdiction ${stateName}`,
     state_jurisdiction: `State Jurisdiction ${stateName}`,
     date_of_registration: new Date('2020-01-01'),
+    registration_date: new Date('2020-01-01'),
     constitution_of_business: 'Public Limited Company',
     taxpayer_type: 'Regular',
     nature_bus_activities: ['Office / Sale Office'],

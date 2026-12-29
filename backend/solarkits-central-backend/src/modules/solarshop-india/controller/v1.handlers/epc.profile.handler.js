@@ -358,9 +358,14 @@ const lookup_gst_details = async (req, res) => {
       }
     }
 
-    // Call verifyGstin from gst.adapter.js (reads QUICKEKYC_API_KEY, GST_API_KEY, etc.)
-    const { verifyGstin } = require('../../../admin-panel/utils/gst.adapter');
-    const result = await verifyGstin(cleanGst);
+    // Call performGstVerification so GST logs, registration_date & derived geo refs are persisted
+    const { performGstVerification } = require('../../../admin-panel/services/gst.verification.service');
+    const result = await performGstVerification({
+      gstin: cleanGst,
+      entity_type: 'epc_buyer',
+      entity_id: req.user?.id || null,
+      verified_by: req.user?.id || 'epc_profile_lookup',
+    });
 
     if (!result || result.is_valid === false) {
       return res.status(400).json({
@@ -378,6 +383,11 @@ const lookup_gst_details = async (req, res) => {
       address: result.address || result.principal_address || null,
       state_name: result.state_name || result.registration_state || null,
       district_name: result.district_name || result.district || null,
+      pincode: result.pincode || null,
+      registration_date: result.registration_date || result.date_of_registration || null,
+      derived_state_id: result.derived_state_id || null,
+      derived_district_id: result.derived_district_id || null,
+      log_id: result.log_id || null,
       pan_number: result.pan_number || cleanGst.substring(2, 12),
       status: result.business_status || result.gstin_status || 'Active'
     });

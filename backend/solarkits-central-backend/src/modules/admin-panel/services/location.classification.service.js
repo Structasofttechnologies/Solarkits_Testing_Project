@@ -75,6 +75,7 @@ async function syncEpcLocationCategory(epcId, { districtId = null, districtName 
   if (village_town !== undefined) updateSet.village_town = village_town;
 
   await EpcAccount.updateOne({ _id: epcId }, { $set: updateSet });
+  bustEpcClassificationCache();
   return category;
 }
 
@@ -124,12 +125,37 @@ async function syncEpcsByDistrictIds(districtIds = []) {
     });
     await EpcAccount.updateOne(
       { _id: epc._id },
-      { $set: { location_category: cat, location_classified_at: new Date() } }
+      { $set: { location_category: cat, gst_location_category: cat, location_classified_at: new Date() } }
     );
     updated++;
   }
 
+  // Also sync directory EpcCompany & EPCLead location_category for affected districts
+  try {
+    const { EpcCompany } = require('../models/india_core_db');
+    const { EPCLead } = require('../models/india_solarshop_db');
+    for (const d of districts) {
+      const catVal = (d.area_type === 'urban' || d.area_type === 'rural') ? d.area_type : (d.area_type === 'mixed' ? 'mixed' : 'unclassified');
+      const dRegex = d.name ? new RegExp(`^${d.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
+      const conds = [{ district_id: d._id }, ...(dRegex ? [{ district_name: dRegex }] : [])];
+      if (EpcCompany) {
+        await EpcCompany.updateMany({ deleted_at: null, $or: conds }, { $set: { location_category: catVal } }).catch(() => {});
+      }
+      if (EPCLead) {
+        await EPCLead.updateMany({ deleted_at: null, $or: conds }, { $set: { location_category: catVal } }).catch(() => {});
+      }
+    }
+  } catch (_) {}
+
+  bustEpcClassificationCache();
   return updated;
+}
+
+function bustEpcClassificationCache() {
+  try {
+    const { invalidateClassificationCache } = require('./epc.classification.service');
+    invalidateClassificationCache();
+  } catch (_) {}
 }
 
 /**

@@ -19,7 +19,15 @@ const schema = new mongoose.Schema({
   // --- EPC Classification Type ---
   epc_type:                 { type: String, default: null, trim: true },
   epc_type_id:              { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
-  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', null], default: null },
+  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', 'pending_gst_date', null], default: null },
+  epc_tag_ids:              [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_types' }],
+  epc_tags:                 [{ type: String, trim: true }],
+  gstin_registered_at:      { type: Date, default: null },
+  gst_state_code:           { type: String, default: null, trim: true },
+  gst_district_id:          { type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2', default: null },
+  gst_pincode:              { type: String, default: null, trim: true },
+  gst_location_category:    { type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'], default: 'unclassified', index: true },
+  classification_snapshot:  { type: mongoose.Schema.Types.Mixed, default: null },
 
   // --- Phase 5: Reseller Onboarding Pipeline (backward-compatible) ---
   onboarded_by_reseller_id: { type: mongoose.Schema.Types.ObjectId, ref: 'resellers', default: null },

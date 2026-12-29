@@ -9,6 +9,7 @@ const schema = new mongoose.Schema({
   status:          { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
   state_id:        { type: mongoose.Schema.Types.ObjectId, required: true },
   district_id:     { type: mongoose.Schema.Types.ObjectId, required: true },
+  gstin:           { type: String, default: null, trim: true, uppercase: true },
   reference_image: { type: String, default: null },
   epc_type:        { type: String, default: null, trim: true },
   epc_type_id:     { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
