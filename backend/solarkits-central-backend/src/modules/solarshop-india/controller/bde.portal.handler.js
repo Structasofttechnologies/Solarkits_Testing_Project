@@ -2451,6 +2451,9 @@ exports.onboard_epc_with_gst = async (req, res) => {
       status: 'approved', // Active Direct Solar Store access
       epc_type: resolvedEpcTypeDoc.name,
       epc_type_id: resolvedEpcTypeDoc.id,
+      epc_tags: resolvedEpcTypeDoc.name ? [resolvedEpcTypeDoc.name] : [],
+      epc_tag_ids: resolvedEpcTypeDoc.id && mongoose.Types.ObjectId.isValid(resolvedEpcTypeDoc.id) ? [resolvedEpcTypeDoc.id] : [],
+      gst_state_code: cleanGst && cleanGst.length >= 2 ? cleanGst.substring(0, 2) : null,
       is_email_verified: true,
       onboarding_source: 'bde',
       onboarded_by_bde_id: bdeId,

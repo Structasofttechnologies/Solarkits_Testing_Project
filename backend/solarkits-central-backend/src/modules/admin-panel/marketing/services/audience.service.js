@@ -1157,9 +1157,25 @@ const resolveAudience = async (inputConfig = {}) => {
     deleted_at: null,
     is_marketing_unsubscribed: { $ne: true }
   };
+  let dynamicVerifiedStatuses = ['verified_admin'];
+  let dynamicExperiencedDays = 365;
+  try {
+    const cls = require('../../services/epc.classification.service');
+    const ruleCfg = await cls.getActiveRuleConfig();
+    if (Array.isArray(ruleCfg?.verifiedStatuses) && ruleCfg.verifiedStatuses.length > 0) {
+      dynamicVerifiedStatuses = ruleCfg.verifiedStatuses;
+    }
+    if (ruleCfg?.experiencedMinDays > 0) {
+      dynamicExperiencedDays = ruleCfg.experiencedMinDays;
+    }
+  } catch (_) {}
+
   const epcTypeObjIds = toObjectIds(epc_types);
   if (epcTypeObjIds.length > 0) {
-    epcQuery.epc_type_id = { $in: epcTypeObjIds };
+    epcQuery.$or = [
+      { epc_type_id: { $in: epcTypeObjIds } },
+      { epc_tag_ids: { $in: epcTypeObjIds } },
+    ];
   }
   if (Array.isArray(selected_pincodes) && selected_pincodes.length > 0) {
     const cleanPins = selected_pincodes.map((p) => String(p || '').trim()).filter(Boolean);
@@ -1316,7 +1332,7 @@ const resolveAudience = async (inputConfig = {}) => {
 
         const isBuyer = buyerEpcIdSet.has(epcIdStr) || (cleanPhone10 && buyerPhoneSet.has(cleanPhone10));
         const hasVerifiedFlag =
-          ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) &&
+          dynamicVerifiedStatuses.includes(String(epc.gst_verification_status || '').trim().toLowerCase()) &&
           epc.is_gstin_active === true &&
           Boolean(epc.gstin && String(epc.gstin).trim().length >= 10);
         const isVerified = !isBuyer && hasVerifiedFlag;
@@ -1497,9 +1513,9 @@ const resolveAudience = async (inputConfig = {}) => {
         else if (isVerified) tierBreakdown.verified_epc++;
         else tierBreakdown.registered_epc++;
 
-        const gstRegDate = epc.gstin_registered_at || epc.gst_registration_date || epc.gstin_verified_at || epc.created_at;
+        const gstRegDate = epc.gstin_registered_at || epc.gst_registration_date || null;
         const verifiedExperience = epc.verified_epc_subtype || (isVerified
-          ? (gstRegDate && (Date.now() - new Date(gstRegDate).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new')
+          ? (gstRegDate ? ((Date.now() - new Date(gstRegDate).getTime()) >= dynamicExperiencedDays * 86400 * 1000 ? 'experienced' : 'new') : 'pending_gst_date')
           : null);
 
         if (verified_experience === 'experienced' || verified_experience === 'new') {
@@ -1580,8 +1596,14 @@ const resolveAudience = async (inputConfig = {}) => {
         companyFilterMeta.typeCodesLower = typeCodes.map((c) => c.toLowerCase());
         companyFilterMeta.hasGovType = hasGovType;
 
-        const typeOr = [{ epc_type_id: { $in: companyEpcTypeIds } }];
-        typeNames.forEach((n) => typeOr.push({ epc_type: new RegExp(`^${escapeRegex(n)}$`, 'i') }));
+        const typeOr = [
+          { epc_type_id: { $in: companyEpcTypeIds } },
+          { epc_tag_ids: { $in: companyEpcTypeIds } },
+        ];
+        typeNames.forEach((n) => {
+          typeOr.push({ epc_type: new RegExp(`^${escapeRegex(n)}$`, 'i') });
+          typeOr.push({ epc_tags: new RegExp(`^${escapeRegex(n)}$`, 'i') });
+        });
         typeCodes.forEach((c) => typeOr.push({ epc_type_code: new RegExp(`^${escapeRegex(c)}$`, 'i') }));
         if (hasGovType) {
           typeOr.push({ source: /^government/i });
@@ -1767,9 +1789,9 @@ const resolveAudience = async (inputConfig = {}) => {
         else if (isVerified) tierBreakdown.verified_epc++;
         else tierBreakdown.registered_epc++;
 
-        const candRegDate = candidate.gstin_registered_at || candidate.gst_registration_date || candidate.gstin_verified_at || candidate.created_at;
+        const candRegDate = candidate.gstin_registered_at || candidate.gst_registration_date || null;
         const verifiedExperience = candidate.verified_epc_subtype || (isVerified
-          ? (candRegDate && (Date.now() - new Date(candRegDate).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new')
+          ? (candRegDate ? ((Date.now() - new Date(candRegDate).getTime()) >= dynamicExperiencedDays * 86400 * 1000 ? 'experienced' : 'new') : 'pending_gst_date')
           : null);
 
         if (verified_experience === 'experienced' || verified_experience === 'new') {

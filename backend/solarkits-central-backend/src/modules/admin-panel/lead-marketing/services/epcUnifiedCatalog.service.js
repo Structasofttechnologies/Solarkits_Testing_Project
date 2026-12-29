@@ -306,6 +306,16 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     if (p10.length === 10) buyerPhones.add(p10);
   });
 
+  // Load live dynamic GST verified statuses from EPC Types rule engine (default: ['verified_admin'])
+  let verifiedStatuses = ['verified_admin'];
+  try {
+    const cls = require('../../services/epc.classification.service');
+    const ruleCfg = await cls.getActiveRuleConfig();
+    if (Array.isArray(ruleCfg?.verifiedStatuses) && ruleCfg.verifiedStatuses.length > 0) {
+      verifiedStatuses = ruleCfg.verifiedStatuses;
+    }
+  } catch (_) {}
+
   // 1. Store / BDE EPC Accounts
   epcAccounts.forEach((a) => {
     const geo = resolveGeo({
@@ -317,7 +327,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     const p10 = String(a.whatsapp || '').replace(/\D/g, '').slice(-10);
     const isBuyer = buyerEpcIds.has(String(a._id)) || (p10.length === 10 && buyerPhones.has(p10));
     const isVerified =
-      ['verified_automatic', 'verified_admin'].includes(a.gst_verification_status) &&
+      verifiedStatuses.includes(String(a.gst_verification_status || '').trim().toLowerCase()) &&
       a.is_gstin_active === true &&
       Boolean(String(a.gstin || '').trim());
     const tierLabel = isBuyer ? 'Buyer EPC' : isVerified ? 'Verified EPC' : 'Registered EPC';

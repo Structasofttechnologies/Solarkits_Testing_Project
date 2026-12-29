@@ -1520,6 +1520,12 @@ exports.update_epc_type = async (req, res) => {
           epc_type: typeName,
           updated_at: new Date(),
         },
+        ...(typeDoc ? {
+          $addToSet: {
+            epc_tag_ids: typeDoc._id,
+            epc_tags: typeDoc.name,
+          },
+        } : {}),
       },
       { new: true }
     )
@@ -1529,6 +1535,11 @@ exports.update_epc_type = async (req, res) => {
     if (!updatedAccount) {
       return res.status(404).json({ success: false, message: 'EPC Account not found' });
     }
+
+    try {
+      const { classifyAndSyncAccount } = require('../services/epc.classification.service');
+      classifyAndSyncAccount(updatedAccount._id).catch(() => {});
+    } catch (_) {}
 
     return res.status(200).json({
       success: true,

@@ -19,6 +19,13 @@ const schema = new mongoose.Schema({
   epc_type:       { type: String, trim: true, maxlength: 100, default: null },
   epc_type_code:  { type: String, trim: true, maxlength: 60, default: null },   // 'buyer' | 'verified_epc' | 'registered_epc'
   epc_type_id:    { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+  epc_tag_ids:    [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_types' }],
+  epc_tags:       [{ type: String, trim: true }],
+  location_category: { type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'], default: 'unclassified', index: true },
+  gst_state_code: { type: String, trim: true, default: null },
+  gstin_registered_at: { type: Date, default: null },
+  source_file_type: { type: String, trim: true, lowercase: true, default: null },
+  classification_snapshot: { type: mongoose.Schema.Types.Mixed, default: null },
   group_ids:      [{ type: mongoose.Schema.Types.ObjectId }],
   group_names:    [{ type: String, trim: true }],
   kit_capacity_kw:{ type: Number, default: null },

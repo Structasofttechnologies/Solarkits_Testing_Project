@@ -41,6 +41,17 @@ const MAX_ACTIVE_EPC_DAYS = 365;
 
 const VERIFIED_GST_STATUSES = new Set(['verified_admin']);
 
+const syncDynamicVerifiedStatuses = async () => {
+  try {
+    const cls = require('./epc.classification.service');
+    const cfg = await cls.getActiveRuleConfig();
+    if (Array.isArray(cfg?.verifiedStatuses) && cfg.verifiedStatuses.length > 0) {
+      VERIFIED_GST_STATUSES.clear();
+      cfg.verifiedStatuses.forEach((s) => VERIFIED_GST_STATUSES.add(String(s).toLowerCase()));
+    }
+  } catch (_) {}
+};
+
 const normalizeEmail = (v) => {
   const s = String(v || '').trim().toLowerCase();
   return s && s.includes('@') ? s : '';
@@ -564,6 +575,7 @@ const unifyDashboardEpcs = ({
  * Fetch all database EPC lead & account collections in parallel.
  */
 const fetchDatabaseEpcSources = async () => {
+  await syncDynamicVerifiedStatuses();
   const [accounts, companies, epcLeads, marketingLeads, geoStates, geoDistricts, loginTokens] = await Promise.all([
     EpcAccount.find(
       { deleted_at: null, is_archived: { $ne: true } },

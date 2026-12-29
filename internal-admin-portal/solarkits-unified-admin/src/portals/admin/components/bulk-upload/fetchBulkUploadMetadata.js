@@ -77,7 +77,7 @@ export async function fetchBulkUploadAllClusters() {
  */
 export async function fetchBulkUploadEpcTypes() {
   try {
-    const res = await axios.get(`${ADMIN_API_BASE}/epc-types/active`, reqConfig());
+    const res = await axios.get(`${ADMIN_API_BASE}/epc-types/active?only_onboarding=true`, reqConfig());
     return res.data?.data || [];
   } catch (_) {
     return [];

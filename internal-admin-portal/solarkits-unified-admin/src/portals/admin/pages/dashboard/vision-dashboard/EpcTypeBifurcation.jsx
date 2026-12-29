@@ -65,9 +65,10 @@ function EpcTypeCard({ epcType, totalAccounts, index, isSelected, onSelect, onVi
           </span>
           <div className="min-w-0">
             <p className="text-sm font-semibold text-text-primary truncate">{epcType.name}</p>
-            {epcType.code && (
-              <p className="text-[10px] text-text-muted font-mono">{epcType.code}</p>
-            )}
+            <p className="text-[10px] text-text-muted truncate">
+              {epcType.category_name ? `${epcType.category_name}` : epcType.code}
+              {epcType.parent_type_id ? ' • Sub-type' : ''}
+            </p>
           </div>
         </div>
         <span className={`text-[10px] px-2 py-0.5 rounded-full border shrink-0 font-medium ${style.bg} ${style.text} ${style.border}`}>
