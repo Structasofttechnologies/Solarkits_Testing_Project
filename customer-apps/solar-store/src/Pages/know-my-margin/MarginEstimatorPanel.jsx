@@ -24,8 +24,10 @@ import {
   fetchGstSettings,
 } from "../../features/estimator.slice";
 import { setShowAuthDialog } from "../../features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
 
   const {
@@ -118,14 +120,14 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
     try {
       const action = await dispatch(saveEstimateThunk(payload));
       if (saveEstimateThunk.fulfilled.match(action)) {
-        alert("Margin estimate saved successfully!");
+        alert(t("kmm_panel_save_alert"));
         if (onSaved) onSaved(action.payload);
       } else {
         const errMsg = String(action.payload || action.error?.message || "");
         if (errMsg.includes("Unauthorized") || errMsg.includes("401")) {
           dispatch(setShowAuthDialog(true));
         } else {
-          alert(errMsg || "Failed to save estimate. Please try again.");
+          alert(errMsg || t("kmm_panel_save_err"));
         }
       }
     } finally {
@@ -165,7 +167,7 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
             <span>{selectedProjectSubType?.name || "Sub-Type"}</span>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
-            Know My Margin — Cost & Selling Price Estimator
+            {t("kmm_panel_title")}
           </h1>
         </div>
 
@@ -174,7 +176,7 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
           onClick={onBack}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl transition shadow-sm"
         >
-          <FiArrowLeft className="w-4 h-4" /> Change Quantity / Kit
+          <FiArrowLeft className="w-4 h-4" /> {t("kmm_panel_back")}
         </button>
       </div>
 
@@ -201,14 +203,14 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
                   {selectedSolution?.name}
                 </h3>
                 <p className="text-xs text-slate-500 font-mono mt-0.5">
-                  {selectedSolution?.capacity_kw} kW • Brand: {selectedSolution?.brand_name || "Solarkits Certified"}
+                  {selectedSolution?.capacity_kw} kW • {t("kmm_panel_brand_prefix")} {selectedSolution?.brand_name || t("kmm_default_brand")}
                 </p>
               </div>
             </div>
 
             <div className="text-right font-mono">
               <div className="text-xs text-slate-400 font-semibold uppercase">
-                {quantity} {quantity > 1 ? "Kits" : "Kit"} ({cr.total_kw} kW)
+                {quantity} {quantity > 1 ? t("kmm_s5_kit_plural") : t("kmm_s5_kit_singular")} ({cr.total_kw} kW)
               </div>
               <div className="text-base font-extrabold text-slate-900 dark:text-slate-100">
                 ₹{(cr.kit_total_price || 0).toLocaleString("en-IN")}
@@ -267,24 +269,24 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
           <div className="sticky top-6 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl space-y-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">
-                Financial Summary
+                {t("kmm_panel_fin_summary")}
               </h2>
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                Live Calculation
+                {t("kmm_panel_live_calc")}
               </span>
             </div>
 
             {/* Line items */}
             <div className="space-y-3 text-sm">
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                <span>Solar Kit Cost ({quantity}x)</span>
+                <span>{t("kmm_panel_solar_kit_cost", { qty: quantity })}</span>
                 <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                   ₹{(cr.kit_total_price || 0).toLocaleString("en-IN")}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                <span>Project BOM Cost (Structures & BOS)</span>
+                <span>{t("kmm_panel_bom_cost")}</span>
                 <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                   +₹{(cr.bom_total_cost || 0).toLocaleString("en-IN")}
                 </span>
@@ -292,7 +294,7 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
 
               {cr.delivery_cost > 0 && (
                 <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                  <span>Transport & Logistics</span>
+                  <span>{t("kmm_panel_transport")}</span>
                   <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                     +₹{cr.delivery_cost.toLocaleString("en-IN")}
                   </span>
@@ -300,21 +302,21 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
               )}
 
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-semibold text-slate-800 dark:text-slate-200">
-                <span>Project Base Cost (Excl. Tax)</span>
+                <span>{t("kmm_panel_base_cost")}</span>
                 <span className="font-mono">
                   ₹{(cr.project_cost_before_gst || 0).toLocaleString("en-IN")}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
-                <span>Your EPC Margin ({cr.margin_percentage}%)</span>
+                <span>{t("kmm_panel_epc_margin", { pct: cr.margin_percentage })}</span>
                 <span className="font-mono">
                   +₹{(cr.margin_amount || 0).toLocaleString("en-IN")}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                <span>GST ({cr.gst_rate}%)</span>
+                <span>{t("kmm_panel_gst_line", { rate: cr.gst_rate })}</span>
                 <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                   +₹{(cr.gst_amount || 0).toLocaleString("en-IN")}
                 </span>
@@ -324,8 +326,8 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
             {/* Estimated Customer Price Hero Card */}
             <div className="p-6 rounded-2xl bg-gradient-to-br from-primary via-[#253880] to-[#1d2c66] text-white shadow-xl shadow-primary/25 space-y-2">
               <div className="flex items-center justify-between text-blue-100 text-xs uppercase font-bold tracking-wider">
-                <span>Estimated Customer Selling Price</span>
-                <span className="px-2 py-0.5 bg-white/20 rounded">Incl. GST</span>
+                <span>{t("kmm_panel_est_price")}</span>
+                <span className="px-2 py-0.5 bg-white/20 rounded">{t("kmm_panel_incl_gst")}</span>
               </div>
 
               <div className="text-3xl sm:text-4xl font-black font-mono tracking-tight">
@@ -333,8 +335,8 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-white/20 text-xs text-blue-100">
-                <span>Total Project Capacity: <strong>{cr.total_kw} kW</strong></span>
-                <span>Unit Price: <strong>₹{costPerWatt} / Wp</strong></span>
+                <span>{t("kmm_panel_total_cap_line")} <strong>{cr.total_kw} kW</strong></span>
+                <span>{t("kmm_panel_unit_price_line")} <strong>₹{costPerWatt} / Wp</strong></span>
               </div>
             </div>
 
@@ -344,10 +346,10 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
                 <FiTrendingUp className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                 <div>
                   <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                    Net EPC Profit
+                    {t("kmm_panel_net_profit")}
                   </div>
                   <div className="text-[11px] text-emerald-600/80">
-                    Earned on this project deployment
+                    {t("kmm_panel_net_profit_sub")}
                   </div>
                 </div>
               </div>
@@ -367,12 +369,12 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
                 {isSavingEstimate ? (
                   <>
                     <FiRefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Saving Estimate...</span>
+                    <span>{t("kmm_panel_saving")}</span>
                   </>
                 ) : (
                   <>
                     <FiSave className="w-4 h-4" />
-                    <span>Save Margin Estimate</span>
+                    <span>{t("kmm_panel_save_btn")}</span>
                   </>
                 )}
               </button>
@@ -381,11 +383,11 @@ export default function MarginEstimatorPanel({ onBack, onSaved, onQuoteGenerated
                 type="button"
                 onClick={() => {
                   dispatch(addToComparison(selectedSolution));
-                  alert("Solution added to comparison list!");
+                  alert(t("kmm_panel_added_compare"));
                 }}
                 className="w-full py-2.5 px-4 text-xs font-semibold text-primary dark:text-blue-400 hover:text-primary-hover hover:bg-primary/10 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5"
               >
-                <span>+ Add Solution to Compare Matrix</span>
+                <span>{t("kmm_panel_add_compare_btn")}</span>
               </button>
             </div>
           </div>

@@ -8,6 +8,8 @@
  * - EPC Buyer: Receives instant confirmation on checkout screen without page refresh.
  */
 
+const syncVersion = require('../../../utils/syncVersion.util');
+
 const clients = new Map(); // clientId -> { res, metadata: { role, resellerId, epcId, orderId } }
 let clientCounter = 0;
 
@@ -45,10 +47,16 @@ function registerClient(req, res, metadata = {}) {
     }
   }, 15000);
 
-  req.on('close', () => {
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
     clearInterval(heartbeat);
     clients.delete(clientId);
-  });
+  };
+
+  req.on('close', cleanup);
+  res.on('close', cleanup);
 
   return clientId;
 }
@@ -65,6 +73,12 @@ function registerClient(req, res, metadata = {}) {
  */
 function dispatchPaymentAlert(payload) {
   const { eventType, transactionData, targetResellerId, targetEpcId, targetOrderId } = payload;
+
+  try {
+    syncVersion.bump(['orders', 'notifications']);
+  } catch {
+    // ignore sync bump failure
+  }
 
   const eventPacket = {
     type: 'ICICI_PAYMENT_CREDITED',

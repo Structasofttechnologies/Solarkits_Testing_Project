@@ -96,13 +96,7 @@ router.post('/po/upload-receipt',    verify_reseller_auth, poReceiptUpload, hand
 router.post('/po/:id/reorder',        verify_reseller_auth, handler.reorder_against_po);
 router.get('/goals/my-goal',          verify_reseller_auth, handler.get_my_goal_progress);
 
-// ── Franchisee PO Quote Requests (Admin-Approved PO Quote Flow) ────────────────
-const epcPoQuotesHandler = require('../../controller/epc.po.quotes.handler');
-router.get('/po-quotes/preview-terms', verify_reseller_auth, epcPoQuotesHandler.preview_po_terms);
-router.post('/po-quotes/request',      verify_reseller_auth, epcPoQuotesHandler.submit_po_quote_request);
-router.get('/po-quotes',               verify_reseller_auth, epcPoQuotesHandler.list_my_po_quote_requests);
-router.get('/po-quotes/:id',           verify_reseller_auth, epcPoQuotesHandler.get_po_quote_request_detail);
-router.get('/po-quotes/:id/pdf',       verify_reseller_auth, epcPoQuotesHandler.download_po_quote_pdf);
+// (PO Quote routes consolidated in unified section at bottom of file)
 
 // Bank Details Routes (commission payout account management)
 router.get('/profile/bank-details',  verify_reseller_auth, handler.get_reseller_bank_details);
@@ -174,8 +168,14 @@ router.post('/epc/service-tickets/:id/confirm-delivery', verify_auth, serviceTic
 router.get('/sidebar-counts', verify_reseller_auth, handler.get_reseller_sidebar_counts);
 router.use('/quotes', require('./reseller.quotes.route'));
 
-// ── Bulk PO Quote Requests (Franchisee Channel) ─────────────────────────────
+// ── Bulk PO Quote Requests & Plan B v2 Delivery Eligibility (Franchisee Channel) ──
 const resellerPoQuotesHandler = require('../../controller/v1.handlers/epc.po.quotes.handler');
+const resellerEligibilityH = require('../../controller/v1.handlers/delivery.eligibility.handler');
+router.get('/delivery-eligibility/loose', verify_reseller_auth, resellerEligibilityH.get_loose_eligibility);
+router.get('/delivery-eligibility/warehouses', verify_reseller_auth, resellerEligibilityH.get_po_warehouses);
+router.get('/delivery-eligibility/pincodes', verify_reseller_auth, resellerEligibilityH.get_warehouse_pincodes);
+router.post('/po/:id/delivery-amendment', verify_reseller_auth, resellerEligibilityH.submit_po_amendment);
+router.get('/po/:id/delivery-amendments', verify_reseller_auth, resellerEligibilityH.list_po_amendments);
 router.get('/po-quotes/preview-terms', verify_reseller_auth, resellerPoQuotesHandler.preview_po_terms);
 router.post('/po-quotes/request', verify_reseller_auth, resellerPoQuotesHandler.create_po_quote_request);
 router.get('/po-quotes', verify_reseller_auth, resellerPoQuotesHandler.list_po_quote_requests);

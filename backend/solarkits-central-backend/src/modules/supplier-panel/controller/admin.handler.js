@@ -193,36 +193,41 @@ const get_supplier = async (req, res) => {
 // PATCH /admin/suppliers/:id/approve
 const approve_supplier = async (req, res) => {
     try {
-        const supplier = await Supplier.findOne({ _id: req.params.id, is_deleted: { $ne: true } });
+        const supplier = await Supplier.findOneAndUpdate(
+            { _id: req.params.id, is_deleted: { $ne: true } },
+            {
+                $set: {
+                    status: 'approved',
+                    lifecycle_status: 'approved',
+                    is_verified: true,
+                    is_active: true,
+                    rejection_reason: null
+                }
+            },
+            { new: true }
+        );
         if (!supplier) return res.status(404).json({ status: 'error', message: 'Supplier not found.' });
 
-        supplier.status = 'approved';
-        supplier.rejection_reason = null;
-        await supplier.save();
-
-        const activationLink = `http://localhost:5181/auth/activate-account?email=${encodeURIComponent(supplier.email)}`;
-        try {
-            await send_mail(
-                supplier.email,
-                'SolarKits Supplier Account Approved',
-                `
+        const activationLink = `http://localhost:5181`;
+        // Fire-and-forget email so slow/mock SMTP NEVER blocks the Approve HTTP response
+        send_mail(
+            supplier.email,
+            'SolarKits Supplier Account Approved',
+            `
                 <div style="font-family: Arial, sans-serif; padding: 32px; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 16px;">
                   <h2 style="color: #f97316;">Congratulations, ${supplier.company_name}!</h2>
                   <p style="font-size: 16px; color: #374151; line-height: 1.5;">Your application for the SolarKits Supplier Ecosystem has been approved.</p>
-                  <p style="font-size: 16px; color: #374151; line-height: 1.5;">To get started, please activate your account by verifying your email and setting up your secure passcode.</p>
+                  <p style="font-size: 16px; color: #374151; line-height: 1.5;">You can now sign in to the Supplier Portal using your registered email and 4-digit PIN.</p>
                   <div style="text-align: center; margin: 32px 0;">
-                    <a href="${activationLink}" style="background-color: #f97316; color: white; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block;">Activate Your Account</a>
+                    <a href="${activationLink}" style="background-color: #0575B8; color: white; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block;">Open Supplier Portal</a>
                   </div>
-                  <p style="font-size: 13px; color: #6b7280; line-height: 1.5;">If the button doesn't work, copy and paste this URL into your browser:</p>
-                  <p style="font-size: 13px; color: #2563eb; word-break: break-all;">${activationLink}</p>
                   <hr style="margin: 24px 0; border: 0; border-top: 1px solid #e5e7eb;" />
                   <p style="font-size: 11px; color: #9ca3af; text-align: center;">SolarKits Solar Ecosystem — Supplier Portal</p>
                 </div>
-                `
-            );
-        } catch (mailErr) {
-            console.error('Failed to send approval email:', mailErr);
-        }
+            `
+        ).catch(mailErr => {
+            console.error('Failed to send approval email (non-blocking):', mailErr?.message || mailErr);
+        });
 
         return res.status(200).json({ status: 'success', message: 'Supplier approved successfully.', data: supplier });
     } catch (err) {
@@ -237,12 +242,18 @@ const reject_supplier = async (req, res) => {
         const { reason } = req.body;
         if (!reason) return res.status(400).json({ status: 'error', message: 'Rejection reason is required.' });
 
-        const supplier = await Supplier.findOne({ _id: req.params.id, is_deleted: { $ne: true } });
+        const supplier = await Supplier.findOneAndUpdate(
+            { _id: req.params.id, is_deleted: { $ne: true } },
+            {
+                $set: {
+                    status: 'rejected',
+                    lifecycle_status: 'suspended',
+                    rejection_reason: reason.trim()
+                }
+            },
+            { new: true }
+        );
         if (!supplier) return res.status(404).json({ status: 'error', message: 'Supplier not found.' });
-
-        supplier.status = 'rejected';
-        supplier.rejection_reason = reason.trim();
-        await supplier.save();
 
         return res.status(200).json({ status: 'success', message: 'Supplier rejected.', data: supplier });
     } catch (err) {

@@ -20,6 +20,7 @@ import api from "../services/api";
 import Navbar from "../components/storefront/Navbar";
 import Footer from "../components/storefront/Footer";
 import LeadCaptureModal from "../components/storefront/LeadCaptureModal";
+import Seo from "../components/Seo";
 
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
@@ -207,6 +208,13 @@ export default function EligibilityChecker({ onOpenLeadModal: externalOpenLeadMo
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-900">
+      {!externalOpenLeadModal && (
+        <Seo
+          title="Franchise Eligibility Checker | SolarKits Franchise"
+          description="Check your business profile, GSTIN eligibility, and available SolarKits territory franchise partner plans across India."
+          path="/eligibility"
+        />
+      )}
       {/* Show Navbar when rendered directly on /eligibility page */}
       {!externalOpenLeadModal && <Navbar onOpenLeadModal={() => setInternalModalOpen(true)} />}
 

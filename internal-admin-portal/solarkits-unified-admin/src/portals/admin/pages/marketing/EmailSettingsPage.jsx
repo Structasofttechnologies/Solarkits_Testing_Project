@@ -4,6 +4,7 @@ import {
   FaKey, FaServer, FaInfoCircle, FaEdit, FaExclamationTriangle, FaCheckCircle
 } from 'react-icons/fa';
 import { marketingHttp, extractApiError } from './services/marketingApi';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
 const EMPTY_EMAIL_FORM = (provider = 'smtp') => ({
   provider,
@@ -35,8 +36,8 @@ export default function EmailSettingsPage() {
   const [statusBanner, setStatusBanner] = useState(null);
   const [resendEnvConfigured, setResendEnvConfigured] = useState(null);
 
-  const loadSenders = async () => {
-    setLoading(true);
+  const loadSenders = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await marketingHttp.get('/senders?type=email');
       if (res.data?.success) {
@@ -46,15 +47,19 @@ export default function EmailSettingsPage() {
         }
       }
     } catch (err) {
-      setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch email senders') });
+      if (!silent) setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch email senders') });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadSenders();
+    loadSenders(false);
   }, []);
+
+  useSmartAutoRefresh(['campaigns', 'feature_flags'], () => {
+    loadSenders(true);
+  });
 
   const handleProviderChange = (provider) => {
     setActiveProviderTab(provider);

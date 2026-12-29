@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import axiosInstance from "@/utils/axiosInstance";
 import { useSelector, useDispatch } from "react-redux";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
   FiZap,
   FiCheck,
@@ -21,6 +22,7 @@ import {
   FaLightbulb
 } from "react-icons/fa";
 import { setAlert } from "@/features/alert.slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const getIndustryIcon = (name = "") => {
   const n = name.toLowerCase();
@@ -34,6 +36,7 @@ const getIndustryIcon = (name = "") => {
 };
 
 export default function EpcPreferencesProfileTab() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth_slice);
   const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -55,63 +58,74 @@ export default function EpcPreferencesProfileTab() {
   const [activeIndustryId, setActiveIndustryId] = useState(null);
 
   const epcId = user?._id || user?.account_id || user?.id;
+  const isDirtyRef = useRef(false);
 
   // Load Config and Saved Preferences
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
+  const fetchData = useCallback(async (silent = false) => {
+    if (!epcId) return;
+    try {
+      if (!silent) setLoading(true);
 
-        const [configRes, prefRes] = await Promise.all([
-          axiosInstance.get(`${API_URL}/india/v1/epc/preferences/config-options`, { withCredentials: true }),
-          axiosInstance.get(`${API_URL}/india/v1/epc/preferences/my-preferences?epc_id=${epcId}`, { withCredentials: true })
-        ]);
+      const [configRes, prefRes] = await Promise.all([
+        axiosInstance.get(`${API_URL}/india/v1/epc/preferences/config-options`, { withCredentials: true }),
+        axiosInstance.get(`${API_URL}/india/v1/epc/preferences/my-preferences?epc_id=${epcId}`, { withCredentials: true })
+      ]);
 
-        if (configRes.data?.status === "success" && Array.isArray(configRes.data.data?.industries)) {
-          const industries = configRes.data.data.industries;
-          setIndustriesData(industries);
-          if (industries.length > 0 && !activeIndustryId) {
-            setActiveIndustryId(industries[0].id);
-          }
+      if (configRes.data?.status === "success" && Array.isArray(configRes.data.data?.industries)) {
+        const industries = configRes.data.data.industries;
+        setIndustriesData(industries);
+        if (industries.length > 0) {
+          setActiveIndustryId((prev) => prev || industries[0].id);
         }
+      }
 
-        if (prefRes.data?.status === "success" && prefRes.data.data) {
-          const pref = prefRes.data.data?.preferences || prefRes.data.data;
+      if (prefRes.data?.status === "success" && prefRes.data.data) {
+        const pref = prefRes.data.data?.preferences || prefRes.data.data;
+        if (!silent || !isDirtyRef.current) {
           setSelectedIndustryIds(pref.selected_industry_ids || []);
           setSelectedCategoryIds(pref.selected_category_ids || []);
           setSelectedSubcategoryIds(pref.selected_subcategory_ids || []);
           setSelectedKitIds(pref.selected_kit_ids || []);
-          setHistoricalInactive(prefRes.data.data?.historical_inactive || { industries: [], categories: [], kits: [] });
-          // Marketing communication consents are captured strictly at login/signup and preserved in DB
-          if (pref.updated_at || pref.created_at) {
-            setLastUpdated(new Date(pref.updated_at || pref.created_at).toLocaleDateString("en-IN", {
-              day: "numeric",
-              month: "short",
-              year: "numeric",
-              hour: "2-digit",
-              minute: "2-digit"
-            }));
-          }
         }
-      } catch (err) {
-        console.error("Failed to load preferences:", err);
+        setHistoricalInactive(prefRes.data.data?.historical_inactive || { industries: [], categories: [], kits: [] });
+        // Marketing communication consents are captured strictly at login/signup and preserved in DB
+        if (pref.updated_at || pref.created_at) {
+          setLastUpdated(new Date(pref.updated_at || pref.created_at).toLocaleDateString("en-IN", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit"
+          }));
+        }
+      }
+    } catch (err) {
+      console.error("Failed to load preferences:", err);
+      if (!silent) {
         dispatch(
           setAlert({
             type: "error",
-            message: "Failed to load solar business preferences."
+            message: t("pref_load_err")
           })
         );
-      } finally {
-        setLoading(false);
       }
-    };
-
-    if (epcId) {
-      fetchData();
+    } finally {
+      if (!silent) setLoading(false);
     }
-  }, [epcId, API_URL, dispatch]);
+  }, [epcId, API_URL, dispatch, t]);
+
+  useEffect(() => {
+    if (epcId) {
+      fetchData(false);
+    }
+  }, [epcId, fetchData]);
+
+  useSmartAutoRefresh(["kits", "variants", "epcs", "accounts", "feature_flags"], () => {
+    fetchData(true);
+  });
 
   const toggleKit = (kitId, catId, indId) => {
+    isDirtyRef.current = true;
     setSelectedKitIds((prev) => {
       const exists = prev.includes(kitId);
       const next = exists ? prev.filter((id) => id !== kitId) : [...prev, kitId];
@@ -124,6 +138,7 @@ export default function EpcPreferencesProfileTab() {
   };
 
   const toggleSubcategory = (subId, catId, indId) => {
+    isDirtyRef.current = true;
     setSelectedSubcategoryIds((prev) => {
       const exists = prev.includes(subId);
       const newSubIds = exists ? prev.filter((id) => id !== subId) : [...prev, subId];
@@ -137,6 +152,7 @@ export default function EpcPreferencesProfileTab() {
   };
 
   const toggleAllSubcategoriesInCategory = (category, indId) => {
+    isDirtyRef.current = true;
     const subIds = (category.subcategories || []).map((s) => s.id);
     if (subIds.length === 0) {
       setSelectedCategoryIds((prev) =>
@@ -157,6 +173,7 @@ export default function EpcPreferencesProfileTab() {
   };
 
   const toggleEntireIndustry = (ind) => {
+    isDirtyRef.current = true;
     const indId = ind.id;
     const isIndSelected = selectedIndustryIds.includes(indId);
     const allCatIds = (ind.categories || []).map((c) => c.id);
@@ -191,10 +208,11 @@ export default function EpcPreferencesProfileTab() {
       );
 
       if (res.data?.status === "success") {
+        isDirtyRef.current = false;
         dispatch(
           setAlert({
             type: "success",
-            message: "Solar business industry & project preferences saved successfully!"
+            message: t("pref_save_success")
           })
         );
         setLastUpdated(new Date().toLocaleDateString("en-IN", {
@@ -210,7 +228,7 @@ export default function EpcPreferencesProfileTab() {
       dispatch(
         setAlert({
           type: "error",
-          message: err.response?.data?.message || "Failed to save preferences."
+          message: err.response?.data?.message || t("pref_save_err")
         })
       );
     } finally {
@@ -222,7 +240,7 @@ export default function EpcPreferencesProfileTab() {
     return (
       <div className="bg-surface rounded-2xl border border-border p-12 flex flex-col items-center justify-center gap-3">
         <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin" />
-        <p className="text-sm font-bold text-text-secondary">Loading your solar business preferences...</p>
+        <p className="text-sm font-bold text-text-secondary">{t("pref_loading")}</p>
       </div>
     );
   }
@@ -240,10 +258,10 @@ export default function EpcPreferencesProfileTab() {
             </div>
             <div>
               <h2 className="text-lg font-black text-text-primary">
-                Solar Business Verticals & Project Sub-Categories
+                {t("pref_profile_title")}
               </h2>
               <p className="text-xs text-text-secondary mt-0.5">
-                Configure the industry sectors, project categories, and target installation types you serve. SOLARKITS tailors product allocations and promotional offers to your business.
+                {t("pref_profile_sub")}
               </p>
             </div>
           </div>
@@ -252,7 +270,7 @@ export default function EpcPreferencesProfileTab() {
         <div className="flex items-center gap-3 self-end md:self-center">
           {lastUpdated && (
             <span className="text-[11px] font-semibold text-text-muted hidden sm:inline-block">
-              Updated: {lastUpdated}
+              {t("pref_updated_prefix", { date: lastUpdated })}
             </span>
           )}
           <button
@@ -264,12 +282,12 @@ export default function EpcPreferencesProfileTab() {
             {saving ? (
               <>
                 <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Saving...</span>
+                <span>{t("pref_saving")}</span>
               </>
             ) : (
               <>
                 <FiSave className="w-4 h-4" />
-                <span>Save Preferences</span>
+                <span>{t("pref_save_btn")}</span>
               </>
             )}
           </button>
@@ -281,10 +299,10 @@ export default function EpcPreferencesProfileTab() {
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-black text-text-primary uppercase tracking-wider flex items-center gap-2">
             <span className="w-5 h-5 rounded-md bg-blue-500 text-white flex items-center justify-center text-xs">1</span>
-            Select Industry Verticals
+            {t("pref_sec1_title")}
           </h3>
           <span className="text-xs font-black px-2.5 py-1 rounded-full bg-primary/10 text-primary">
-            {selectedIndustryIds.length} Industries • {selectedSubcategoryIds.length} Sub-Categories Selected
+            {t("pref_sec1_count", { indCount: selectedIndustryIds.length, subCount: selectedSubcategoryIds.length })}
           </span>
         </div>
 
@@ -340,10 +358,10 @@ export default function EpcPreferencesProfileTab() {
               </div>
               <div>
                 <h3 className="text-sm font-black text-text-primary">
-                  {activeIndustry.name} – Project Categories & Focus Areas
+                  {activeIndustry.name} {t("pref_cat_focus_suffix")}
                 </h3>
                 <p className="text-xs text-text-secondary">
-                  Choose specific sub-categories and client segments you provide solar installation services for.
+                  {t("pref_cat_focus_sub")}
                 </p>
               </div>
             </div>
@@ -354,15 +372,15 @@ export default function EpcPreferencesProfileTab() {
               className="text-xs font-bold text-primary hover:underline cursor-pointer"
             >
               {selectedIndustryIds.includes(activeIndustry.id)
-                ? "Deselect All in This Industry"
-                : "Select All in This Industry"}
+                ? t("pref_deselect_ind")
+                : t("pref_select_ind")}
             </button>
           </div>
 
           <div className="space-y-4">
             {(!activeIndustry.categories || activeIndustry.categories.length === 0) ? (
               <div className="p-8 text-center text-xs text-text-muted italic">
-                No categories configured under this industry yet.
+                {t("pref_no_cats")}
               </div>
             ) : (
               activeIndustry.categories.map((cat) => {
@@ -382,7 +400,7 @@ export default function EpcPreferencesProfileTab() {
                         <FiLayers className="text-primary w-4 h-4" />
                         <h4 className="text-xs font-black text-text-primary">{cat.name}</h4>
                         <span className="text-[10px] text-text-muted">
-                          ({subcats.length} Sub-Categories)
+                          {t("pref_subcats_count", { count: subcats.length })}
                         </span>
                       </div>
 
@@ -392,8 +410,8 @@ export default function EpcPreferencesProfileTab() {
                         className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
                       >
                         {allSelected || (subcats.length === 0 && isCatSelected)
-                          ? "Deselect All"
-                          : "Select All"}
+                          ? t("pref_deselect_all")
+                          : t("pref_select_all")}
                       </button>
                     </div>
 
@@ -434,14 +452,14 @@ export default function EpcPreferencesProfileTab() {
                       </div>
                     ) : (
                       <p className="text-[11px] text-text-muted italic py-1">
-                        Direct category. Click "Select All" to include.
+                        {t("pref_direct_cat")}
                       </p>
                     )}
 
                     {(cat.kits || []).length > 0 && (
                       <div className="pt-2 border-t border-border/60 space-y-2">
                         <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
-                          Solar Kits ({cat.kits.length})
+                          {t("pref_solar_kits_count", { count: cat.kits.length })}
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {cat.kits.map((kit) => {
@@ -472,12 +490,12 @@ export default function EpcPreferencesProfileTab() {
             {(historicalInactive.industries.length > 0 || historicalInactive.categories.length > 0 || historicalInactive.kits.length > 0) && (
               <div className="p-3 rounded-xl border border-amber-300/60 bg-amber-50/40 dark:bg-amber-950/20 text-xs space-y-1.5">
                 <div className="font-bold text-amber-700 dark:text-amber-400">
-                  Archived / Inactive Saved Preferences (Preserved)
+                  {t("pref_archived_title")}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {[...historicalInactive.industries, ...historicalInactive.categories, ...historicalInactive.kits].map((item) => (
                     <span key={item.id} className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
-                      {item.name} (Inactive)
+                      {t("pref_inactive_tag", { name: item.name })}
                     </span>
                   ))}
                 </div>
@@ -498,12 +516,12 @@ export default function EpcPreferencesProfileTab() {
           {saving ? (
             <>
               <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-              <span>Saving Preferences...</span>
+              <span>{t("pref_saving_btn")}</span>
             </>
           ) : (
             <>
               <FiCheckCircle className="w-4 h-4" />
-              <span>Save & Update Preferences</span>
+              <span>{t("pref_save_update_btn")}</span>
             </>
           )}
         </button>

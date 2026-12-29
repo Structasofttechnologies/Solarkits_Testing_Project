@@ -14,9 +14,11 @@ import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
 import UniversalMap from "@/components/UniversalMap";
 import { useLoadScript } from "@react-google-maps/api";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/admin-api";
-const SUPPLIER_API = `${API_URL}/suppliers`;
+const ROOT_API = API_URL.replace(/\/admin-api\/?$/, "");
+const SUPPLIER_API = `${ROOT_API}/supplier-api`;
 
 const STATUS_BADGE = {
     pending:  "bg-warning/10 text-warning border-warning/20",
@@ -56,6 +58,7 @@ export default function Suppliers({ moduleUniqueId }) {
     const [stateRejectReasons, setStateRejectReasons] = useState({});
     const [warehouseRejectReasons, setWarehouseRejectReasons] = useState({});
     const [action_loading,   setActionLoading]     = useState(false);
+    const [action_type,      setActionType]        = useState(null); // 'approve' | 'reject' | null
     const [action_error,     setActionError]       = useState(null);
 
     // District Assignment State
@@ -90,20 +93,32 @@ export default function Suppliers({ moduleUniqueId }) {
         fetch_suppliers();
     }, [fetch_suppliers]);
 
+    // Real-time SSE auto-refresh: new applications & approvals appear instantly
+    useSmartAutoRefresh(["suppliers", "warehouses"], () => {
+        fetch_suppliers();
+    });
+
     const handle_approve = async (id) => {
         setActionLoading(true);
+        setActionType("approve");
         setActionError(null);
         try {
-            await axios.patch(`${SUPPLIER_API}/admin/suppliers/${id}/approve`, {}, {
+            const { data } = await axios.patch(`${SUPPLIER_API}/admin/suppliers/${id}/approve`, {}, {
                 params: { unique_id: moduleUniqueId, req_for: "edit" },
                 headers: authHeaderObj()
             });
+            if (data?.data) {
+                setSelectedSupplier(data.data);
+            }
             setIsModalOpen(false);
-            fetch_suppliers();
+            setSelectedSupplier(null);
+            setRejectReason("");
+            await fetch_suppliers();
         } catch (err) {
-            setActionError(err.response?.data?.message || "Approval failed.");
+            setActionError(err.response?.data?.message || err.message || "Approval failed.");
         } finally {
             setActionLoading(false);
+            setActionType(null);
         }
     };
 
@@ -113,19 +128,25 @@ export default function Suppliers({ moduleUniqueId }) {
             return;
         }
         setActionLoading(true);
+        setActionType("reject");
         setActionError(null);
         try {
-            await axios.patch(`${SUPPLIER_API}/admin/suppliers/${id}/reject`, { reason: reject_reason }, {
+            const { data } = await axios.patch(`${SUPPLIER_API}/admin/suppliers/${id}/reject`, { reason: reject_reason }, {
                 params: { unique_id: moduleUniqueId, req_for: "edit" },
                 headers: authHeaderObj()
             });
+            if (data?.data) {
+                setSelectedSupplier(data.data);
+            }
             setIsModalOpen(false);
+            setSelectedSupplier(null);
             setRejectReason("");
-            fetch_suppliers();
+            await fetch_suppliers();
         } catch (err) {
-            setActionError(err.response?.data?.message || "Rejection failed.");
+            setActionError(err.response?.data?.message || err.message || "Rejection failed.");
         } finally {
             setActionLoading(false);
+            setActionType(null);
         }
     };
 
@@ -842,14 +863,16 @@ export default function Suppliers({ moduleUniqueId }) {
                                 <div className="flex gap-3">
                                     <Button
                                         variant="danger" className="flex-1 rounded-xl font-black uppercase tracking-widest text-xs h-12"
-                                        loading={action_loading}
+                                        loading={action_loading && action_type === "reject"}
+                                        disabled={action_loading}
                                         onClick={() => handle_reject(selectedSupplier._id)}
                                     >
                                         Reject Application
                                     </Button>
                                     <Button
                                         variant="success" className="flex-1 rounded-xl font-black uppercase tracking-widest text-xs h-12"
-                                        loading={action_loading}
+                                        loading={action_loading && action_type === "approve"}
+                                        disabled={action_loading}
                                         onClick={() => handle_approve(selectedSupplier._id)}
                                     >
                                         Approve Supplier

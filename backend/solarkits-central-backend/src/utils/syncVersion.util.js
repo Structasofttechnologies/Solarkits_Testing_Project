@@ -18,12 +18,14 @@ const versions = {
   orders: 1,
   clusters: 1,
   warehouses: 1,
+  suppliers: 1,
   epcs: 1,
   leads: 1,
   accounts: 1,
   quotes: 1,
   notifications: 1,
   kyc: 1,
+  cart_leads: 1,
 };
 
 function bump(scope, meta = null) {

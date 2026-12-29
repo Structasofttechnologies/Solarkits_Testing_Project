@@ -730,11 +730,16 @@ const buildWhatsAppComponents = (waTemplate, vars = {}) => {
         String(btn.url || '').includes('{{1}}') ||
         String(btn.meta_url || '').includes('{{1}}');
       if (!isDynamic) return;
-      const querySuffix =
+      const rawSuffix =
         vars.waButtonQueries?.[idx] ||
         `slot=wa_btn_${idx}&cta=${encodeURIComponent(btn.text || 'View')}&dest=${encodeURIComponent(
           !String(btn.url || '').includes('{{') && btn.url ? btn.url : resolvedUrl
         )}`;
+      const metaBaseUrl = String(btn.meta_url || btn.url || '');
+      const hasQmarkInMeta = metaBaseUrl.includes('?{{1}}');
+      const querySuffix = !hasQmarkInMeta && rawSuffix && !String(rawSuffix).startsWith('?') && metaBaseUrl.includes('{{1}}')
+        ? `?${rawSuffix}`
+        : rawSuffix;
       result.push({
         type: 'button',
         sub_type: 'url',

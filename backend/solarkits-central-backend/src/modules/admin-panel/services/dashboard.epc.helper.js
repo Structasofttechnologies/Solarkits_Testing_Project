@@ -41,6 +41,17 @@ const MAX_ACTIVE_EPC_DAYS = 365;
 
 const VERIFIED_GST_STATUSES = new Set(['verified_admin']);
 
+const syncDynamicVerifiedStatuses = async () => {
+  try {
+    const cls = require('./epc.classification.service');
+    const cfg = await cls.getActiveRuleConfig();
+    if (Array.isArray(cfg?.verifiedStatuses) && cfg.verifiedStatuses.length > 0) {
+      VERIFIED_GST_STATUSES.clear();
+      cfg.verifiedStatuses.forEach((s) => VERIFIED_GST_STATUSES.add(String(s).toLowerCase()));
+    }
+  } catch (_) {}
+};
+
 const normalizeEmail = (v) => {
   const s = String(v || '').trim().toLowerCase();
   return s && s.includes('@') ? s : '';
@@ -465,7 +476,9 @@ const unifyDashboardEpcs = ({
       company_id: null,
       has_account: false,
       source_category: 'epc_lead',
-      source_label: l.lead_source === 'portal' || l.source ? 'Website EPC Lead' : 'BDE EPC Lead',
+      source_label: l.source_panel === 'epc_marketing' || l.lead_source === 'audience_dynamic_import' || /^IMP-/i.test(String(l.lead_id || ''))
+        ? 'Marketing Uploaded EPC Lead'
+        : (l.lead_source === 'portal' ? 'Website EPC Lead' : 'BDE EPC Lead'),
       company_name: l.company_name || l.name || l.contact_person || 'EPC Lead',
       name: l.contact_person || l.name || l.company_name || 'EPC Lead',
       email: l.email || null,
@@ -562,6 +575,7 @@ const unifyDashboardEpcs = ({
  * Fetch all database EPC lead & account collections in parallel.
  */
 const fetchDatabaseEpcSources = async () => {
+  await syncDynamicVerifiedStatuses();
   const [accounts, companies, epcLeads, marketingLeads, geoStates, geoDistricts, loginTokens] = await Promise.all([
     EpcAccount.find(
       { deleted_at: null, is_archived: { $ne: true } },
@@ -591,8 +605,13 @@ const fetchDatabaseEpcSources = async () => {
             deleted_at: null,
             is_archived: { $ne: true },
             $or: [
-              { primary_segment_key: { $in: ['epc_signup_leads', 'epc_sales_leads'] } },
               { 'milestones.epc_registered.is_registered': true },
+              { 'milestones.epc_sales_converted.has_order': true },
+              { linked_epc_id: { $ne: null } },
+              {
+                source_panel: { $ne: 'lead_marketing' },
+                primary_segment_key: { $in: ['epc_signup_leads', 'epc_sales_leads'] },
+              },
             ],
           },
           'lead_id company_name contact_person mobile_number email gst_number state_name district_name cluster_id cluster_name primary_segment_key lead_status lead_source linked_epc_id created_at'

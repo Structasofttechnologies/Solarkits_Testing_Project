@@ -32,6 +32,52 @@ import LeadMarketingBulkUploadModal from '../components/LeadMarketingBulkUploadM
 import IndiaChoroplethMap from '../../admin/pages/solar-shop/franchisee-clusters/components/IndiaChoroplethMap';
 import useSmartAutoRefresh from '../../../hooks/useSmartAutoRefresh';
 
+const DISTRICT_KEY_ALIASES = {
+  ahmadabad: 'ahmedabad',
+  amd: 'ahmedabad',
+  baroda: 'vadodara',
+  broach: 'bharuch',
+  dohad: 'dahod',
+  thedangs: 'dang',
+  dangs: 'dang',
+  panchmahals: 'panchmahal',
+  kutch: 'kachchh',
+  mahesana: 'mehsana',
+  arvalli: 'aravalli',
+  chhotaudepur: 'chhotaudaipur',
+  bangalore: 'bengaluru',
+  bengaluru: 'bengaluruurban',
+  gurgaon: 'gurugram',
+  mysore: 'mysuru',
+  belgaum: 'belagavi',
+  gulbarga: 'kalaburagi',
+  shimoga: 'shivamogga',
+  allahabad: 'prayagraj',
+  faizabad: 'ayodhya',
+  calicut: 'kozhikode',
+  trivandrum: 'thiruvananthapuram',
+  pondicherry: 'puducherry',
+  tuticorin: 'thoothukudi',
+  thoothukkudi: 'thoothukudi'
+};
+
+const normStateKey = (v) =>
+  String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\b(state|ut)\b/g, ' ')
+    .replace(/[^a-z0-9]/g, '');
+
+const normDistrictKey = (v) => {
+  const base = String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/bhoomi/g, 'bhumi')
+    .replace(/\b(district|dist|city|urban|rural|division|taluka|tehsil)\b/g, ' ')
+    .replace(/[^a-z0-9]/g, '');
+  return DISTRICT_KEY_ALIASES[base] || base;
+};
+
 export default function CentralLeadDatabasePage() {
   const navigate = useNavigate();
   const isEpcMarketingPanel =
@@ -55,6 +101,12 @@ export default function CentralLeadDatabasePage() {
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [multiStateGroup, setMultiStateGroup] = useState({
+    group_key: 'MULTI_STATE_EPC',
+    group_name: 'Multi-State EPCs',
+    unique_count: 0,
+    state_record_count: 0
+  });
 
   // Territory Map & Drill-Down State
   const [showTerritoryMap, setShowTerritoryMap] = useState(true);
@@ -158,6 +210,9 @@ export default function CentralLeadDatabasePage() {
       if (res.data?.success) {
         setLeads(res.data.data.leads || []);
         setPagination(res.data.data.pagination || { page: 1, total: 0, totalPages: 1 });
+        if (res.data.data.multi_state_group) {
+          setMultiStateGroup(res.data.data.multi_state_group);
+        }
         window.dispatchEvent(new CustomEvent('lead-marketing-counts-refresh'));
       }
     } catch (err) {
@@ -220,25 +275,28 @@ export default function CentralLeadDatabasePage() {
     loadGeoSummary();
   });
 
-  const openTerritoryDetailsModal = async ({ stateName = 'ALL', clusterName = 'ALL', districtName = 'ALL', label = 'All India' }) => {
+  const openTerritoryDetailsModal = async ({ stateName = 'ALL', clusterName = 'ALL', districtName = 'ALL', groupOverride = null, label = 'All India' }) => {
+    const nextGroup = groupOverride || filters.group;
     setFilters((p) => ({
       ...p,
       state_name: stateName,
       cluster_name: clusterName,
-      district_name: districtName
+      district_name: districtName,
+      ...(groupOverride ? { group: groupOverride } : {})
     }));
-    setEpcDetailsScope({ state_name: stateName, cluster_name: clusterName, district_name: districtName });
+    setEpcDetailsScope({ state_name: stateName, cluster_name: clusterName, district_name: districtName, group: nextGroup });
     setEpcDetailsTitle(label);
     setEpcDetailsModalOpen(true);
     setEpcDetailsLoading(true);
     try {
       const qs = new URLSearchParams({ page: '1', limit: '200' });
-      if (isEpcMarketingPanel) qs.append('scope', 'epc_marketing');
+      qs.append('scope', isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing');
       const merged = {
         ...filters,
         state_name: stateName,
         cluster_name: clusterName,
-        district_name: districtName
+        district_name: districtName,
+        group: nextGroup
       };
       Object.entries(merged).forEach(([k, v]) => {
         if (v && v !== 'ALL') qs.append(k, v);
@@ -386,7 +444,12 @@ export default function CentralLeadDatabasePage() {
     setSavingLead(true);
     setBanner(null);
     try {
-      const res = await leadMarketingHttp.post('/leads', newLead);
+      const res = await leadMarketingHttp.post('/leads', {
+        ...newLead,
+        source_panel: isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing',
+        lead_source: isEpcMarketingPanel ? 'epc_upload' : newLead.lead_source,
+        primary_segment_key: isEpcMarketingPanel ? 'epc_signup_leads' : newLead.primary_segment_key,
+      });
       if (res.data?.success) {
         setShowAddModal(false);
         setNewLead((p) => ({ ...p, company_name: '', contact_person: '', email: '', mobile_number: '', gst_number: '', remarks: '', subgroup_ids: [] }));
@@ -469,7 +532,7 @@ export default function CentralLeadDatabasePage() {
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
             {isEpcMarketingPanel
-              ? 'All EPCs across Admin Panel, BDE, Store Signups, Website & Lead Marketing with State -> Cluster -> District Territory Map.'
+              ? 'State-wise unique Registered EPCs across Admin Panel, BDE, Store Signups, Website & EPC Uploads. Multi-state EPCs are automatically grouped.'
               : 'Unified Lead Marketing repository with State -> Cluster -> District Territory Map, BDE assignment & suppression controls.'}
           </p>
         </div>
@@ -496,17 +559,70 @@ export default function CentralLeadDatabasePage() {
             onClick={() => setShowBulkUploadModal(true)}
             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
           >
-            <FaFileUpload /> Bulk Upload Leads
+            <FaFileUpload /> {isEpcMarketingPanel ? 'Bulk Upload EPCs' : 'Bulk Upload Leads'}
           </button>
           <button
             type="button"
             onClick={() => setShowAddModal(true)}
             className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
-            <FaPlus /> Add Lead
+            <FaPlus /> {isEpcMarketingPanel ? 'Add EPC' : 'Add Lead'}
           </button>
         </div>
       </div>
+
+      {/* Automatic Default Group: Multi-State EPCs (EPC Marketing only) */}
+      {isEpcMarketingPanel && (
+        <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-r from-indigo-50 via-white to-teal-50 dark:from-indigo-950/30 dark:via-slate-800 dark:to-teal-950/20 p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <span className="p-2.5 rounded-xl bg-indigo-600 text-white shrink-0">
+              <FaLayerGroup />
+            </span>
+            <div>
+              <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <span>Multi-State EPCs (Auto-Group)</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
+                  {multiStateGroup.unique_count} EPCs
+                </span>
+                {filters.group === 'MULTI_STATE_EPC' && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-300">
+                    Active Filter
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Automatically groups Registered EPCs operating in more than 1 state ({multiStateGroup.state_record_count} state-wise entries).
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {filters.group === 'MULTI_STATE_EPC' && (
+              <button
+                type="button"
+                onClick={() => setFilters((p) => ({ ...p, group: 'ALL' }))}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                Show All State-Wise EPCs
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                openTerritoryDetailsModal({
+                  stateName: 'ALL',
+                  clusterName: 'ALL',
+                  districtName: 'ALL',
+                  groupOverride: 'MULTI_STATE_EPC',
+                  label: 'Multi-State EPCs (Auto-Group)',
+                })
+              }
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <FaLayerGroup /> View Multi-State EPCs ({multiStateGroup.unique_count})
+            </button>
+          </div>
+        </div>
+      )}
 
       {banner && (
         <div className={`p-3 rounded-xl text-xs font-bold flex items-center justify-between border ${banner.type === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
@@ -696,9 +812,10 @@ export default function CentralLeadDatabasePage() {
           const cName = cm.cluster_name || cm.name || '';
           const cId = cm._id || cm.id || cName;
           const stName = cm.state_name || '';
-          if (cName) clusterMasterByName.set(cName.trim().toLowerCase(), cm);
+          if (cName) clusterMasterByName.set(normDistrictKey(cName), cm);
+          if (cm.cluster_code) clusterMasterByName.set(String(cm.cluster_code).trim().toLowerCase(), cm);
           (cm.district_names || []).forEach((dn) => {
-            const key = `${stName.trim().toLowerCase()}__${String(dn).trim().toLowerCase()}`;
+            const key = `${normStateKey(stName)}__${normDistrictKey(dn)}`;
             districtMap.set(key, {
               name: dn,
               district_name: dn,
@@ -716,20 +833,23 @@ export default function CentralLeadDatabasePage() {
         geoSummary.districts.forEach((d) => {
           const stName = d.state_name || '';
           const dName = d.name || '';
-          const key = `${stName.trim().toLowerCase()}__${dName.trim().toLowerCase()}`;
+          const key = `${normStateKey(stName)}__${normDistrictKey(dName)}`;
           const existing = districtMap.get(key) || {};
-          const cm = d.cluster_name ? clusterMasterByName.get(String(d.cluster_name).trim().toLowerCase()) : null;
+          const cm =
+            (d.cluster_name ? clusterMasterByName.get(normDistrictKey(d.cluster_name)) : null) ||
+            (d.cluster_code ? clusterMasterByName.get(String(d.cluster_code).trim().toLowerCase()) : null);
+          const mergedCount = (Number(existing.epc_count || 0)) + (Number(d.unique_leads || 0));
           districtMap.set(key, {
             ...existing,
-            name: dName,
-            district_name: dName,
-            state_name: stName,
-            cluster_id: existing.cluster_id || cm?._id || (d.cluster_name ? d.cluster_name : ''),
-            cluster_name: d.cluster_name || existing.cluster_name || '',
-            cluster_code: d.cluster_code || existing.cluster_code || cm?.cluster_code || '',
-            cluster_color: existing.cluster_color || cm?.color_code || '',
+            name: existing.name || dName,
+            district_name: existing.district_name || dName,
+            state_name: existing.state_name || stName,
+            cluster_id: existing.cluster_id || d.cluster_id || cm?._id || (d.cluster_name ? d.cluster_name : ''),
+            cluster_name: existing.cluster_name || d.cluster_name || cm?.cluster_name || '',
+            cluster_code: existing.cluster_code || d.cluster_code || cm?.cluster_code || '',
+            cluster_color: existing.cluster_color || d.color_code || cm?.color_code || '',
             status: 'available',
-            epc_count: d.unique_leads || 0
+            epc_count: mergedCount
           });
         });
 
@@ -1086,7 +1206,11 @@ export default function CentralLeadDatabasePage() {
                       <tr key={row._id || row.lead_id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                         <td className="p-2.5 font-mono">
                           <div className="font-bold text-slate-800 dark:text-slate-100">{row.lead_id}</div>
-                          <div className="text-[10px] text-teal-600 font-sans font-bold">{row.source_label || 'Lead Marketing'}</div>
+                          <div className="text-[10px] text-teal-600 font-sans font-bold">
+                            {isEpcMarketingPanel
+                              ? (row.source_label === 'Lead Marketing' ? 'Registered EPC Upload' : (row.source_label || 'Registered EPC'))
+                              : (row.source_label || 'Lead Marketing')}
+                          </div>
                         </td>
                         <td className="p-2.5">
                           <div className="font-bold text-slate-900 dark:text-white">{row.company_name}</div>
@@ -1102,6 +1226,18 @@ export default function CentralLeadDatabasePage() {
                         </td>
                         <td className="p-2.5">
                           <div className="font-semibold">{row.state_name || '—'}</div>
+                          {isEpcMarketingPanel && row.is_multi_state && Array.isArray(row.operating_states) && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {row.operating_states.map((st) => (
+                                <span
+                                  key={st}
+                                  className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold"
+                                >
+                                  {st}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           <div className="text-[11px] text-slate-500">
                             {[row.cluster_name, row.district_name].filter(Boolean).join(' • ') || '—'}
                           </div>
@@ -1623,11 +1759,18 @@ export default function CentralLeadDatabasePage() {
         isOpen={showBulkUploadModal}
         onClose={() => setShowBulkUploadModal(false)}
         meta={meta}
-        defaultSegmentKey={filters.primary_segment_key !== 'ALL' ? filters.primary_segment_key : 'franchisee_leads'}
+        panelScope={isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing'}
+        defaultSegmentKey={
+          isEpcMarketingPanel
+            ? 'epc_signup_leads'
+            : (filters.primary_segment_key !== 'ALL' ? filters.primary_segment_key : 'franchisee_leads')
+        }
         onImportSuccess={(res) => {
           setBanner({
             type: 'success',
-            text: res?.message || 'Bulk leads imported into Central Lead Database.',
+            text: res?.message || (isEpcMarketingPanel
+              ? 'State-wise Registered EPCs imported successfully.'
+              : 'Bulk leads imported into Central Lead Database.'),
           });
           loadLeads(1);
         }}

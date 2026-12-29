@@ -27,6 +27,7 @@ import {
   FaPlus
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiCheck, FiSliders } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 const rawApiUrl = (
   import.meta.env.VITE_ADMIN_API_URL ||
@@ -145,10 +146,12 @@ export default function TrialKitsProcurementPage() {
   const [dossierItem, setDossierItem] = useState(null);
 
   // Fetch Data (Procurements + Available Warehouses & Combo Kits for Inward)
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const [procRes, stockRes] = await Promise.all([
         axios.get(`${BASE_URL}/procurement/list?limit=150`, { headers: authHeaderObj() }),
         axios.get(`${BASE_URL}/stock`, { headers: authHeaderObj() }).catch(() => ({ data: { success: false } }))
@@ -162,15 +165,19 @@ export default function TrialKitsProcurementPage() {
         setWarehouses(stockRes.data.warehouses || []);
       }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load trial kit procurement records.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load trial kit procurement records.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
+
+  useSmartAutoRefresh(["kits", "orders", "warehouses", "accounts", "notifications"], () => {
+    fetchData(true);
+  });
 
   // Selected warehouse details for banner display in inward modal
   const selectedWarehouse = useMemo(() => {

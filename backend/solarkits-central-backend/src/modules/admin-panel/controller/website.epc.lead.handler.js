@@ -21,6 +21,7 @@ const { resolveWebsiteInfo } = require('../marketing/constants/websiteRegistry')
 const { setKnownUserCookie, verifyCookieJson } = require('../../../utils/cookieConfig.util');
 const { resolveGroupAssignments } = require('../marketing/services/groupCatalog.service');
 const { validateLeadEmail, validateLeadPhone } = require('../../../utils/leadValidation');
+const syncVersion = require('../../../utils/syncVersion.util');
 
 const extractClientIpClean = (req = {}) => {
   const fwd = req.headers?.['x-forwarded-for'];
@@ -217,6 +218,7 @@ exports.submit_website_lead = async (req, res) => {
       lead_status: 'New',
       lead_source: 'portal',
       source: resolvedSource,
+      source_panel: 'website',
       website_key: siteInfo.website_key,
       site_domain: siteInfo.site_domain,
       visitor_session_id: tracking?.visitor_session_id || null,
@@ -293,6 +295,7 @@ exports.submit_website_lead = async (req, res) => {
       console.warn('Failed to send admin notification for new EPC lead:', notifErr.message);
     }
 
+    syncVersion.bump(['leads']);
     return res.status(201).json({
       success: true,
       message: 'Thank you! Your bulk solar kit inquiry has been received. Our regional BDE will contact you shortly.',
@@ -458,7 +461,14 @@ exports.list_website_leads = async (req, res) => {
       limit = 20,
     } = req.query;
 
-    const query = { deleted_at: null };
+    // Exclude EPC Marketing panel CSV bulk uploads (keep Website EPC Leads focused on website inquiries)
+    const WEBSITE_BASE_FILTER = {
+      deleted_at: null,
+      source_panel: { $ne: 'epc_marketing' },
+      lead_source: { $ne: 'audience_dynamic_import' },
+      lead_id: { $not: /^IMP-/i },
+    };
+    const query = { ...WEBSITE_BASE_FILTER };
 
     // Search filter
     if (search && search.trim()) {
@@ -539,29 +549,29 @@ exports.list_website_leads = async (req, res) => {
         .limit(limitNum)
         .lean(),
       WebsiteEpcLead.countDocuments(query),
-      WebsiteEpcLead.countDocuments({ deleted_at: null }),
+      WebsiteEpcLead.countDocuments(WEBSITE_BASE_FILTER),
       WebsiteEpcLead.countDocuments({
-        deleted_at: null,
+        ...WEBSITE_BASE_FILTER,
         $or: [
           { assigned_bde_id: null, current_bde_id: null },
           { status: 'new' },
         ],
       }),
       WebsiteEpcLead.countDocuments({
-        deleted_at: null,
+        ...WEBSITE_BASE_FILTER,
         $or: [{ assigned_bde_id: { $ne: null } }, { current_bde_id: { $ne: null } }],
       }),
       WebsiteEpcLead.countDocuments({
-        deleted_at: null,
+        ...WEBSITE_BASE_FILTER,
         $or: [
           { status: { $in: ['onboarded', 'converted'] } },
           { lead_status: { $in: ['Onboarded', 'Assigned to Franchisee', 'Converted'] } },
         ],
       }),
-      WebsiteEpcLead.distinct('state_name', { deleted_at: null, state_name: { $nin: [null, ''] } }),
-      WebsiteEpcLead.distinct('cluster_name', { deleted_at: null, cluster_name: { $nin: [null, ''] } }),
+      WebsiteEpcLead.distinct('state_name', { ...WEBSITE_BASE_FILTER, state_name: { $nin: [null, ''] } }),
+      WebsiteEpcLead.distinct('cluster_name', { ...WEBSITE_BASE_FILTER, cluster_name: { $nin: [null, ''] } }),
       WebsiteEpcLead.aggregate([
-        { $match: { deleted_at: null } },
+        { $match: WEBSITE_BASE_FILTER },
         {
           $group: {
             _id: {
@@ -771,6 +781,7 @@ exports.bulk_assign_leads = async (req, res) => {
       console.warn('Failed to send BDE notification:', bdeNotifErr.message);
     }
 
+    syncVersion.bump(['leads']);
     return res.json({
       success: true,
       message: `Successfully assigned ${result.modifiedCount} lead(s) to BDE ${bde.full_name}.`,
@@ -814,11 +825,25 @@ exports.update_lead = async (req, res) => {
             : `${cleanPhone}@epc.solarkits.in`;
 
           if (EpcAccount) {
+            const leadGstNormalized = lead.gst_number ? String(lead.gst_number).trim().toUpperCase() : null;
+            const hasCheckableGst = Boolean(leadGstNormalized && leadGstNormalized.length >= 10 && leadGstNormalized !== 'PENDING');
+            const phoneVariants = cleanPhone.length === 10
+              ? [cleanPhone, `+91${cleanPhone}`, `91${cleanPhone}`]
+              : (cleanPhone ? [cleanPhone] : []);
+            const epcDupOr = [{ email: epcEmail }];
+            if (phoneVariants.length > 0) {
+              epcDupOr.push(
+                { whatsapp: { $in: phoneVariants } },
+                { mobile: { $in: phoneVariants } },
+                { registered_whatsapp: { $in: phoneVariants } }
+              );
+            }
+            if (hasCheckableGst) {
+              epcDupOr.push({ gstin: leadGstNormalized });
+            }
+
             let existingAccount = await EpcAccount.findOne({
-              $or: [
-                { email: epcEmail },
-                { whatsapp: cleanPhone }
-              ],
+              $or: epcDupOr,
               deleted_at: null
             });
 
@@ -826,8 +851,8 @@ exports.update_lead = async (req, res) => {
             if (!existingAccount) {
               const defaultPassword = cleanPhone.slice(-4) || '1234';
               const passwordHash = await bcrypt.hash(defaultPassword, 10);
-              const leadGst = lead.gst_number ? String(lead.gst_number).trim().toUpperCase() : null;
-              const hasValidGst = Boolean(leadGst && leadGst.length >= 10 && leadGst !== 'PENDING');
+              const leadGst = hasCheckableGst ? leadGstNormalized : null;
+              const hasValidGst = hasCheckableGst;
               lead.gst_verification_status = hasValidGst ? 'pending_admin' : 'unverified';
               const createdAcc = await EpcAccount.create({
                 name: lead.name,
@@ -953,6 +978,7 @@ exports.update_lead = async (req, res) => {
       }
     }
 
+    syncVersion.bump(['leads', 'epcs', 'kyc']);
     return res.json({
       success: true,
       message: 'Lead updated successfully.',
@@ -1251,6 +1277,7 @@ exports.import_leads = async (req, res) => {
       }
     }
 
+    syncVersion.bump(['leads']);
     return res.status(201).json({
       success: true,
       message: `Imported ${createdCount} lead(s) across States & Clusters. Skipped ${duplicatesSkipped} duplicate(s) and ${skippedInvalid} invalid row(s).`,
@@ -1265,6 +1292,133 @@ exports.import_leads = async (req, res) => {
   } catch (error) {
     console.error('Error importing leads in WebsiteEpcLead handler:', error);
     return res.status(500).json({ success: false, message: 'Failed to import leads', error: error.message });
+  }
+};
+
+/**
+ * 7. ADMIN: List Incomplete Sign-Up Leads (Only users who sent OTP / verified OTP
+ *    and did NOT finish Step 3 account creation)
+ * GET /admin-api/website-leads/signup-leads
+ */
+exports.list_signup_leads = async (req, res) => {
+  try {
+    const SignupLead = require('../models/india_solarshop_db/signup_leads.schema');
+    const {
+      search,
+      state_name,
+      signup_status,
+      status,
+      page = 1,
+      limit = 20,
+    } = req.query;
+
+    const baseIncomplete = {
+      deleted_at: null,
+      is_converted: false,
+      signup_status: { $in: ['otp_sent', 'otp_verified'] },
+    };
+
+    const query = { ...baseIncomplete };
+
+    if (search && search.trim()) {
+      const s = search.trim();
+      query.$or = [
+        { lead_id: { $regex: s, $options: 'i' } },
+        { name: { $regex: s, $options: 'i' } },
+        { company_name: { $regex: s, $options: 'i' } },
+        { email: { $regex: s, $options: 'i' } },
+        { phone: { $regex: s, $options: 'i' } },
+        { gstin: { $regex: s, $options: 'i' } },
+        { state_name: { $regex: s, $options: 'i' } },
+        { district_name: { $regex: s, $options: 'i' } },
+      ];
+    }
+
+    if (state_name && state_name !== 'all' && state_name.trim()) {
+      query.state_name = state_name.trim();
+    }
+
+    if (signup_status && ['otp_sent', 'otp_verified'].includes(signup_status.trim())) {
+      query.signup_status = signup_status.trim();
+    }
+
+    if (status && status !== 'all' && ['new', 'contacted', 'assigned', 'closed'].includes(status.trim())) {
+      query.status = status.trim();
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [leads, totalCount, totalIncomplete, otpSentCount, otpVerifiedCount, availableStates] = await Promise.all([
+      SignupLead.find(query)
+        .sort({ updated_at: -1, created_at: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+      SignupLead.countDocuments(query),
+      SignupLead.countDocuments(baseIncomplete),
+      SignupLead.countDocuments({ ...baseIncomplete, signup_status: 'otp_sent' }),
+      SignupLead.countDocuments({ ...baseIncomplete, signup_status: 'otp_verified' }),
+      SignupLead.distinct('state_name', { ...baseIncomplete, state_name: { $nin: [null, ''] } }),
+    ]);
+
+    return res.json({
+      success: true,
+      leads,
+      pagination: {
+        total: totalCount,
+        page: pageNum,
+        limit: limitNum,
+        pages: Math.max(1, Math.ceil(totalCount / limitNum)),
+      },
+      stats: {
+        total_incomplete: totalIncomplete,
+        otp_sent_count: otpSentCount,
+        otp_verified_count: otpVerifiedCount,
+      },
+      available_states: availableStates.filter(Boolean).sort(),
+    });
+  } catch (error) {
+    console.error('Error listing incomplete signup leads:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load sign-up leads', error: error.message });
+  }
+};
+
+/**
+ * 8. ADMIN: Update Follow-Up Status or Remarks on an Incomplete Sign-Up Lead
+ * PATCH /admin-api/website-leads/signup-leads/:id
+ */
+exports.update_signup_lead = async (req, res) => {
+  try {
+    const SignupLead = require('../models/india_solarshop_db/signup_leads.schema');
+    const { id } = req.params;
+    const { status, remarks } = req.body;
+
+    const query = mongoose.Types.ObjectId.isValid(id) ? { _id: id } : { lead_id: id };
+    const lead = await SignupLead.findOne({ ...query, deleted_at: null });
+    if (!lead) {
+      return res.status(404).json({ success: false, message: 'Sign-up lead not found.' });
+    }
+
+    if (status && ['new', 'contacted', 'assigned', 'closed'].includes(status)) {
+      lead.status = status;
+    }
+    if (remarks !== undefined) {
+      lead.remarks = remarks ? String(remarks).trim() : null;
+    }
+
+    await lead.save();
+    syncVersion.bump(['leads']);
+
+    return res.json({
+      success: true,
+      message: 'Sign-up lead updated successfully.',
+      lead,
+    });
+  } catch (error) {
+    console.error('Error updating signup lead:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update sign-up lead', error: error.message });
   }
 };
 

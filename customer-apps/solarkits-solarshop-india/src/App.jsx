@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
 import './App.css';
 import WebsiteTelemetryTracker from "./components/WebsiteTelemetryTracker";
 import CookieConsentBanner from "./components/CookieConsentBanner";
+import NotFoundPage from "./pages/NotFoundPage";
 
 const LandingPage = lazy(() => import("./pages/LandingPage"));
 const HowItWorksPage = lazy(() => import("./pages/HowItWorksPage"));
@@ -37,8 +38,8 @@ function App() {
           <Route path="/refund-policy" element={<RefundPolicy />} />
           <Route path="/shipping-policy" element={<ShippingPolicy />} />
 
-          {/* Fallback all other routes to home */}
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* Fallback all other routes to Not found page */}
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>
     </BrowserRouter>

@@ -402,6 +402,22 @@ async function syncDeliveryDocsToLinkedOrders({
         if (Object.keys(updateSet).length > 0) {
           await epcCol.updateOne({ _id: epc._id }, { $set: updateSet });
         }
+        if (markDelivered && epc.order_number) {
+          const isTrial = Boolean(epc.is_trial_order || (Array.isArray(epc.items) && epc.items.some((it) => it?.is_trial_kit)));
+          if (isTrial) {
+            const tkCol = db.collection('trial_kit_orders');
+            await tkCol.updateOne(
+              { order_number: epc.order_number, order_status: { $ne: 'cancelled' } },
+              {
+                $set: {
+                  order_status: 'delivered',
+                  'delivery_details.delivered_at': updateSet.delivered_at,
+                  'funnel.stage_updated_at': new Date(),
+                },
+              }
+            ).catch(() => {});
+          }
+        }
       }
     }
 

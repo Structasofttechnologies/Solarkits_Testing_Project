@@ -138,17 +138,17 @@ function ProductCard({ item, index, active }) {
           {item.price}
         </div>
       )}
-      <div
-        onClick={(e) => {
-          e.stopPropagation();
-          openKitInStore();
-        }}
-        style={{ display: "flex", alignItems: "center", gap: "6px", color: "#253880", fontSize: "0.85rem", fontWeight: 700, transition: "gap 0.2s", cursor: "pointer" }}
+      <a
+        href={resolveKitStoreUrl(item)}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        style={{ display: "flex", alignItems: "center", gap: "6px", color: "#253880", fontSize: "0.85rem", fontWeight: 700, transition: "gap 0.2s", cursor: "pointer", textDecoration: "none" }}
         onMouseEnter={(e) => e.currentTarget.style.gap = "10px"}
         onMouseLeave={(e) => e.currentTarget.style.gap = "6px"}
       >
         Explore in Solar Store <FiArrowRight />
-      </div>
+      </a>
     </motion.div>
   );
 }
@@ -208,12 +208,12 @@ export default function ProductsSection({ productsConfig }) {
           </p>
         </motion.div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "20px", marginBottom: "48px" }}>
-            {items.map((item, i) => (
-              <ProductCard key={item.name || i} item={item} index={i} active={active} />
-            ))}
-          </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "20px", marginBottom: "48px" }}>
+          {items.map((item, i) => (
+            <ProductCard key={item.name || i} item={item} index={i} active={active} />
+          ))}
         </div>
+      </div>
     </section>
   );
 }

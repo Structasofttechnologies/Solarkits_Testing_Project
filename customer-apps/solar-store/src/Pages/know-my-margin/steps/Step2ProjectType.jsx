@@ -1,5 +1,6 @@
 import React from "react";
 import { FiCheck, FiArrowLeft, FiGrid, FiZap } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function Step2ProjectType({
   projectTypes = [],
@@ -8,15 +9,16 @@ export default function Step2ProjectType({
   onSelect,
   onBack,
 }) {
+  const { t } = useLanguage();
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-            Step 2: Select Project Category
+            {t("kmm_s2_title")}
           </h2>
           <p className="text-sm text-slate-500 mt-1">
-            Category options for <span className="font-semibold text-primary dark:text-blue-400">{selectedIndustry?.name}</span>
+            {t("kmm_s2_sub_prefix")} <span className="font-semibold text-primary dark:text-blue-400">{selectedIndustry?.name}</span>
           </p>
         </div>
         <button
@@ -24,12 +26,12 @@ export default function Step2ProjectType({
           onClick={onBack}
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition cursor-pointer"
         >
-          <FiArrowLeft className="w-3.5 h-3.5" /> Change Industry
+          <FiArrowLeft className="w-3.5 h-3.5" /> {t("kmm_s2_back")}
         </button>
       </div>
 
       {projectTypes.length === 0 ? (
-        <div className="py-16 text-center text-slate-400">Loading project categories...</div>
+        <div className="py-16 text-center text-slate-400">{t("kmm_s2_loading")}</div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {projectTypes.map((pt) => {
@@ -67,7 +69,7 @@ export default function Step2ProjectType({
                       {pt.name}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1 line-clamp-2">
-                      {pt.description || "System architecture & grid configuration"}
+                      {pt.description || t("kmm_s2_default_desc")}
                     </p>
                   </div>
                 </div>
@@ -79,7 +81,7 @@ export default function Step2ProjectType({
                       isSelected ? "text-primary dark:text-blue-400" : "text-slate-400 group-hover:text-primary"
                     }`}
                   >
-                    {isSelected ? "Selected" : "Select →"}
+                    {isSelected ? t("kmm_selected") : t("kmm_s2_select")}
                   </span>
                 </div>
               </div>

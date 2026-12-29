@@ -5,37 +5,11 @@ import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
 import Seo from "../../Components/Seo";
-
-const DEFAULT_SECTIONS = [
-  {
-    id: 1,
-    heading: "1. E-Commerce Platform & Order Acceptance",
-    content: "Solarkits.in enables retail and wholesale customers to browse, customize, and buy solar panels and equipment online. By placing an order on Solarkits.in, you agree that you are purchasing physical solar goods for independent usage or installation.",
-  },
-  {
-    id: 2,
-    heading: "2. Product Quality & Manufacturer Warranties",
-    content: "All Tier-1 solar panels, grid-tied/hybrid inverters, solar pump controllers, and BOS components sold on Solarkits.in carry authentic manufacturer warranties and conform to Bureau of Indian Standards (BIS) and MNRE guidelines. Solarkits passes all original manufacturer warranties directly to the buyer.",
-  },
-  {
-    id: 3,
-    heading: "3. Pricing, GST Invoicing, & Payments",
-    content: "Prices displayed include GST where specified. Official GST Tax Invoices are issued upon order dispatch, allowing eligible business buyers to claim Input Tax Credit (ITC).",
-  },
-  {
-    id: 4,
-    heading: "4. Exclusion of Installation Liability",
-    content: "Because Solarkits operates exclusively as a product supply e-commerce marketplace: SolarKits is not responsible for installation workmanship, rooftop structural modifications, or electrical wiring conducted by third parties. Local DISCOM net-metering applications, approvals, or rooftop structural safety certificates remain the responsibility of the customer/installer. Warranties cover product manufacturing defects only as defined by respective brand manufacturers.",
-  },
-  {
-    id: 5,
-    heading: "5. Contact Support",
-    content: "For queries regarding orders, products, or terms of service, please contact our support team at support@solarkits.in or call +91 77779 39842.",
-  },
-];
+import { useLanguage } from "../../i18n/LanguageContext";
 
 export default function TermsOfService() {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const [policyData, setPolicyData] = useState(null);
 
   useEffect(() => {
@@ -50,10 +24,18 @@ export default function TermsOfService() {
       .catch((err) => console.warn("Could not load dynamic terms policy:", err));
   }, []);
 
-  const title = policyData?.title || "Terms of Service & User Policy";
-  const lastUpdated = policyData?.last_updated || "August 2026";
-  const noticeBox = policyData?.notice_box || "CRITICAL SERVICE DISCLAIMER: Solarkits.in is strictly an Online E-Commerce Product Supply Platform. We sell and deliver solar panels, solar combo kits, BOS components, and accessories across India. Solarkits DOES NOT offer, undertake, or provide installation services, EPC labor, on-site mounting, or maintenance. Product installation must be arranged independently by the customer or qualified local technicians.";
-  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : DEFAULT_SECTIONS;
+  const defaultSections = [
+    { id: 1, heading: t("tos_s1_h"), content: t("tos_s1_c") },
+    { id: 2, heading: t("tos_s2_h"), content: t("tos_s2_c") },
+    { id: 3, heading: t("tos_s3_h"), content: t("tos_s3_c") },
+    { id: 4, heading: t("tos_s4_h"), content: t("tos_s4_c") },
+    { id: 5, heading: t("tos_s5_h"), content: t("tos_s5_c") },
+  ];
+
+  const title = policyData?.title || t("tos_title_def");
+  const lastUpdated = policyData?.last_updated || t("pol_def_date");
+  const noticeBox = policyData?.notice_box || t("tos_notice_def");
+  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : defaultSections;
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
@@ -85,16 +67,16 @@ export default function TermsOfService() {
             boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
           }}
         >
-          <FiArrowLeft /> Back to Home
+          <FiArrowLeft /> {t("pol_back_home")}
         </button>
 
         {/* Policy Quick Switch Tabs */}
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "28px" }}>
           {[
-            { label: "Privacy Policy", path: "/privacy-policy", icon: <FiShield /> },
-            { label: "Terms of Service & User Policy", path: "/terms-of-service", icon: <FiFileText /> },
-            { label: "Refund & Cancellation", path: "/refund-policy", icon: <FiDollarSign /> },
-            { label: "Shipping & Delivery", path: "/shipping-policy", icon: <FiTruck /> },
+            { label: t("pol_tab_privacy"), path: "/privacy-policy", icon: <FiShield /> },
+            { label: t("pol_tab_terms"), path: "/terms-of-service", icon: <FiFileText /> },
+            { label: t("pol_tab_refund"), path: "/refund-policy", icon: <FiDollarSign /> },
+            { label: t("pol_tab_shipping"), path: "/shipping-policy", icon: <FiTruck /> },
           ].map((item) => {
             const isActive = item.path === "/terms-of-service";
             return (
@@ -128,13 +110,13 @@ export default function TermsOfService() {
         {/* Header Title */}
         <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "20px", padding: "36px 40px", marginBottom: "32px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", color: "#2563eb", background: "#eff6ff", padding: "6px 14px", borderRadius: "50px", fontSize: "0.82rem", fontWeight: 700, marginBottom: "16px" }}>
-            <FiFileText /> E-COMMERCE TERMS & CONDITIONS
+            <FiFileText /> {t("tos_badge")}
           </div>
           <h1 style={{ fontSize: "2.4rem", fontWeight: 800, color: "#0f172a", marginBottom: "12px", fontFamily: "'Outfit', sans-serif" }}>
             {title}
           </h1>
           <p style={{ color: "#64748b", fontSize: "0.95rem" }}>
-            Effective Date: {lastUpdated} • Governing E-Commerce Purchases, Product Supply, & Marketplace Usage.
+            {t("tos_sub", { date: lastUpdated })}
           </p>
         </div>
 

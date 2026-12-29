@@ -10,6 +10,7 @@ import {
   FaTag
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiCheckCircle as FiCheckCircleOutline, FiAlertCircle, FiSliders } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 const rawApiUrl = (
   import.meta.env.VITE_ADMIN_API_URL ||
@@ -57,10 +58,12 @@ export default function AccountsTrialKitStockPage() {
   const [historyList, setHistoryList] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
-  const fetchStock = useCallback(async () => {
+  const fetchStock = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const res = await axios.get(`${BASE_URL}/stock`, { headers: authHeaderObj() });
       if (res.data?.success) {
         setComboKits(res.data.data || []);
@@ -75,15 +78,19 @@ export default function AccountsTrialKitStockPage() {
         }
       }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load stock.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load stock.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchStock();
+    fetchStock(false);
   }, [fetchStock]);
+
+  useSmartAutoRefresh(["kits", "variants", "orders", "warehouses", "accounts"], () => {
+    fetchStock(true);
+  });
 
   const handleOpenHistory = async () => {
     try {

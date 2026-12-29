@@ -33,6 +33,7 @@ const CreateTrialKitQuote = lazy(() => import("./pages/CreateTrialKitQuote"));
 const TrialKitQuoteDetail = lazy(() => import("./pages/TrialKitQuoteDetail"));
 const TrialKitQuoteFollowupList = lazy(() => import("./pages/TrialKitQuoteFollowupList"));
 const KnowledgeCenter = lazy(() => import("./pages/KnowledgeCenter"));
+const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 const RouteFallback = () => (
   <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading...</div>
@@ -95,7 +96,7 @@ export default function App() {
           </Route>
           </Route>
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>
     </BrowserRouter>

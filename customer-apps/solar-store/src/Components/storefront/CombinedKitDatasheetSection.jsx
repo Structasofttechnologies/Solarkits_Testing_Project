@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useCallback, useEffect, useState, useMemo } from "react";
 import axios from "axios";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
   FaFilePdf,
   FaDownload,
@@ -61,19 +62,15 @@ export default function CombinedKitDatasheetSection({ kit }) {
 
   const kitId = kit?.id || kit?._id;
 
-  useEffect(() => {
+  const loadDatasheet = useCallback((silent = false) => {
     if (!kitId) return;
-
-    let isMounted = true;
-    setLoading(true);
+    if (!silent) setLoading(true);
 
     // Fetch both design settings and combined datasheet in parallel
     Promise.allSettled([
       axios.get(`${API_BASE}/v1/shop/datasheet-settings`).catch(() => null),
       axios.get(`${API_BASE}/v1/shop/combokit/${kitId}/combined-datasheet`).catch(() => null)
     ]).then(([settingsRes, dataRes]) => {
-      if (!isMounted) return;
-
       if (
         settingsRes.status === "fulfilled" &&
         settingsRes.value?.data?.status === "success" &&
@@ -92,16 +89,20 @@ export default function CombinedKitDatasheetSection({ kit }) {
         if (fetchedData.designSettings) {
           setDesignSettings(prev => ({ ...prev, ...fetchedData.designSettings }));
         }
-      } else {
+      } else if (!silent) {
         setData(buildFallbackFromKit(kit));
       }
-      setLoading(false);
+      if (!silent) setLoading(false);
     });
-
-    return () => {
-      isMounted = false;
-    };
   }, [kitId, kit]);
+
+  useEffect(() => {
+    loadDatasheet(false);
+  }, [loadDatasheet]);
+
+  useSmartAutoRefresh(["kits", "variants", "feature_flags"], () => {
+    loadDatasheet(true);
+  });
 
   // Build fallback data if kit has panel/inverter/BOSKit client-side
   const buildFallbackFromKit = (k) => {

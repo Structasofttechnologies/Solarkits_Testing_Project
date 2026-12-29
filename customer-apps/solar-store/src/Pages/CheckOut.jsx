@@ -1,21 +1,24 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { trackEvent } from "../utils/ga4";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import axios from "@/utils/axiosInstance";
 import {
   FiClock, FiTag, FiCheckCircle, FiAlertTriangle, FiShoppingCart,
   FiLock, FiAward, FiMapPin, FiUsers, FiUploadCloud, FiCopy,
-  FiFileText, FiDollarSign, FiCalendar, FiCreditCard, FiCheck
+  FiFileText, FiDollarSign, FiCalendar, FiCreditCard, FiCheck, FiTrash2
 } from "react-icons/fi";
-import { clearCart, removeItemsFromCart, syncCartWithBackend } from "@/features/slice";
+import { clearCart, removeFromCart, removeItemsFromCart, syncCartWithBackend, getCartItemOrderType } from "@/features/slice";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/Components/Button";
 import Loader from "@/Components/Loader";
 import CustomInput from "@/Components/CustomInput";
 import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import GstVerificationDialog from "@/Components/GstVerificationDialog";
+import EpcStateWarehouseSelector from "@/Components/checkout/EpcStateWarehouseSelector";
 import { hasPermission } from "@/utils/permissions";
 import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -62,15 +65,75 @@ const resolveBankFromIfsc = (code) => {
 };
 
 export default function CheckOut() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const milestoneGroupParam = searchParams.get("milestone_group");
   const quoteIdParam = searchParams.get("quote_id");
+  const approvalIdParam = searchParams.get("approval_id");
+  const [approvedCheckout, setApprovedCheckout] = useState(false);
+  const [epcDeliveryStateId, setEpcDeliveryStateId] = useState("");
+  const [epcStatesList, setEpcStatesList] = useState([]);
+  const [epcWarehouseValidation, setEpcWarehouseValidation] = useState(null);
   const cart = useSelector((state) => state.slice.cart);
   const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
   const selectedPincode = useSelector((state) => state.slice.selectedPincode);
   const { user } = useSelector((state) => state.auth_slice);
+
+  useEffect(() => {
+    axios
+      .get(`${API_URL}/india/v1/geo/states`, { withCredentials: true })
+      .then((r) => {
+        const allStates = r.data?.states || r.data?.data || [];
+        if (user && (user.parent_account_id || user.is_owner === false) && Array.isArray(user.registeredStates) && user.registeredStates.length > 0) {
+          const allowedIds = new Set(user.registeredStates.map((s) => String(s._id || s.id || s)));
+          const filtered = allStates.filter((s) => allowedIds.has(String(s._id || s.id)));
+          setEpcStatesList(filtered.length > 0 ? filtered : user.registeredStates);
+        } else {
+          setEpcStatesList(allStates);
+        }
+      })
+      .catch(() => {
+        if (Array.isArray(user?.registeredStates) && user.registeredStates.length > 0) {
+          setEpcStatesList(user.registeredStates);
+        }
+      });
+  }, [user]);
+
+  useEffect(() => {
+    if (!approvalIdParam) {
+      setApprovedCheckout(false);
+      return;
+    }
+    let cancelled = false;
+    axios
+      .post(`${API_URL}/india/v1/shop/epc/cart-approvals/${approvalIdParam}/revalidate`, {}, { withCredentials: true })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.data?.success) {
+          setApprovedCheckout(true);
+          if (res.data.approval?.state_id) {
+            setEpcDeliveryStateId((prev) => prev || res.data.approval.state_id);
+          }
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setApprovedCheckout(false);
+        const isAlreadyPaid = err.response?.data?.code === "APPROVAL_ALREADY_PAID";
+        dispatch(
+          setAlert({
+            type: isAlreadyPaid ? "info" : "error",
+            message: err.response?.data?.message || "Cart approval is invalid or expired. Please re-submit for EPC Admin approval.",
+          })
+        );
+        navigate(isAlreadyPaid ? "/profile?tab=cart_approvals" : "/cart");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [approvalIdParam, dispatch, navigate]);
 
   // Official Quotation State
   const [quoteData, setQuoteData] = useState(null);
@@ -174,6 +237,31 @@ export default function CheckOut() {
     return filtered.length > 0 ? filtered : cart;
   }, [quoteItems, cart, milestoneGroupParam]);
 
+  const checkoutOrderTypes = useMemo(
+    () => Array.from(new Set((checkoutItems || []).map(getCartItemOrderType))),
+    [checkoutItems]
+  );
+  const hasMixedCheckoutTypes = checkoutOrderTypes.length > 1;
+  const isRestrictedTrial = Boolean(
+    checkoutItems &&
+    checkoutItems.length > 0 &&
+    checkoutItems.some((it) => Boolean(it.is_trial_kit || it.isTrialKit || it.order_type === "trial_order"))
+  );
+  const isLooseCheckout = Boolean(
+    !isRestrictedTrial &&
+    checkoutItems &&
+    checkoutItems.length > 0 &&
+    !checkoutItems.some((it) => it && (it.order_type === "po_order" || it.order_type === "po" || it.order_type === "bulk_po")) &&
+    (
+      checkoutItems.some((it) => it && (it.order_type === "loose_order" || it.order_type === "loose" || it.is_loose_order || it.productTier === "loose")) ||
+      (!quoteData && checkoutOrderTypes.length === 1 && checkoutOrderTypes[0] === "loose_order")
+    )
+  );
+  const [looseEligibility, setLooseEligibility] = useState(null);
+  const [_looseEligLoading, setLooseEligLoading] = useState(false);
+  const [looseStateDistricts, setLooseStateDistricts] = useState([]);
+  const [looseDistrictsLoading, setLooseDistrictsLoading] = useState(false);
+
   // Settings & Status
   const [loading, setLoading] = useState(true);
   const [_reserving, setReserving] = useState(false);
@@ -237,37 +325,63 @@ export default function CheckOut() {
 
   // Offers and Coupons
   const [activeOffers, setActiveOffers] = useState([]);
+  const [couponsLoading, setCouponsLoading] = useState(false);
+  const [couponsError, setCouponsError] = useState("");
+  const offersReqIdRef = useRef(0);
   const [couponCodeInput, setCouponCodeInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState("");
   const [showCouponInput, setShowCouponInput] = useState(true); // visible by default so EPC can easily apply coupons
 
   // Fetch dynamic Checkout Settings (GST rate, timer, etc.)
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const res = await axios.get(`${API_URL}/india/v1/shop/checkout-settings`);
-        if (res.data?.success && res.data.data) {
-          setCheckoutSettings(res.data.data);
-        }
-      } catch (err) {
-        console.error("Failed to load checkout settings:", err);
+  const fetchCheckoutSettings = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/india/v1/shop/checkout-settings`);
+      if (res.data?.success && res.data.data) {
+        setCheckoutSettings(res.data.data);
       }
-    };
-    fetchSettings();
+    } catch (err) {
+      console.error("Failed to load checkout settings:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchCheckoutSettings();
   }, []);
+
+  // Never allow a coupon to stay applied or linger in the URL on Trial Kit orders
+  useEffect(() => {
+    if (!isTrialOrder) return;
+    if (appliedCoupon) {
+      setAppliedCoupon(null);
+      setScratchCongrats(null);
+      setCouponCodeInput("");
+    }
+    if (searchParams.has("coupon")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("coupon");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [isTrialOrder, appliedCoupon, searchParams, setSearchParams]);
 
   // Fetch dynamic Active Offers
   const refreshActiveOffers = async () => {
+    const reqId = ++offersReqIdRef.current;
+    setCouponsLoading(true);
+    setCouponsError("");
     try {
       const distId = selectedDistrict?._id || selectedDistrict?.id || "";
       const epcId = user?._id || user?.id || user?.account_id || "";
-      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`, { withCredentials: true });
+      const res = await axios.get(
+        `${API_URL}/india/v1/shop/active-offers?district_id=${encodeURIComponent(distId)}${epcId ? `&epc_id=${encodeURIComponent(epcId)}` : ""}`,
+        { withCredentials: true, timeout: 15000 }
+      );
+      if (reqId !== offersReqIdRef.current) return;
       if (res.data?.success) {
-        const offers = res.data.data || [];
+        const offers = Array.isArray(res.data.data) ? res.data.data : [];
         setActiveOffers(offers);
         const urlCoupon = new URLSearchParams(window.location.search).get("coupon");
-        if (urlCoupon && !appliedCoupon) {
+        if (urlCoupon && !appliedCoupon && !isTrialOrder) {
           const matched = offers.find(
             (o) => o.offer_type === "coupon" && o.coupon_code?.toUpperCase() === urlCoupon.trim().toUpperCase()
           );
@@ -278,9 +392,22 @@ export default function CheckOut() {
             setCouponCodeInput(urlCoupon.trim().toUpperCase());
           }
         }
+      } else {
+        setCouponsError(res.data?.message || "Failed to load coupons.");
       }
     } catch (error) {
+      if (reqId !== offersReqIdRef.current) return;
       console.error("Error loading offers in checkout:", error);
+      const isTimeout = error.code === "ECONNABORTED" || /timeout/i.test(error.message || "");
+      setCouponsError(
+        isTimeout
+          ? "Coupons request timed out. Please retry."
+          : error.response?.data?.message || "Failed to load coupons."
+      );
+    } finally {
+      if (reqId === offersReqIdRef.current) {
+        setCouponsLoading(false);
+      }
     }
   };
 
@@ -288,12 +415,26 @@ export default function CheckOut() {
     refreshActiveOffers();
   }, [selectedDistrict, user?._id, user?.id, user?.account_id]);
 
-  useSmartAutoRefresh(["coupons"], refreshActiveOffers, 10000);
+  useSmartAutoRefresh(
+    ["coupons", "kits", "variants", "cluster_pricing", "feature_flags", "warehouses", "orders", "epcs", "kyc", "accounts"],
+    () => {
+      refreshActiveOffers();
+      fetchCheckoutSettings();
+      loadEpcProfileWarehouses();
+    },
+    10000
+  );
 
   // Submission State
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [orderConfirmed, setOrderConfirmed] = useState(false);
   const [confirmedOrderData, setConfirmedOrderData] = useState(null);
+
+  // GA4 checkout refs (ensure begin_checkout & purchase fire once cleanly, even on SSE instant credit)
+  const beginCheckoutSentRef = useRef(false);
+  const purchaseSentRef = useRef(false);
+  const latestCheckoutRef = useRef({ items: [], finalTotal: 0 });
 
   // Multi-district delivery addresses
   const _groupedCart = useMemo(() => {
@@ -360,6 +501,48 @@ export default function CheckOut() {
   const [fulfillmentMode, setFulfillmentMode] = useState("direct_site"); // 'direct_site' | 'epc_warehouse'
   const [capacityChecking, setCapacityChecking] = useState(false);
   const [capacityResult, setCapacityResult] = useState(null);
+  const [servingWarehouses, setServingWarehouses] = useState([]);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
+  const [epcProfileWarehouses, setEpcProfileWarehouses] = useState([]);
+  const [epcWarehousesLoading, setEpcWarehousesLoading] = useState(false);
+  const [selectedEpcWarehouseId, setSelectedEpcWarehouseId] = useState("");
+  const [scratchCongrats, setScratchCongrats] = useState(null);
+
+  const loadEpcProfileWarehouses = () => {
+    setEpcWarehousesLoading(true);
+    axios
+      .get(`${API_URL}/india/v1/shop/epc/warehouses`, { withCredentials: true })
+      .then((res) => {
+        const list = Array.isArray(res.data?.warehouses) ? res.data.warehouses : [];
+        setEpcProfileWarehouses(list);
+      })
+      .catch(() => setEpcProfileWarehouses([]))
+      .finally(() => setEpcWarehousesLoading(false));
+  };
+
+  useEffect(() => {
+    loadEpcProfileWarehouses();
+  }, [user?._id, user?.id, user?.account_id]);
+
+  useEffect(() => {
+    if (isLooseCheckout) return;
+    const distId = selectedDistrict?._id || selectedDistrict?.id || "";
+    const stateId = selectedDistrict?.state_id || selectedDistrict?.state || "";
+    axios
+      .get(`${API_URL}/india/v1/shop/epc/assigned-warehouses?district_id=${distId}&state_id=${stateId}`, { withCredentials: true })
+      .then((res) => {
+        const selected = Array.isArray(res.data?.selected) ? res.data.selected : [];
+        const available = Array.isArray(res.data?.available) ? res.data.available : [];
+        const list = selected.length > 0 ? selected : (res.data?.data || available);
+        if (Array.isArray(list)) {
+          setServingWarehouses(list);
+          if (list.length > 0 && !selectedWarehouseId) {
+            setSelectedWarehouseId(String(list[0].warehouse_id || list[0]._id || list[0].id || list[0].warehouse_code || ""));
+          }
+        }
+      })
+      .catch(() => { });
+  }, [selectedDistrict, isLooseCheckout]);
 
   // Compute Order Load Metrics — must use item.qty (Redux cart field), NOT item.quantity (undefined for EPC catalogue items)
   const orderLoadMetrics = useMemo(() => {
@@ -436,16 +619,20 @@ export default function CheckOut() {
     if (user || selectedState || selectedDistrict || cart.length > 0) {
       const pinFromCart = cart.find((k) => k.delivery_pincode)?.delivery_pincode;
       const defaultPin = selectedPincode || pinFromCart || user?.pincode || user?.primaryLocation?.pincode || "";
+      const cartLooseStateObj = isLooseCheckout
+        ? (checkoutItems || cart || []).find((k) => k?.state_name || k?.stateName || k?.delivery_state)
+        : null;
+      const cartLooseStateStr = (cartLooseStateObj?.state_name || cartLooseStateObj?.stateName || cartLooseStateObj?.delivery_state || "").trim();
       setDeliveryAddress((prev) => ({
         line: prev.line || user?.address || "",
         pincode: prev.pincode || defaultPin,
         district_name: selectedDistrict?.name || prev.district_name || user?.district_name || "",
-        state_name: selectedState?.name || prev.state_name || user?.state_name || "",
+        state_name: cartLooseStateStr || selectedState?.name || prev.state_name || user?.state_name || "",
         contact_name: prev.contact_name || user?.name || "EPC Contractor",
         contact_phone: prev.contact_phone || user?.whatsapp || user?.mobile || "",
       }));
     }
-  }, [user, selectedState, selectedDistrict, selectedPincode, cart, quoteData]);
+  }, [user, selectedState, selectedDistrict, selectedPincode, cart, checkoutItems, isLooseCheckout, quoteData]);
 
   // Helper: validate UTR / Transaction Reference Number (12-22 alphanumeric, >=1 digit, not repeated chars)
   const utrValidationError = useMemo(() => {
@@ -493,6 +680,188 @@ export default function CheckOut() {
     }
     return quoteData?.territory?.state_id || selectedState?.id || selectedState?._id || null;
   }, [quoteData, selectedState, deliveryAddress.state_name]);
+
+  const looseCartState = useMemo(() => {
+    if (!isLooseCheckout) return { state_id: null, state_name: "", gstin: null };
+    const itemWithState = (checkoutItems || []).find(
+      (it) => it && (it.state_id || it.stateId || it.state_name || it.stateName || it.delivery_state)
+    );
+    let stId = itemWithState?.state_id || itemWithState?.stateId || null;
+    let stName = (itemWithState?.state_name || itemWithState?.stateName || itemWithState?.delivery_state || "").trim();
+
+    if (!stName && !stId && selectedState) {
+      stId = selectedState.id || selectedState._id || null;
+      stName = (selectedState.name || "").trim();
+    }
+    if (!stName && !stId && selectedDistrict) {
+      stId = selectedDistrict.state_id || selectedDistrict.parent_id || null;
+      stName = (selectedDistrict.state_name || "").trim();
+    }
+    if (!stName && !stId && looseEligibility?.active_gst_state) {
+      stId = looseEligibility.active_gst_state.state_id || null;
+      stName = (looseEligibility.active_gst_state.state_name || "").trim();
+    }
+
+    const matchedInEpcStates = (epcStatesList || []).find(
+      (s) =>
+        (stId && String(s._id || s.id) === String(stId)) ||
+        (stName && String(s.name || "").trim().toLowerCase() === stName.toLowerCase())
+    );
+    const matchedInGst = (looseEligibility?.registered_gst_states || []).find(
+      (s) =>
+        (stId && String(s.state_id) === String(stId)) ||
+        (stName && String(s.state_name || "").trim().toLowerCase() === stName.toLowerCase())
+    );
+    return {
+      state_id: stId || matchedInEpcStates?._id || matchedInEpcStates?.id || matchedInGst?.state_id || null,
+      state_name: matchedInEpcStates?.name || matchedInGst?.state_name || stName || "",
+      gstin: matchedInGst?.gstin || null,
+    };
+  }, [isLooseCheckout, checkoutItems, selectedState, selectedDistrict, epcStatesList, looseEligibility]);
+
+  const activeLooseStateId = isLooseCheckout
+    ? (looseCartState?.state_id || checkoutStateId || epcDeliveryStateId || selectedState?.id || selectedState?._id || "")
+    : (epcDeliveryStateId || checkoutStateId || selectedState?.id || selectedState?._id || "");
+  const activeLooseStateName = isLooseCheckout
+    ? (looseCartState?.state_name || deliveryAddress?.state_name || selectedState?.name || "").trim()
+    : (deliveryAddress?.state_name || selectedState?.name || "").trim();
+
+  // Keep Loose checkout locked strictly to the state from which the cart item was added
+  useEffect(() => {
+    if (!isLooseCheckout || !looseCartState?.state_name) return;
+    if (looseCartState.state_id && String(epcDeliveryStateId) !== String(looseCartState.state_id)) {
+      setEpcDeliveryStateId(String(looseCartState.state_id));
+    }
+    setDeliveryAddress((prev) => {
+      if ((prev.state_name || "").trim().toLowerCase() === looseCartState.state_name.trim().toLowerCase()) {
+        return prev;
+      }
+      return {
+        ...prev,
+        state_name: looseCartState.state_name,
+        district_name: "",
+        pincode: "",
+      };
+    });
+  }, [isLooseCheckout, looseCartState?.state_id, looseCartState?.state_name]);
+
+  // Load all districts belonging to the loose add-to-cart state
+  useEffect(() => {
+    if (!isLooseCheckout) {
+      setLooseStateDistricts([]);
+      return;
+    }
+    const stateParam = activeLooseStateId || activeLooseStateName;
+    if (!stateParam) {
+      setLooseStateDistricts([]);
+      return;
+    }
+    let cancelled = false;
+    setLooseDistrictsLoading(true);
+    axios
+      .get(`${API_URL}/india/v1/geo/districts`, {
+        params: { state_id: stateParam, scope: "all" },
+        withCredentials: true,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res.data?.districts)
+          ? res.data.districts
+          : Array.isArray(res.data?.data)
+            ? res.data.data
+            : [];
+        setLooseStateDistricts(list);
+      })
+      .catch(() => {
+        if (!cancelled) setLooseStateDistricts([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLooseDistrictsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isLooseCheckout, activeLooseStateId, activeLooseStateName]);
+
+  const selectedLooseDistrictObj = useMemo(() => {
+    if (!isLooseCheckout || looseStateDistricts.length === 0) return null;
+    const curDist = (deliveryAddress.district_name || "").trim().toLowerCase();
+    if (!curDist) return null;
+    return looseStateDistricts.find((d) => (d.name || "").trim().toLowerCase() === curDist) || null;
+  }, [isLooseCheckout, looseStateDistricts, deliveryAddress.district_name]);
+
+  // Ensure initial/draft district belongs to the loose add-to-cart state
+  useEffect(() => {
+    if (!isLooseCheckout || looseDistrictsLoading || looseStateDistricts.length === 0) return;
+    const curDist = (deliveryAddress.district_name || "").trim().toLowerCase();
+    const matchesCur = curDist && looseStateDistricts.some((d) => (d.name || "").trim().toLowerCase() === curDist);
+    if (matchesCur) return;
+    const navDist = (selectedDistrict?.name || "").trim().toLowerCase();
+    const matchedNav = navDist && looseStateDistricts.find((d) => (d.name || "").trim().toLowerCase() === navDist);
+    if (matchedNav) {
+      setDeliveryAddress((prev) => ({
+        ...prev,
+        district_name: matchedNav.name,
+      }));
+    } else if (curDist) {
+      setDeliveryAddress((prev) => ({ ...prev, district_name: "", pincode: "" }));
+    }
+  }, [isLooseCheckout, looseDistrictsLoading, looseStateDistricts, selectedDistrict?.name]);
+
+  const stateMatchedEpcWarehouses = useMemo(() => {
+    const nonInactive = (epcProfileWarehouses || []).filter((w) => w && w.status !== "inactive");
+    if (!activeLooseStateId && !activeLooseStateName) return nonInactive;
+    const stLower = activeLooseStateName.toLowerCase();
+    return nonInactive.filter((w) => {
+      const wStId = w.state_id ? String(w.state_id) : "";
+      const wStName = (w.state_name || "").trim().toLowerCase();
+      if (activeLooseStateId && wStId && wStId === String(activeLooseStateId)) return true;
+      if (stLower && wStName && wStName === stLower) return true;
+      return false;
+    });
+  }, [epcProfileWarehouses, activeLooseStateId, activeLooseStateName]);
+
+  useEffect(() => {
+    if (stateMatchedEpcWarehouses.length === 0) {
+      setSelectedEpcWarehouseId("");
+      return;
+    }
+    setSelectedEpcWarehouseId((prev) => {
+      if (prev && stateMatchedEpcWarehouses.some((w) => String(w._id || w.id) === String(prev))) {
+        return prev;
+      }
+      const def = stateMatchedEpcWarehouses.find((w) => w.is_default) || stateMatchedEpcWarehouses[0];
+      return String(def._id || def.id || "");
+    });
+  }, [stateMatchedEpcWarehouses]);
+
+  useEffect(() => {
+    if (!isLooseCheckout) {
+      setLooseEligibility(null);
+      return;
+    }
+    const stId = activeLooseStateId || "";
+    const stName = activeLooseStateName || "";
+    setLooseEligLoading(true);
+    axios
+      .get(`${API_URL}/india/v1/shop/delivery-eligibility/loose`, {
+        params: {
+          ...(stId ? { state_id: stId } : {}),
+          ...(stName ? { state_name: stName } : {}),
+        },
+        withCredentials: true,
+      })
+      .then((res) => {
+        const d = res.data?.data || null;
+        setLooseEligibility(d);
+        if (d?.active_gst_state?.state_name && !deliveryAddress.state_name && !looseCartState?.state_name) {
+          setDeliveryAddress((prev) => ({
+            ...prev,
+            state_name: d.active_gst_state.state_name,
+          }));
+        }
+      })
+      .catch(() => setLooseEligibility(null))
+      .finally(() => setLooseEligLoading(false));
+  }, [isLooseCheckout, activeLooseStateId, activeLooseStateName]);
 
   const handleDistrictPincodesLoaded = useMemo(
     () => (meta) => {
@@ -561,18 +930,29 @@ export default function CheckOut() {
     return null;
   }, [deliveryAddress.pincode, deliveryAddress.state_name, deliveryAddress.district_name, selectedState?.name, selectedDistrict?.name, districtPincodeMeta]);
 
-  // Fetch ICICI Virtual Account details and listen for real-time payment confirmation
+  // Fetch ICICI Virtual Account details
   useEffect(() => {
     const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
     const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
     const userPhone = user?.whatsapp || user?.registered_whatsapp || user?.mobile || "7777939842";
 
-    axios.get(`${baseUrl}/api/v1/payments/icici/van-details?phone=${userPhone}`)
+    axios.get(`${baseUrl}/api/v1/payments/icici/van-details?phone=${userPhone}`, { timeout: 15000 })
       .then((res) => {
         if (res.data?.success) setIciciVanDetails(res.data.data);
       })
       .catch((err) => console.warn("Could not load ICICI VAN details:", err));
+  }, [user]);
 
+  // Listen for real-time ICICI payment confirmation ONLY when online payment mode is active
+  // (avoids holding an unnecessary persistent HTTP/1.1 SSE slot during offline bank transfer checkout)
+  const isOnlinePaymentActive =
+    effectivePaymentMode === "online" ||
+    (effectivePaymentMode === "both" && selectedPaymentMethod === "online");
+
+  useEffect(() => {
+    if (!isOnlinePaymentActive) return;
+    const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
+    const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
     const epcId = user?._id || user?.id;
     const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc&epc_id=${epcId || ""}`;
     const es = new EventSource(streamUrl);
@@ -584,10 +964,22 @@ export default function CheckOut() {
           console.log("⚡ Auto-detected ICICI Payment credit during checkout!", data);
           dispatch(setAlert({
             type: "success",
-            message: `Payment of ${data.amountFormatted || ('₹' + data.amount)} confirmed via ICICI UTR: ${data.utr}!`
+            message: t("co_alert_icici_credited", {
+              amt: data.amountFormatted || ('₹' + data.amount),
+              utr: data.utr,
+            }),
           }));
           setUtrNumber(data.utr);
           setAmountPaid(String(data.amount));
+          if (!purchaseSentRef.current) {
+            purchaseSentRef.current = true;
+            trackEvent("purchase", {
+              transaction_id: String(data.orderNumber || data.utr || ""),
+              currency: "INR",
+              value: Number(data.amount || latestCheckoutRef.current.finalTotal || 0),
+              items: latestCheckoutRef.current.items,
+            });
+          }
           setOrderConfirmed(true);
           setConfirmedOrderData((prev) => ({
             ...(prev || {}),
@@ -608,7 +1000,7 @@ export default function CheckOut() {
     };
 
     return () => es.close();
-  }, [user, dispatch]);
+  }, [isOnlinePaymentActive, user, dispatch]);
 
   // ── Fetch Region-wise Payment Gateway Configuration ───────────────────────
   useEffect(() => {
@@ -718,9 +1110,9 @@ export default function CheckOut() {
   }, [checkoutItems]);
 
   const checkGstStatus = async () => {
-    const stateId = selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
+    const stateId = epcDeliveryStateId || selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
     try {
-      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${stateId}`, { withCredentials: true });
+      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${encodeURIComponent(stateId)}`, { withCredentials: true, timeout: 15000 });
       if (res.data?.success && !res.data.verified) {
         setGstStateId(stateId);
         if (res.data.pending_admin) {
@@ -787,18 +1179,7 @@ export default function CheckOut() {
     }
   };
 
-  const fetchActiveOffers = async () => {
-    try {
-      const distId = selectedDistrict?._id || selectedDistrict?.id || "";
-      const epcId = user?._id || user?.id || user?.account_id || "";
-      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`, { withCredentials: true });
-      if (res.data?.success) {
-        setActiveOffers(res.data.data || []);
-      }
-    } catch (error) {
-      console.error("Error loading offers:", error);
-    }
-  };
+  const fetchActiveOffers = () => refreshActiveOffers();
 
   const fetchBankDetails = async () => {
     try {
@@ -835,7 +1216,7 @@ export default function CheckOut() {
 
   useEffect(() => {
     if (orderConfirmed) return;
-    if (user && !hasPermission(user, "can_checkout")) {
+    if (user && !hasPermission(user, "can_checkout") && !approvalIdParam) {
       dispatch(
         setAlert({
           type: "error",
@@ -866,7 +1247,7 @@ export default function CheckOut() {
 
       if (diff <= 0) {
         clearInterval(interval);
-        dispatch(setAlert({ type: "warning", message: "Checkout session reservation expired! Your items have been released." }));
+        dispatch(setAlert({ type: "warning", message: t("co_alert_session_expired") }));
         navigate("/cart");
       }
     }, 1000);
@@ -957,7 +1338,7 @@ export default function CheckOut() {
     }
     // NOTE: No fallback hardcoded discount — only apply when admin has configured a Bundle Offer
 
-    if (appliedCoupon) {
+    if (appliedCoupon && !isTrialOrder) {
       if (appliedCoupon.validated_discount_amount !== undefined) {
         couponDiscount = Number(appliedCoupon.validated_discount_amount || 0);
       } else {
@@ -965,16 +1346,16 @@ export default function CheckOut() {
           appliedCoupon.products_applicable && appliedCoupon.products_applicable.length > 0
             ? checkoutItems.filter((item) =>
               appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString())
-          )
-          : checkoutItems;
-      const applicableSubtotal = applicableItems.reduce((sum, item) => sum + item.qty * item.ourPrice, 0);
-      const applicableQty = applicableItems.reduce((sum, item) => sum + item.qty, 0);
+            )
+            : checkoutItems;
+        const applicableSubtotal = applicableItems.reduce((sum, item) => sum + item.qty * item.ourPrice, 0);
+        const applicableQty = applicableItems.reduce((sum, item) => sum + item.qty, 0);
 
-      if (applicableSubtotal > 0) {
-        if (appliedCoupon.discount_type === "percent") {
-          couponDiscount = Math.round(applicableSubtotal * (appliedCoupon.discount_value / 100));
-        } else if (appliedCoupon.discount_type === "per_kit") {
-          couponDiscount = applicableQty * appliedCoupon.discount_value;
+        if (applicableSubtotal > 0) {
+          if (appliedCoupon.discount_type === "percent") {
+            couponDiscount = Math.round(applicableSubtotal * (appliedCoupon.discount_value / 100));
+          } else if (appliedCoupon.discount_type === "per_kit") {
+            couponDiscount = applicableQty * appliedCoupon.discount_value;
           } else {
             couponDiscount = appliedCoupon.discount_value;
           }
@@ -1076,7 +1457,7 @@ export default function CheckOut() {
       gstRate: dynamicGstRate,
       finalTotal,
     };
-  }, [checkoutItems, totalKitsQuantity, totalCapacityKW, appliedCoupon, activeOffers, subtotal, checkoutSettings, quoteData]);
+  }, [checkoutItems, totalKitsQuantity, totalCapacityKW, appliedCoupon, activeOffers, subtotal, checkoutSettings, quoteData, isTrialOrder]);
 
   // ── Calculate Milestone Breakdown ──────────────────────────────────────────
   const milestoneBreakdown = useMemo(() => {
@@ -1111,6 +1492,30 @@ export default function CheckOut() {
       stages: milestoneConfig?.order_stages_config || [],
     };
   }, [milestoneConfig, calculatedDiscounts.finalTotal, isTrialOrder]);
+
+  // Sync latest checkout snapshot & fire GA4 begin_checkout once per visit
+  useEffect(() => {
+    const items = (checkoutItems || []).map((item) => ({
+      item_id: String(item.id || item.kit_id || ""),
+      item_name: item.kitName || item.name || item.title || "Solar Kit",
+      item_category: item.is_trial_kit ? "trial_kit" : (item.is_custom ? "custom" : "solar_kit"),
+      price: Number(item.ourPrice || item.price_per_kit || item.price || 0),
+      quantity: Number(item.qty || 1),
+    }));
+    const computedValue = Number(
+      calculatedDiscounts.finalTotal ||
+      items.reduce((sum, i) => sum + i.price * i.quantity, 0)
+    );
+    latestCheckoutRef.current = { items, finalTotal: computedValue };
+
+    if (beginCheckoutSentRef.current || orderConfirmed || items.length === 0) return;
+    beginCheckoutSentRef.current = true;
+    trackEvent("begin_checkout", {
+      currency: "INR",
+      value: computedValue,
+      items,
+    });
+  }, [checkoutItems, calculatedDiscounts.finalTotal, orderConfirmed]);
 
   // Set default amount paid based on milestone advance (or 100% for trial orders)
   useEffect(() => {
@@ -1150,6 +1555,12 @@ export default function CheckOut() {
   const handleApplyCoupon = async (overrideCode = null) => {
     setCouponError("");
     const code = String(overrideCode ?? couponCodeInput ?? "").trim().toUpperCase();
+    if (isTrialOrder) {
+      setAppliedCoupon(null);
+      setScratchCongrats(null);
+      dispatch(setAlert({ type: "error", message: t("pkc_coupons_trial_na") }));
+      return;
+    }
     if (!code) return;
 
     const orderSubtotal = checkoutItems.reduce(
@@ -1166,15 +1577,33 @@ export default function CheckOut() {
           order_subtotal: orderSubtotal,
           total_qty: totalKitsQuantity,
           kit_ids: checkoutItems.map((it) => it.kit_id || it.id).filter(Boolean),
-          variant_ids: checkoutItems.map((it) => it.variant_id).filter(Boolean)
+          variant_ids: checkoutItems.map((it) => it.variant_id).filter(Boolean),
+          kit_types: checkoutItems.map((it) => it.kit_type || it.system_type || it.systemType).filter(Boolean),
+          capacities: checkoutItems.map((it) => it.capacity || it.kw).filter(Boolean),
+          is_trial_kit: isTrialOrder,
+          order_type: isTrialOrder ? "trial_order" : null
         },
         { withCredentials: true }
       );
       if (res.data?.valid) {
+        const isSpecialOffer = ["welcome_offer", "profile_completion_coupon", "welcome_coupon"].includes(res.data.offer_type);
+        if (isSpecialOffer && res.data.offer_id) {
+          axios
+            .post(`${API_URL}/india/v1/shop/epc/my-offers/${res.data.offer_id}/scratch`, {}, { withCredentials: true })
+            .catch(() => { });
+          setScratchCongrats({
+            coupon_code: res.data.coupon_code,
+            offer_name: res.data.offer_name,
+            discount_amount: res.data.discount_amount
+          });
+        } else {
+          setScratchCongrats(null);
+        }
         setAppliedCoupon({
           _id: res.data.offer_id,
           coupon_code: res.data.coupon_code,
           offer_name: res.data.offer_name,
+          offer_type: res.data.offer_type,
           discount_type: res.data.discount_type,
           discount_value: res.data.discount_value,
           campaign_id: res.data.campaign_id,
@@ -1182,53 +1611,130 @@ export default function CheckOut() {
         });
         setCouponCodeInput("");
       } else {
-        setCouponError(res.data?.message || "Invalid or ineligible coupon code.");
+        setCouponError(res.data?.message || t("co_err_invalid_coupon"));
       }
     } catch (err) {
-      setCouponError(err.response?.data?.message || "Invalid or expired coupon code.");
+      setCouponError(err.response?.data?.message || t("co_err_expired_coupon"));
     }
   };
 
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
+    setScratchCongrats(null);
+    if (searchParams.has("coupon")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("coupon");
+      setSearchParams(nextParams, { replace: true });
+    }
   };
 
   // Submit Offline Bank Transfer Checkout
   const handleSubmitOfflineOrder = async (e) => {
     e.preventDefault();
+    setSubmitError("");
+
+    const failSubmit = (message) => {
+      setSubmitError(message);
+      dispatch(setAlert({ type: "error", message }));
+    };
+
+    if (user && !hasPermission(user, "can_checkout") && !approvedCheckout) {
+      failSubmit(t("co_err_sub_checkout"));
+      return;
+    }
+
+    if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
+      failSubmit(t("co_err_site_addr"));
+      return;
+    }
+
+    if (isLooseCheckout && looseStateDistricts.length > 0 && !deliveryAddress.district_name?.trim()) {
+      failSubmit(`Please select a delivery district in ${activeLooseStateName || "your state"}.`);
+      return;
+    }
+
+    if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
+      failSubmit(pincodeValidationError || t("co_err_valid_pin"));
+      return;
+    }
+
+    if (!deliveryAddress.contact_phone || !deliveryAddress.contact_phone.trim()) {
+      failSubmit("Please enter a valid site contact phone number.");
+      return;
+    }
 
     if (!utrNumber.trim() || utrValidationError) {
-      dispatch(setAlert({ type: "error", message: utrValidationError || "Please enter a valid UTR / Transaction Reference Number." }));
+      failSubmit(utrValidationError || t("co_err_valid_utr"));
       return;
     }
 
     if (!amountPaid || Number(amountPaid) <= 0) {
-      dispatch(setAlert({ type: "error", message: "Please enter a valid payment amount." }));
+      failSubmit(t("co_err_valid_amt"));
+      return;
+    }
+
+    if (!paymentDate) {
+      failSubmit("Please select the payment date.");
       return;
     }
 
     if (!receiptFile) {
-      dispatch(setAlert({ type: "error", message: "Please upload the payment transfer receipt / screenshot." }));
+      failSubmit(t("co_err_upload_receipt"));
       return;
     }
 
-    // Re-verify GST status
-    const stateId = selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
-    if (true) {
-      try {
-        const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${stateId}`, { withCredentials: true });
-        if (res.data?.success && !res.data.verified) {
-          setGstStateId(stateId);
-          setShowGstDialog(true);
-          return;
-        }
-      } catch (err) {
-        console.error("GST confirm re-check failed:", err);
-      }
+    // Capacity Guard Validation
+    if (fulfillmentMode === "epc_warehouse" && capacityResult && capacityResult.allowed === false) {
+      failSubmit(t("co_err_wh_capacity"));
+      return;
+    }
+
+    if (hasMixedCheckoutTypes) {
+      failSubmit("Loose Order, Bulk Order, and Trial Kit orders cannot be checked out together. Please keep only one order type in your cart.");
+      return;
+    }
+
+    if (isLooseCheckout && stateMatchedEpcWarehouses.length === 0) {
+      failSubmit(
+        `No EPC warehouse found in your Profile for ${activeLooseStateName || "selected state"}. Please add a warehouse in your EPC Profile before placing a loose quantity order.`
+      );
+      return;
     }
 
     setSubmitting(true);
     try {
+      // Re-verify GST status (fail-closed: never allow checkout when check fails or state is unverified)
+      const stateId = epcDeliveryStateId || selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
+      try {
+        const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${encodeURIComponent(stateId)}`, {
+          withCredentials: true,
+          timeout: 20000,
+        });
+        if (!res.data?.success || !res.data.verified) {
+          setGstStateId(stateId);
+          if (res.data?.pending_admin) {
+            setGstPendingAdmin(true);
+            setGstPendingMsg(res.data.message || t("co_gst_paused_default"));
+            setShowGstDialog(false);
+          } else {
+            setGstPendingAdmin(false);
+            setGstPendingMsg("");
+            setShowGstDialog(true);
+          }
+          failSubmit(res.data?.message || "GST verification is required for this delivery state before placing an order.");
+          return;
+        }
+      } catch (err) {
+        console.error("GST confirm re-check failed:", err);
+        const isTimeout = err.code === "ECONNABORTED" || /timeout/i.test(err.message || "");
+        failSubmit(
+          isTimeout
+            ? "GST verification timed out. Please check your connection and try again."
+            : err.response?.data?.message || t("co_err_gst_verify")
+        );
+        return;
+      }
+
       const itemsPayload = checkoutItems.map((item) => ({
         scope_type: item.is_custom ? "product" : "kit",
         product_id: item.is_custom ? item.id : null,
@@ -1249,6 +1755,9 @@ export default function CheckOut() {
         gstRate: Number(item.gstRate ?? item.gst_rate ?? item.pricing?.gstRate ?? item.pricing?.gst_rate ?? checkoutSettings.gst_rate ?? 12),
         districtId: item.districtId,
         is_trial_kit: Boolean(item.is_trial_kit),
+        trial_source_order_type: item.trial_source_order_type || null,
+        linked_po_quote_request_id: item.linked_po_quote_request_id || null,
+        order_type: item.is_trial_kit ? "trial_order" : (item.order_type || null),
         future_intent: item.future_intent || null,
         delivery_cost: Number(item.delivery_cost || 0),
         delivery_pincode: item.delivery_pincode || null,
@@ -1256,53 +1765,92 @@ export default function CheckOut() {
         fulfillment_source: item.fulfillment_source || null,
       }));
 
-      if (user && !hasPermission(user, "can_checkout")) {
+
+      if (user && !hasPermission(user, "can_checkout") && !approvedCheckout) {
         dispatch(
           setAlert({
             type: "error",
-            message: "Your sub-user account is not authorized to checkout orders. Please contact your EPC Administrator.",
+            message: t("co_err_sub_checkout"),
           })
         );
         return;
       }
 
       if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
-        dispatch(setAlert({ type: "error", message: "Please provide Delivery / Installation Site Address." }));
+        dispatch(setAlert({ type: "error", message: t("co_err_site_addr") }));
         return;
       }
       if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
-        dispatch(setAlert({ type: "error", message: pincodeValidationError || "Please select a valid 6-digit Delivery PIN Code." }));
+        dispatch(setAlert({ type: "error", message: pincodeValidationError || t("co_err_valid_pin") }));
         return;
       }
+
+      if (hasMixedCheckoutTypes) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message: "Loose Order, Bulk Order, and Trial Kit orders cannot be checked out together. Please keep only one order type in your cart.",
+          })
+        );
+        return;
+      }
+
+      if (isLooseCheckout && looseEligibility && !looseEligibility.is_requested_state_allowed) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message: `Loose Quantity orders are available for your registered GST state(s). Onboard "${deliveryAddress.state_name || selectedState?.name || "this state"}" + GSTIN in your EPC Profile first.`,
+          })
+        );
+        return;
+      }
+
+      if (isLooseCheckout && stateMatchedEpcWarehouses.length === 0) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message: `No EPC warehouse found in your Profile for ${activeLooseStateName || "selected state"}. Please add a warehouse in your EPC Profile first.`,
+          })
+        );
+        return;
+      }
+
 
       const addressData = {
         line: deliveryAddress.line.trim(),
         address_line: deliveryAddress.line.trim(),
         pincode: deliveryAddress.pincode.trim(),
         district_name: deliveryAddress.district_name?.trim() || districtPincodeMeta.district?.name || selectedDistrict?.name || "",
-        district_id: districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null,
-        state_name: deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || "",
-        state_id: districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null,
+        district_id: (isLooseCheckout && (selectedLooseDistrictObj?._id || selectedLooseDistrictObj?.id))
+          ? (selectedLooseDistrictObj._id || selectedLooseDistrictObj.id)
+          : (districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null),
+        state_name: isLooseCheckout
+          ? (activeLooseStateName || deliveryAddress.state_name?.trim() || "")
+          : (deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || ""),
+        state_id: isLooseCheckout
+          ? (activeLooseStateId || districtPincodeMeta.district?.state_id || null)
+          : (epcDeliveryStateId || districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null),
         contact_name: deliveryAddress.contact_name?.trim() || user?.name || "EPC Contractor",
         contact_phone: deliveryAddress.contact_phone?.trim() || user?.whatsapp || user?.mobile || "",
       };
-
-      // Capacity Guard Validation
-      if (fulfillmentMode === "epc_warehouse" && capacityResult && capacityResult.allowed === false) {
-        dispatch(
-          setAlert({
-            type: "error",
-            message: "EPC warehouse is at capacity limit. Please select Direct Site Delivery to proceed.",
-          })
-        );
-        setSubmitting(false);
-        return;
-      }
 
       const formData = new FormData();
       formData.append("items", JSON.stringify(itemsPayload));
       formData.append("delivery_address", JSON.stringify(addressData));
       formData.append("fulfillment_mode", fulfillmentMode);
+      if (isLooseCheckout) {
+        const chosenEpcWh =
+          stateMatchedEpcWarehouses.find((w) => String(w._id || w.id) === String(selectedEpcWarehouseId)) ||
+          stateMatchedEpcWarehouses[0];
+        if (chosenEpcWh) {
+          formData.append("epc_warehouse_id", String(chosenEpcWh._id || chosenEpcWh.id));
+          formData.append("epc_warehouse_name", chosenEpcWh.warehouse_name || "");
+        }
+      } else if (selectedWarehouseId) {
+        formData.append("warehouse_id", selectedWarehouseId);
+        const matchedWh = servingWarehouses.find((w) => String(w._id || w.id || w.warehouse_code) === String(selectedWarehouseId));
+        if (matchedWh?.warehouse_code) formData.append("warehouse_code", matchedWh.warehouse_code);
+      }
       formData.append("order_load_metrics", JSON.stringify(orderLoadMetrics));
       formData.append(
         "offline_payment_data",
@@ -1319,11 +1867,14 @@ export default function CheckOut() {
       formData.append("payment_method", selectedPaymentMethod === "online" ? "icici_ecollection" : "offline_bank_transfer");
       formData.append("payment_gateway_used", selectedPaymentMethod === "online" ? "icici_ecollection" : "bank_transfer");
       formData.append("payment_receipt", receiptFile);
+      if (approvalIdParam) {
+        formData.append("approval_id", approvalIdParam);
+      }
       if (quoteData) {
         formData.append("quote_id", quoteData._id);
         formData.append("quote_number", quoteData.quote_number || "");
       }
-      if (appliedCoupon) {
+      if (appliedCoupon && !isTrialOrder) {
         const sub = checkoutItems.reduce(
           (sum, it) => sum + Number(it.ourPrice || it.price || 0) * Number(it.qty || 1),
           0
@@ -1339,6 +1890,7 @@ export default function CheckOut() {
       const res = await axios.post(`${API_URL}/india/v1/shop/offline-checkout/create`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         withCredentials: true,
+        timeout: 30000,
       });
 
       if (res.data?.success) {
@@ -1346,6 +1898,21 @@ export default function CheckOut() {
         setConfirmedOrderData(orderData);
         setOrderConfirmed(true);
         setErrorMsg("");
+        if (!purchaseSentRef.current) {
+          purchaseSentRef.current = true;
+          trackEvent("purchase", {
+            transaction_id: String(orderData?.order_number || orderData?._id || orderData?.id || ""),
+            currency: "INR",
+            value: Number(calculatedDiscounts.finalTotal || amountPaid || 0),
+            items: (checkoutItems || []).map((item) => ({
+              item_id: String(item.id || item.kit_id || ""),
+              item_name: item.kitName || item.name || item.title || "Solar Kit",
+              item_category: item.is_trial_kit ? "trial_kit" : (item.is_custom ? "custom" : "solar_kit"),
+              price: Number(item.ourPrice || item.price_per_kit || item.price || 0),
+              quantity: Number(item.qty || 1),
+            })),
+          });
+        }
         setLoading(false);
         const isOnlineOrder = selectedPaymentMethod === "online" ||
           orderData.payment_method === "icici_ecollection" ||
@@ -1362,8 +1929,8 @@ export default function CheckOut() {
           setAlert({
             type: "success",
             message: quoteData
-              ? `Quotation ${quoteData.quote_number || ""} converted to Order #${orderData.order_number || ""} successfully! Payment submitted for verification.`
-              : "Order submitted successfully! Payment details have been submitted for verification.",
+              ? t("co_alert_quote_converted", { qnum: quoteData.quote_number || "", onum: orderData.order_number || "" })
+              : t("co_alert_order_submitted"),
           })
         );
       } else {
@@ -1371,10 +1938,15 @@ export default function CheckOut() {
       }
     } catch (err) {
       console.error("Offline order creation error:", err);
+      const isTimeout = err.code === "ECONNABORTED" || /timeout/i.test(err.message || "");
+      const msg = isTimeout
+        ? "Order submission timed out. Please check your Orders page before retrying to avoid duplicate submission."
+        : err.response?.data?.message || err.message || "Failed to submit offline order. Please check inputs.";
+      setSubmitError(msg);
       dispatch(
         setAlert({
           type: "error",
-          message: err.response?.data?.message || err.message || "Failed to submit offline order. Please check inputs.",
+          message: msg,
         })
       );
     } finally {
@@ -1407,29 +1979,23 @@ export default function CheckOut() {
 
         <div>
           <span className="inline-block px-3 py-1 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-full text-xs font-black uppercase tracking-wider mb-2">
-            ✓ Order Placed Successfully
+            {t("order_placed_badge")}
           </span>
-          <h2 className="text-3xl font-black text-text-primary dark:text-white">Order Confirmed!</h2>
+          <h2 className="text-3xl font-black text-text-primary dark:text-white">{t("order_confirmed")}</h2>
           <p className="text-sm text-text-secondary mt-1.5 max-w-md mx-auto">
-            {isVerifiedSuccess ? (
-              <>
-                Aapka Order Confirm Ho Gaya Hai! Your payment has been <strong>verified</strong>. Materials are moving to warehouse assembly.
-              </>
-            ) : (
-              <>
-                Aapka Order Confirm Ho Gaya Hai! Your payment receipt & UTR reference have been forwarded to our <strong>Accounts Department</strong> for authorization.
-              </>
-            )}
+            {isVerifiedSuccess
+              ? t("co_order_confirmed_verified")
+              : t("co_order_confirmed_accounts")}
           </p>
         </div>
 
         <div className="bg-surface-hover p-5 rounded-2xl border border-border text-left space-y-3 text-sm">
           <div className="flex justify-between items-center pb-2 border-b border-border">
-            <span className="text-text-secondary font-medium">Order Number:</span>
+            <span className="text-text-secondary font-medium">{t("co_order_number")}</span>
             <span className="font-mono font-black text-primary text-base">{confirmedOrderData.order_number}</span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-text-secondary">UTR Reference:</span>
+            <span className="text-text-secondary">{t("co_utr_ref")}</span>
             <span className="font-mono font-bold text-text-primary dark:text-white">
               {confirmedOrderData.offline_payment?.utr_number || utrNumber}
             </span>
@@ -1437,29 +2003,29 @@ export default function CheckOut() {
           {isTrialOrder || confirmedOrderData?.is_trial_order ? (
             <>
               <div className="flex justify-between items-center">
-                <span className="text-text-secondary">Total Amount Paid:</span>
+                <span className="text-text-secondary">{t("co_total_paid")}</span>
                 <span className="font-black text-emerald-600 dark:text-emerald-400">
-                  ₹{(confirmedOrderData.offline_payment?.amount_paid || calculatedDiscounts.finalTotal).toLocaleString("en-IN")} (100% Full Payment)
+                  ₹{(confirmedOrderData.offline_payment?.amount_paid || calculatedDiscounts.finalTotal).toLocaleString("en-IN")} {t("co_full_payment_tag")}
                 </span>
               </div>
               <div className="flex justify-between items-center text-xs">
-                <span className="text-text-secondary">Payment Terms:</span>
+                <span className="text-text-secondary">{t("co_payment_terms")}</span>
                 <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  Trial Kit Order (Full Upfront Paid • Zero Balance Due)
+                  {t("co_trial_terms_val")}
                 </span>
               </div>
             </>
           ) : (
             <>
               <div className="flex justify-between items-center">
-                <span className="text-text-secondary">Milestone 1 Advance Paid:</span>
+                <span className="text-text-secondary">{t("co_m1_adv_paid")}</span>
                 <span className="font-black text-emerald-600 dark:text-emerald-400">
                   ₹{(confirmedOrderData.offline_payment?.amount_paid || milestoneBreakdown.advanceAmount).toLocaleString("en-IN")} ({milestoneBreakdown.m1Pct}%)
                 </span>
               </div>
               {milestoneBreakdown.remainingAmount > 0 && (
                 <div className="flex justify-between items-center text-xs">
-                  <span className="text-text-secondary">Milestone 2 Due Before Dispatch:</span>
+                  <span className="text-text-secondary">{t("co_m2_due_dispatch")}</span>
                   <span className="font-bold text-amber-600 dark:text-amber-400">
                     ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")} ({milestoneBreakdown.m2Pct}%)
                   </span>
@@ -1468,29 +2034,29 @@ export default function CheckOut() {
             </>
           )}
           <div className="flex justify-between items-center">
-            <span className="text-text-secondary">Verification Status:</span>
+            <span className="text-text-secondary">{t("co_verification_status")}</span>
             {isOnlineSuccess ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                <FiCheckCircle size={12} /> Auto-Verified (ICICI Instant)
+                <FiCheckCircle size={12} /> {t("co_status_icici")}
               </span>
             ) : isVerifiedSuccess ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                <FiCheckCircle size={12} /> Verified by Accounts
+                <FiCheckCircle size={12} /> {t("co_status_verified")}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                <FiClock size={12} /> Pending Accounts Verification
+                <FiClock size={12} /> {t("co_status_pending")}
               </span>
             )}
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-text-secondary">Warehouse Stock:</span>
-            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Reserved (Assembly Stage)</span>
+            <span className="text-text-secondary">{t("co_wh_stock")}</span>
+            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">{t("co_reserved_assembly")}</span>
           </div>
           {deliveryAddress.pincode && (
             <div className="flex justify-between items-center pt-2 border-t border-border text-xs">
               <span className="text-text-secondary flex items-center gap-1">
-                <FiMapPin size={12} className="text-primary" /> Delivery PIN:
+                <FiMapPin size={12} className="text-primary" /> {t("co_delivery_pin")}
               </span>
               <span className="font-mono font-bold text-text-primary dark:text-white">
                 {deliveryAddress.pincode}
@@ -1512,14 +2078,14 @@ export default function CheckOut() {
             variant="primary"
             className="py-3.5 shadow-md font-bold text-sm"
           >
-            Track Order Delivery Status
+            {t("co_track_delivery_btn")}
           </Button>
           <Button
             onClick={() => navigate(quoteData ? "/my-quotes" : "/preconfigured-combo-kit")}
             variant="secondary"
             className="py-3.5 text-sm font-semibold"
           >
-            {quoteData ? "Back to My Quotations" : "Return to Product Catalogue"}
+            {quoteData ? t("co_back_quotes_btn") : t("co_return_catalog_btn")}
           </Button>
         </div>
 
@@ -1528,7 +2094,10 @@ export default function CheckOut() {
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
               <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                You have {cart.length} more {cart.length === 1 ? 'kit' : 'kits'} remaining in another checkout card
+                {t("co_more_cards_notice", {
+                  count: cart.length,
+                  unit: cart.length === 1 ? t("kc_kit_singular", { count: cart.length }) : t("kc_kit_plural", { count: cart.length }),
+                })}
               </p>
             </div>
             <Button
@@ -1538,7 +2107,7 @@ export default function CheckOut() {
               fullWidth
               className="py-3 font-bold text-xs"
             >
-              Proceed to Next Checkout Card →
+              {t("co_proceed_next_card")}
             </Button>
           </div>
         )}
@@ -1547,7 +2116,7 @@ export default function CheckOut() {
   }
 
   if (loading) {
-    return <Loader text={quoteIdParam ? "Loading official quotation checkout..." : "Securing warehouse inventory and loading checkout..."} />;
+    return <Loader text={quoteIdParam ? t("co_loading_quote") : t("co_loading_default")} />;
   }
 
   if (errorMsg) {
@@ -1556,10 +2125,10 @@ export default function CheckOut() {
         <div className="w-16 h-16 bg-red-100 dark:bg-red-950/40 text-red-500 rounded-full flex items-center justify-center mx-auto">
           <FiAlertTriangle size={32} />
         </div>
-        <h3 className="text-xl font-bold text-text-primary dark:text-white">Inventory Lock Blocked</h3>
+        <h3 className="text-xl font-bold text-text-primary dark:text-white">{t("co_inv_blocked_title")}</h3>
         <p className="text-sm text-text-secondary">{errorMsg}</p>
         <Button onClick={() => navigate("/cart")} variant="secondary" className="w-full">
-          Return to Cart
+          {t("co_return_cart")}
         </Button>
       </div>
     );
@@ -1573,22 +2142,27 @@ export default function CheckOut() {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 backdrop-blur-sm text-xs font-semibold text-white/90 mb-2">
-                <FiFileText className="text-accent" /> Official Commercial Quotation Checkout
+                <FiFileText className="text-accent" /> {t("co_quote_badge")}
               </div>
               <h1 className="text-2xl font-black">
-                Quotation Ref: {quoteData.quote_number || `DRAFT-${quoteData._id.slice(-6).toUpperCase()}`}
+                {t("co_quote_ref", { ref: quoteData.quote_number || `DRAFT-${quoteData._id.slice(-6).toUpperCase()}` })}
               </h1>
               <p className="text-xs text-white/80 max-w-2xl mt-1">
-                Drafted by {quoteData.bde_snapshot?.full_name || 'Assigned SolarKits BDE'} • Quoted Quantity: {quoteData.quantity || 1} Units ({quoteData.total_kw || 0} kW Total) • Issued on {new Date(quoteData.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                {t("co_quote_meta", {
+                  bde: quoteData.bde_snapshot?.full_name || t("co_quote_assigned_bde"),
+                  qty: quoteData.quantity || 1,
+                  kw: quoteData.total_kw || 0,
+                  date: new Date(quoteData.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+                })}
               </p>
             </div>
             <div className="text-left md:text-right shrink-0 bg-white/10 p-3.5 rounded-xl backdrop-blur-xs border border-white/15">
-              <span className="text-[11px] text-white/80 font-medium block">Total Quoted Commercials</span>
+              <span className="text-[11px] text-white/80 font-medium block">{t("co_quote_total_commercials")}</span>
               <div className="text-2xl font-black text-white">
                 ₹{Math.round((quoteData.total_amount_paise || 0) / 100).toLocaleString('en-IN')}
               </div>
               <span className="text-[10px] text-emerald-300 font-semibold block">
-                Incl. GST ({quoteData.gst_rate != null ? quoteData.gst_rate : 5}%) & Delivery
+                {t("co_quote_incl_gst_del", { rate: quoteData.gst_rate != null ? quoteData.gst_rate : 5 })}
               </span>
             </div>
           </div>
@@ -1600,10 +2174,10 @@ export default function CheckOut() {
         <div className="bg-amber-500/10 border border-amber-500/25 p-4 rounded-2xl flex items-center justify-between gap-4 shadow-sm">
           <div className="flex items-center gap-2.5 text-amber-600 dark:text-amber-400 text-sm font-semibold">
             <FiClock size={18} className="shrink-0" />
-            <span>Stock reserved in warehouse! Complete bank transfer details before reservation session expires.</span>
+            <span>{t("co_timer_notice")}</span>
           </div>
           <span className="bg-amber-500 text-white font-mono font-extrabold px-3 py-1.5 rounded-xl text-xs shrink-0 shadow">
-            {formatTime(timeLeft)} Remaining
+            {t("co_remaining_time", { time: formatTime(timeLeft) })}
           </span>
         </div>
       )}
@@ -1616,11 +2190,10 @@ export default function CheckOut() {
           </div>
           <div className="text-xs">
             <p className="font-extrabold text-sm text-emerald-800 dark:text-emerald-200">
-              Franchise Partner Network: {user.reseller.business_name}
+              {t("co_franchise_network", { name: user.reseller.business_name })}
             </p>
             <p className="mt-0.5 opacity-90">
-              This order will be fulfilled and attributed through your authorized Franchise Partner (
-              <strong>{user.reseller.business_name}</strong>).
+              {t("co_franchise_attribution", { name: user.reseller.business_name })}
             </p>
           </div>
         </div>
@@ -1634,14 +2207,18 @@ export default function CheckOut() {
             <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-primary/10 border border-amber-500/30 flex items-center justify-between gap-4 shadow-xs">
               <div className="flex items-center gap-3.5">
                 <span className="px-3 py-1.5 rounded-xl bg-amber-500 text-white font-black text-xs uppercase tracking-wider shrink-0 shadow-xs">
-                  Card {milestoneBreakdown.m1Pct}% Adv
+                  {t("co_card_adv_chip", { pct: milestoneBreakdown.m1Pct })}
                 </span>
                 <div>
                   <h4 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                    Checking out {checkoutItems.length} {checkoutItems.length === 1 ? 'kit' : 'kits'} ({milestoneBreakdown.m1Pct}% Advance Policy)
+                    {t("co_checking_out_card", {
+                      count: checkoutItems.length,
+                      unit: checkoutItems.length === 1 ? t("kc_kit_singular", { count: checkoutItems.length }) : t("kc_kit_plural", { count: checkoutItems.length }),
+                      pct: milestoneBreakdown.m1Pct,
+                    })}
                   </h4>
                   <p className="text-xs text-text-secondary mt-0.5">
-                    {cart.length - checkoutItems.length} other items with different milestones remain in your cart and can be checked out next.
+                    {t("co_other_cards_remain", { count: cart.length - checkoutItems.length })}
                   </p>
                 </div>
               </div>
@@ -1650,7 +2227,7 @@ export default function CheckOut() {
                 onClick={() => navigate('/cart')}
                 className="px-3.5 py-1.5 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 text-xs font-bold hover:bg-amber-500/10 transition-colors shrink-0"
               >
-                View Cart Cards
+                {t("co_view_cart_cards")}
               </button>
             </div>
           )}
@@ -1658,7 +2235,7 @@ export default function CheckOut() {
           {/* Order Items Review */}
           <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm">
             <h3 className="text-lg font-black text-text-primary dark:text-white mb-4 flex items-center gap-2 border-b border-border pb-3">
-              <FiShoppingCart className="text-primary" /> Review Selected Solar Kits ({totalKitsQuantity} Units)
+              <FiShoppingCart className="text-primary" /> {t("co_review_kits", { count: totalKitsQuantity })}
             </h3>
 
             <div className="divide-y divide-border">
@@ -1671,13 +2248,25 @@ export default function CheckOut() {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <h4 className="font-bold text-sm text-text-primary dark:text-white truncate">{item.kitName}</h4>
                       {item.is_trial_kit && (
-                        <span className="inline-block bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-md border border-amber-500/30">
-                          Trial Order ({item.qty} Units • PIN: {item.delivery_pincode || 'Specified'})
-                        </span>
+                        <>
+                          <span className="inline-block bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-md border border-amber-500/30">
+                            {t("co_trial_order_chip", { qty: item.qty, pin: item.delivery_pincode || 'Specified' })}
+                          </span>
+                          {item.trial_source_order_type === "po_order" && (
+                            <span className="inline-block bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wide">
+                              {t("kc_for_po_order")}
+                            </span>
+                          )}
+                          {item.trial_source_order_type === "loose_order" && (
+                            <span className="inline-block bg-blue-600 text-white text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wide">
+                              {t("kc_for_loose_order")}
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                     <p className="text-xs text-text-secondary mt-0.5 flex items-center gap-1.5 flex-wrap">
-                      <span>{item.is_custom ? "Custom Configured" : `${item.productTier || "Standard"} Kit`} • {item.capacityKW} kW</span>
+                      <span>{item.is_custom ? t("co_custom_configured") : t("co_tier_kit", { tier: item.productTier || "Standard" })} • {item.capacityKW} kW</span>
                       {item.districtName && (
                         <span className="inline-flex items-center gap-0.5 ml-1">
                           • <FiMapPin size={11} className="text-primary" /> {item.districtName}
@@ -1686,15 +2275,29 @@ export default function CheckOut() {
                     </p>
                     {item.flashSale && (
                       <span className="inline-block bg-amber-500/15 text-amber-600 text-[10px] font-bold px-2 py-0.5 rounded-md border border-amber-500/20 mt-1">
-                        ⚡ Flash Sale Applied
+                        {t("co_flash_sale_applied")}
                       </span>
                     )}
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0 flex flex-col items-end gap-1">
                     <div className="font-black text-text-primary dark:text-white">
                       ₹{(item.qty * item.ourPrice).toLocaleString("en-IN")}
                     </div>
-                    <div className="text-xs text-text-muted">Qty: {item.qty}</div>
+                    <div className="text-xs text-text-muted">{t("co_qty_val", { qty: item.qty })}</div>
+                    {!quoteData && item.cartItemId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dispatch(removeFromCart(item.cartItemId));
+                          dispatch(setAlert({ type: "success", message: t("co_alert_item_removed", { name: item.kitName || "Item" }) }));
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+                        title={t("kc_remove_from_cart")}
+                      >
+                        <FiTrash2 size={11} />
+                        <span>{t("co_remove_btn")}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1708,10 +2311,10 @@ export default function CheckOut() {
                 <FiAlertTriangle size={24} />
               </div>
               <h3 className="text-base font-black text-amber-900">
-                Checkout Paused — GSTIN Verification Pending
+                {t("co_gst_paused_title")}
               </h3>
               <p className="text-xs text-amber-800 max-w-md mx-auto leading-relaxed">
-                {gstPendingMsg || "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout."}
+                {gstPendingMsg || t("co_gst_paused_default")}
               </p>
               <div className="pt-2 flex items-center justify-center gap-3">
                 <button
@@ -1719,14 +2322,14 @@ export default function CheckOut() {
                   onClick={checkGstStatus}
                   className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
                 >
-                  Refresh Verification Status
+                  {t("co_refresh_verification")}
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate("/cart")}
                   className="px-4 py-2 rounded-xl border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-bold cursor-pointer"
                 >
-                  Back to Cart
+                  {t("co_back_to_cart")}
                 </button>
               </div>
             </div>
@@ -1745,7 +2348,7 @@ export default function CheckOut() {
                         }`}
                     >
                       <FiDollarSign className="text-base" />
-                      <span>Instant Online Transfer (ICICI VAN)</span>
+                      <span>{t("co_pay_tab_online")}</span>
                     </button>
                     <button
                       type="button"
@@ -1756,7 +2359,7 @@ export default function CheckOut() {
                         }`}
                     >
                       <FiUploadCloud className="text-base" />
-                      <span>Offline Bank Transfer (UTR + Receipt)</span>
+                      <span>{t("co_pay_tab_offline")}</span>
                     </button>
                   </div>
                 )}
@@ -1771,21 +2374,21 @@ export default function CheckOut() {
                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#264baa] opacity-75"></span>
                             <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#264baa]"></span>
                           </span>
-                          Official ICICI Bank eCollection Virtual Account (VAN)
+                          {t("co_van_badge")}
                         </span>
                         <h3 className="text-lg sm:text-xl font-black text-text-primary dark:text-white mt-1.5 flex items-center gap-2">
-                          <FiDollarSign className="text-[#264baa] dark:text-blue-400" /> Transfer to ICICI Virtual Account
+                          <FiDollarSign className="text-[#264baa] dark:text-blue-400" /> {t("co_van_title")}
                         </h3>
                       </div>
                       <span className="text-xs font-bold text-[#264baa] dark:text-blue-300 bg-[#264baa]/10 px-3 py-1.5 rounded-lg border border-[#264baa]/30 shadow-sm">
-                        Zero Gateway Fees • Real-Time Auto Confirmation
+                        {t("co_van_fees_note")}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
                       <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center">
                         <div>
-                          <span className="text-text-muted block text-[11px] font-medium">Beneficiary Name</span>
+                          <span className="text-text-muted block text-[11px] font-medium">{t("co_beneficiary_name")}</span>
                           <span className="font-bold text-text-primary dark:text-white text-sm">
                             {iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd"}
                           </span>
@@ -1794,7 +2397,7 @@ export default function CheckOut() {
                           type="button"
                           onClick={() => handleCopyText(iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd", "name")}
                           className="p-1.5 text-text-secondary hover:text-[#264baa] rounded-lg hover:bg-surface-hover transition-colors"
-                          title="Copy Beneficiary Name"
+                          title={t("co_beneficiary_name")}
                         >
                           {copiedField === "name" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
                         </button>
@@ -1802,7 +2405,7 @@ export default function CheckOut() {
 
                       <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center">
                         <div>
-                          <span className="text-text-muted block text-[11px] font-medium">Bank & Branch</span>
+                          <span className="text-text-muted block text-[11px] font-medium">{t("co_bank_branch")}</span>
                           <span className="font-bold text-text-primary dark:text-white text-sm">
                             {iciciVanDetails?.bank_name || "ICICI Bank"}, {iciciVanDetails?.branch_name || "CMS Branch, Mumbai"}
                           </span>
@@ -1812,7 +2415,7 @@ export default function CheckOut() {
                       <div className="bg-[#264baa]/10 dark:bg-[#264baa]/20 p-4 rounded-xl border-2 border-[#264baa]/50 flex justify-between items-center shadow-sm md:col-span-2">
                         <div>
                           <span className="text-[#264baa] dark:text-blue-300 block text-[11px] font-extrabold uppercase tracking-wide">
-                            Your Unique Virtual Account No (VAN)
+                            {t("co_unique_van")}
                           </span>
                           <span className="font-mono font-black text-[#264baa] dark:text-blue-200 text-lg tracking-wider">
                             {iciciVanDetails?.virtual_account_number || `SLRK${(user?.whatsapp || user?.mobile || '7777939842').slice(-10)}`}
@@ -1824,13 +2427,13 @@ export default function CheckOut() {
                           className="px-3 py-2 bg-[#264baa] hover:bg-[#1f3f91] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#264baa]/30 transition-all active:scale-95"
                         >
                           {copiedField === "van" ? <FiCheck /> : <FiCopy />}
-                          <span>{copiedField === "van" ? "Copied" : "Copy VAN"}</span>
+                          <span>{copiedField === "van" ? t("co_copied") : t("co_copy_van")}</span>
                         </button>
                       </div>
 
                       <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center md:col-span-2">
                         <div>
-                          <span className="text-text-muted block text-[11px] font-medium">IFSC Code</span>
+                          <span className="text-text-muted block text-[11px] font-medium">{t("co_ifsc_code")}</span>
                           <span className="font-mono font-black text-text-primary dark:text-white text-base">
                             {iciciVanDetails?.ifsc_code || "ICIC0000104"}
                           </span>
@@ -1839,7 +2442,7 @@ export default function CheckOut() {
                           type="button"
                           onClick={() => handleCopyText(iciciVanDetails?.ifsc_code || "ICIC0000104", "ifsc")}
                           className="p-1.5 text-text-secondary hover:text-[#264baa] rounded-lg hover:bg-surface-hover transition-colors"
-                          title="Copy IFSC Code"
+                          title={t("co_ifsc_code")}
                         >
                           {copiedField === "ifsc" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
                         </button>
@@ -1853,7 +2456,7 @@ export default function CheckOut() {
                         <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-600"></span>
                       </span>
                       <span>
-                        <strong>Real-time Payment Listener Active:</strong> Transfer ₹{calculatedDiscounts.finalTotal.toLocaleString("en-IN")} directly from your net banking / UPI app to the VAN above. Your order will be detected and confirmed automatically.
+                        {t("co_van_listener_note", { amt: calculatedDiscounts.finalTotal.toLocaleString("en-IN") })}
                       </span>
                     </div>
                   </div>
@@ -1865,21 +2468,21 @@ export default function CheckOut() {
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
                       <div>
                         <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
-                          <FiUploadCloud className="text-primary" /> Company Escrow Bank Account Details
+                          <FiUploadCloud className="text-primary" /> {t("co_escrow_title")}
                         </h3>
                         <p className="text-xs text-text-secondary mt-0.5">
-                          Transfer exact order amount to our verified current account via RTGS / NEFT / IMPS
+                          {t("co_escrow_sub")}
                         </p>
                       </div>
                       <span className="text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-3 py-1 rounded-lg border border-amber-500/20">
-                        Accounts Team Verification Required
+                        {t("co_accounts_verif_req")}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
                       <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
                         <div>
-                          <span className="text-text-muted block text-[11px] font-medium">Beneficiary Name (Account Holder)</span>
+                          <span className="text-text-muted block text-[11px] font-medium">{t("co_acc_holder_label")}</span>
                           <span className="font-bold text-text-primary dark:text-white text-sm">{bankDetails.account_name}</span>
                         </div>
                         <button
@@ -1894,7 +2497,7 @@ export default function CheckOut() {
                       {bankDetails.bank_name ? (
                         <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
                           <div>
-                            <span className="text-text-muted block text-[11px] font-medium">Bank Name</span>
+                            <span className="text-text-muted block text-[11px] font-medium">{t("co_bank_name_label")}</span>
                             <span className="font-bold text-text-primary dark:text-white text-sm">{bankDetails.bank_name}</span>
                           </div>
                         </div>
@@ -1902,7 +2505,7 @@ export default function CheckOut() {
 
                       <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
                         <div>
-                          <span className="text-text-muted block text-[11px] font-medium">Account Number</span>
+                          <span className="text-text-muted block text-[11px] font-medium">{t("co_acc_number_label")}</span>
                           <span className="font-mono font-black text-text-primary dark:text-white text-base">
                             {bankDetails.account_number}
                           </span>
@@ -1918,7 +2521,7 @@ export default function CheckOut() {
 
                       <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
                         <div>
-                          <span className="text-text-muted block text-[11px] font-medium">IFSC Code</span>
+                          <span className="text-text-muted block text-[11px] font-medium">{t("co_ifsc_code")}</span>
                           <span className="font-mono font-black text-text-primary dark:text-white text-base">
                             {bankDetails.ifsc_code}
                           </span>
@@ -1937,20 +2540,20 @@ export default function CheckOut() {
               </div>
 
               {/* Checkout Submission Form */}
-              <form onSubmit={handleSubmitOfflineOrder} className="space-y-6">
+              <form onSubmit={handleSubmitOfflineOrder} noValidate className="space-y-6">
                 {/* Step 1: Delivery & Installation Site Address */}
                 <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-4">
                   <div className="border-b border-border pb-3 flex items-center justify-between">
                     <div>
                       <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
-                        <FiMapPin className="text-primary" /> Step 1: Delivery Site Address
+                        <FiMapPin className="text-primary" /> {t("co_step1_title")}
                       </h3>
                       <p className="text-xs text-text-secondary mt-0.5">
-                        Physical site location where the solar kit equipment will be dispatched and delivered.
+                        {t("co_step1_sub")}
                       </p>
                     </div>
                     <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-primary/10 text-primary rounded-md">
-                      Required
+                      {t("co_required_badge")}
                     </span>
                   </div>
 
@@ -1958,8 +2561,141 @@ export default function CheckOut() {
                     {/* ── Module 1.1: Fulfillment Modes Selection ── */}
                     <div className="space-y-3 pb-3 border-b border-border">
                       <label className="block text-xs font-black uppercase tracking-wider text-text-secondary">
-                        Select Delivery Fulfillment Mode <span className="text-red-500">*</span>
+                        {t("co_select_fulfillment")} <span className="text-red-500">*</span>
                       </label>
+                      {/* Loose Qty Order: Show EPC's Own Profile Warehouse Card (no company warehouse lock) */}
+                      {isLooseCheckout ? (
+                        <div className="space-y-2.5">
+                          {epcWarehousesLoading ? (
+                            <div className="p-3.5 rounded-xl border border-border bg-surface-hover/50 text-xs text-text-secondary font-semibold">
+                              Loading warehouses from your EPC profile...
+                            </div>
+                          ) : stateMatchedEpcWarehouses.length > 0 ? (() => {
+                            const activeEpcWh =
+                              stateMatchedEpcWarehouses.find((w) => String(w._id || w.id) === String(selectedEpcWarehouseId)) ||
+                              stateMatchedEpcWarehouses[0];
+                            return (
+                              <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-2">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                  <div className="text-xs">
+                                    <span className="font-bold text-blue-900 dark:text-blue-200 block">
+                                      {t("co_wh_profile_title")}
+                                    </span>
+                                    <span className="text-[11px] text-blue-700 dark:text-blue-300 block mt-0.5">
+                                      {activeEpcWh.warehouse_name}
+                                      {activeEpcWh.city ? ` • ${activeEpcWh.city}` : ""}
+                                      {activeEpcWh.pincode ? ` - ${activeEpcWh.pincode}` : ""}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="px-2.5 py-1 rounded-lg bg-blue-100 dark:bg-blue-900/50 text-blue-900 dark:text-blue-200 text-xs font-bold">
+                                      {activeEpcWh.state_name || activeLooseStateName || "Profile"}
+                                    </span>
+                                    {activeEpcWh.status === "pending_approval" && (
+                                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                        Pending Approval
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {stateMatchedEpcWarehouses.length > 1 && (
+                                  <div className="pt-1">
+                                    <select
+                                      value={selectedEpcWarehouseId}
+                                      onChange={(e) => setSelectedEpcWarehouseId(e.target.value)}
+                                      className="w-full px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-surface text-xs font-semibold text-text-primary"
+                                    >
+                                      {stateMatchedEpcWarehouses.map((w) => (
+                                        <option key={w._id || w.id} value={w._id || w.id}>
+                                          {w.warehouse_name} ({w.city}{w.pincode ? ` - ${w.pincode}` : ""}) {w.is_default ? "★ Default" : ""}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
+
+                                <div className="text-[11px] text-blue-800 dark:text-blue-200 pt-1.5 border-t border-blue-200/60 dark:border-blue-800/60 flex flex-wrap gap-x-3 gap-y-0.5">
+                                  {activeEpcWh.contact_person && (
+                                    <span><strong>{t("co_wh_manager")}</strong> {activeEpcWh.contact_person}</span>
+                                  )}
+                                  {activeEpcWh.mobile && <span>• {activeEpcWh.mobile}</span>}
+                                  {activeEpcWh.gstin && <span>• GSTIN: {activeEpcWh.gstin}</span>}
+                                  {activeEpcWh.full_address && <span className="w-full opacity-90">{activeEpcWh.full_address}</span>}
+                                </div>
+                              </div>
+                            );
+                          })() : (
+                            <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-xs">
+                                  <span className="font-black text-amber-900 dark:text-amber-200 block">
+                                    No Warehouse Added in Your EPC Profile{activeLooseStateName ? ` (${activeLooseStateName})` : ""}
+                                  </span>
+                                  <span className="text-[11px] text-amber-800 dark:text-amber-300 block mt-0.5">
+                                    Loose quantity procurement uses your EPC profile warehouse for own-state delivery. Please add a warehouse in your profile first.
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => navigate("/profile?tab=epc_warehouses")}
+                                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black cursor-pointer shrink-0"
+                                >
+                                  Add Warehouse in Profile →
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {looseEligibility && !looseEligibility.is_requested_state_allowed && (
+                            <div className="p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-300 font-bold flex flex-wrap items-center justify-between gap-2">
+                              <span>Own-state GST verification is required for {activeLooseStateName || "this state"} loose orders.</span>
+                              <button
+                                type="button"
+                                onClick={() => navigate("/profile")}
+                                className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-black cursor-pointer"
+                              >
+                                Onboard State in Profile →
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : servingWarehouses.length > 0 && (() => {
+                        const activeWh = servingWarehouses.find((w) => String(w.warehouse_id || w._id || w.id || w.warehouse_code) === String(selectedWarehouseId)) || servingWarehouses[0];
+                        return (
+                          <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-1.5">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="text-xs">
+                                <span className="font-bold text-blue-900 dark:text-blue-200 block">
+                                  {t("co_wh_profile_title")} 🔒
+                                </span>
+                                <span className="text-[11px] text-blue-700 dark:text-blue-300">
+                                  {activeWh ? `${activeWh.warehouse_code || ""} ${activeWh.warehouse_name || ""}` : t("co_wh_profile_sub")}
+                                </span>
+                              </div>
+                              <span className="px-2.5 py-1 rounded-lg bg-blue-100 dark:bg-blue-900/50 text-blue-900 dark:text-blue-200 text-xs font-bold">
+                                {activeWh?.warehouse_code || activeWh?.warehouse_name} {activeWh?.state_name ? `(${activeWh.state_name})` : ""}
+                              </span>
+                            </div>
+                            {activeWh && (activeWh.manager_name || activeWh.manager_phone) && (
+                              <div className="text-[11px] text-blue-800 dark:text-blue-200 pt-1 border-t border-blue-200/60 dark:border-blue-800/60">
+                                <strong>{t("co_wh_manager")}</strong> {activeWh.manager_name || "—"} {activeWh.manager_phone ? `• ${activeWh.manager_phone}` : ""} {activeWh.address ? `• ${activeWh.address}` : ""}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                      {!isLooseCheckout && (
+                        <EpcStateWarehouseSelector
+                          statesList={epcStatesList}
+                          selectedStateId={epcDeliveryStateId || selectedState?.id || selectedState?._id || ""}
+                          onStateChange={(sid) => setEpcDeliveryStateId(sid)}
+                          cartItems={checkoutItems || cart || []}
+                          pricingSnapshot={{ grand_total: calculatedDiscounts?.finalTotal || 0 }}
+                          approvalId={approvalIdParam}
+                          onValidationResult={(res) => setEpcWarehouseValidation(res)}
+                        />
+                      )}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {/* Mode 1: Direct Site Address / Pincode Delivery */}
                         <div
@@ -1977,13 +2713,13 @@ export default function CheckOut() {
                                 {fulfillmentMode === "direct_site" && <FiCheck size={10} />}
                               </span>
                             </div>
-                            <h4 className="font-extrabold text-sm text-text-primary">Direct Site Delivery</h4>
+                            <h4 className="font-extrabold text-sm text-text-primary">{t("co_mode_direct_title")}</h4>
                             <p className="text-[11px] text-text-secondary leading-relaxed">
-                              Transport directly unloaded at the installation site address or pincode.
+                              {t("co_mode_direct_desc")}
                             </p>
                           </div>
                           <div className="mt-3 pt-2 border-t border-border/60 text-[10px] text-emerald-600 font-bold flex items-center gap-1">
-                            <FiCheckCircle /> Site Pincode Delivery
+                            <FiCheckCircle /> {t("co_mode_direct_badge")}
                           </div>
                         </div>
 
@@ -2003,13 +2739,13 @@ export default function CheckOut() {
                                 {fulfillmentMode === "epc_warehouse" && <FiCheck size={10} />}
                               </span>
                             </div>
-                            <h4 className="font-extrabold text-sm text-text-primary">EPC Warehouse / Self Depot</h4>
+                            <h4 className="font-extrabold text-sm text-text-primary">{t("co_mode_wh_title")}</h4>
                             <p className="text-[11px] text-text-secondary leading-relaxed">
-                              Direct bulk dispatch to your company depot or contractor warehouse.
+                              {t("co_mode_wh_desc")}
                             </p>
                           </div>
                           <div className="mt-3 pt-2 border-t border-border/60 text-[10px] text-text-muted">
-                            Central Direct Dispatch
+                            {t("co_mode_wh_badge")}
                           </div>
                         </div>
                       </div>
@@ -2019,9 +2755,9 @@ export default function CheckOut() {
                         <div className="p-3 bg-amber-500/10 border-2 border-amber-500/30 rounded-xl text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2 animate-in fade-in duration-200">
                           <FiAlertTriangle className="text-amber-600 text-base shrink-0 mt-0.5" />
                           <div>
-                            <strong className="block font-bold">EPC Warehouse at capacity limit.</strong>
+                            <strong className="block font-bold">{t("co_wh_capacity_warn_title")}</strong>
                             <span>
-                              {capacityResult?.reason || "Current stored inventory and incoming reserved commitments have reached storage limits."} Please select <strong>Direct Site Delivery</strong> above.
+                              {capacityResult?.reason || t("co_wh_capacity_warn_desc")}
                             </span>
                           </div>
                         </div>
@@ -2029,21 +2765,21 @@ export default function CheckOut() {
 
                       {/* Order Load Metrics Pill */}
                       <div className="bg-surface-hover/60 p-2.5 rounded-xl border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="text-text-muted font-medium">Order Load Metrics:</span>
+                        <span className="text-text-muted font-medium">{t("co_order_load_metrics")}</span>
                         <div className="flex items-center gap-3 font-semibold text-text-primary">
-                          <span>📦 <strong>{orderLoadMetrics.total_kits}</strong> Kits</span>
+                          <span>📦 <strong>{orderLoadMetrics.total_kits}</strong> {t("pkc_stat_total_kits")}</span>
                           <span>⚡ <strong>{orderLoadMetrics.total_kw.toFixed(1)}</strong> kW</span>
-                          <span>⚖️ <strong>{orderLoadMetrics.total_weight_kg.toFixed(0)}</strong> kg Payload</span>
+                          <span>⚖️ <strong>{orderLoadMetrics.total_weight_kg.toFixed(0)}</strong> {t("co_payload_label")}</span>
                         </div>
                       </div>
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                        Site Street Address / Plot / Industrial Area <span className="text-red-500">*</span>
+                        {t("co_site_street_label")} <span className="text-red-500">*</span>
                       </label>
                       <CustomInput
-                        placeholder="e.g. Survey No. 42, GIDC Industrial Estate, Ring Road"
+                        placeholder={t("co_site_street_placeholder")}
                         value={deliveryAddress.line}
                         onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, line: e.target.value }))}
                         required
@@ -2053,15 +2789,85 @@ export default function CheckOut() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          Delivery PIN Code <span className="text-red-500">*</span>
+                          {t("co_state_label")}
+                        </label>
+                        {isLooseCheckout && activeLooseStateName ? (
+                          <select
+                            value={activeLooseStateName}
+                            onChange={() => {}}
+                            className="w-full px-3 py-2.5 rounded-xl border border-border bg-surface-hover/60 text-text-primary text-xs font-bold outline-none cursor-not-allowed"
+                            disabled
+                            title="Loose order delivery is restricted to the state selected when adding to cart."
+                          >
+                            <option value={activeLooseStateName}>
+                              {activeLooseStateName}
+                              {looseCartState?.gstin ? ` (GST: ${looseCartState.gstin})` : ""}
+                            </option>
+                          </select>
+                        ) : (
+                          <CustomInput
+                            placeholder="e.g. Gujarat"
+                            value={deliveryAddress.state_name}
+                            onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, state_name: e.target.value }))}
+                          />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          {t("co_district_city_label")} {isLooseCheckout ? <span className="text-red-500">*</span> : null}
+                        </label>
+                        {isLooseCheckout && (looseDistrictsLoading || looseStateDistricts.length > 0) ? (
+                          <select
+                            value={deliveryAddress.district_name || ""}
+                            onChange={(e) => {
+                              setDeliveryAddress((prev) => ({
+                                ...prev,
+                                district_name: e.target.value,
+                                pincode: "",
+                              }));
+                            }}
+                            disabled={looseDistrictsLoading}
+                            required
+                            className="w-full px-3 py-2.5 rounded-xl border border-border bg-surface text-text-primary text-xs font-bold outline-none focus:border-primary"
+                          >
+                            <option value="">
+                              {looseDistrictsLoading
+                                ? "Loading districts..."
+                                : `Select District in ${activeLooseStateName || "State"}`}
+                            </option>
+                            {looseStateDistricts.map((d) => (
+                              <option key={d._id || d.id || d.name} value={d.name}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <CustomInput
+                            placeholder="e.g. Ahmedabad"
+                            value={deliveryAddress.district_name}
+                            onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, district_name: e.target.value }))}
+                          />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          {t("co_delivery_pin_label")} <span className="text-red-500">*</span>
                         </label>
                         <DistrictPincodeSelect
                           value={deliveryAddress.pincode}
                           onChange={(pin) => setDeliveryAddress((prev) => ({ ...prev, pincode: pin }))}
-                          districtId={checkoutDistrictId}
+                          districtId={
+                            isLooseCheckout
+                              ? (selectedLooseDistrictObj?._id || selectedLooseDistrictObj?.id || null)
+                              : checkoutDistrictId
+                          }
                           districtName={deliveryAddress.district_name || selectedDistrict?.name || ""}
-                          stateId={checkoutStateId}
-                          stateName={deliveryAddress.state_name || selectedState?.name || ""}
+                          stateId={isLooseCheckout ? (activeLooseStateId || null) : checkoutStateId}
+                          stateName={isLooseCheckout ? activeLooseStateName : (deliveryAddress.state_name || selectedState?.name || "")}
+                          warehouseId={isLooseCheckout ? null : (selectedWarehouseId || null)}
+                          orderType={null}
                           onPincodesLoaded={handleDistrictPincodesLoaded}
                           error={pincodeValidationError}
                           required
@@ -2070,37 +2876,15 @@ export default function CheckOut() {
                           <p className="text-[11px] font-bold text-red-600 mt-1">{pincodeValidationError}</p>
                         )}
                       </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          District / City
-                        </label>
-                        <CustomInput
-                          placeholder="e.g. Ahmedabad"
-                          value={deliveryAddress.district_name}
-                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, district_name: e.target.value }))}
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          State
-                        </label>
-                        <CustomInput
-                          placeholder="e.g. Gujarat"
-                          value={deliveryAddress.state_name}
-                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, state_name: e.target.value }))}
-                        />
-                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          Site Contact Person
+                          {t("co_contact_person_label")}
                         </label>
                         <CustomInput
-                          placeholder="Receiver / Site Engineer Name"
+                          placeholder={t("co_contact_person_placeholder")}
                           value={deliveryAddress.contact_name}
                           onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, contact_name: e.target.value }))}
                         />
@@ -2108,7 +2892,7 @@ export default function CheckOut() {
 
                       <div>
                         <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                          Site Contact Phone / WhatsApp <span className="text-red-500">*</span>
+                          {t("co_contact_phone_label")} <span className="text-red-500">*</span>
                         </label>
                         <CustomInput
                           placeholder="e.g. 7777939842"
@@ -2125,12 +2909,10 @@ export default function CheckOut() {
                 <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-5">
                   <div className="border-b border-border pb-3">
                     <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
-                      <FiUploadCloud className="text-primary" /> {isTrialOrder ? "Step 2: Full Payment & Receipt Upload (Trial Order)" : "Step 2: Payment Milestones & Receipt Upload"}
+                      <FiUploadCloud className="text-primary" /> {isTrialOrder ? t("co_step2_trial_title") : t("co_step2_milestone_title")}
                     </h3>
                     <p className="text-xs text-text-secondary mt-0.5">
-                      {isTrialOrder
-                        ? "Trial kit orders require 100% upfront payment (materials + freight). Payment milestones do not apply."
-                        : "Admin-configured payment milestones applied. Pay advance to confirm order; remaining balance due before warehouse dispatch."}
+                      {isTrialOrder ? t("co_step2_trial_sub") : t("co_step2_milestone_sub")}
                     </p>
                   </div>
 
@@ -2141,29 +2923,29 @@ export default function CheckOut() {
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 rounded-md border border-emerald-500/30 flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                            Trial Kit Order Policy • 100% Upfront Payment
+                            {t("co_trial_policy_badge")}
                           </span>
                         </div>
                         <span className="text-xs font-bold text-text-secondary bg-surface px-3 py-1 rounded-lg border border-border">
-                          Total Order Value: <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
+                          {t("co_total_order_val")} <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
                         </span>
                       </div>
 
                       <div className="p-4 rounded-xl bg-surface border border-emerald-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                         <div>
                           <h4 className="text-sm font-extrabold text-text-primary dark:text-white flex items-center gap-1.5">
-                            <span className="text-emerald-600 dark:text-emerald-400">✓</span> Single Full Payment (No Milestone Split)
+                            <span className="text-emerald-600 dark:text-emerald-400">✓</span> {t("co_single_full_title")}
                           </h4>
                           <p className="text-xs text-text-secondary mt-1 max-w-xl">
-                            Trial kit orders are shipped directly from warehouse buffer stock for field quality testing. As per policy, partial milestone payments are not applicable. 100% payment is collected upfront for immediate dispatch clearance.
+                            {t("co_single_full_desc")}
                           </p>
                         </div>
                         <div className="text-right shrink-0 bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2 rounded-xl">
-                          <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300 block">Payable Today</span>
+                          <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300 block">{t("co_payable_today")}</span>
                           <span className="text-base font-black text-emerald-800 dark:text-emerald-200">
                             ₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}
                           </span>
-                          <span className="text-[10px] text-text-muted block">Zero balance due later</span>
+                          <span className="text-[10px] text-text-muted block">{t("co_zero_balance_later")}</span>
                         </div>
                       </div>
                     </div>
@@ -2172,14 +2954,14 @@ export default function CheckOut() {
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
                         <div>
                           <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded-md">
-                            Official Payment Milestone Policy
+                            {t("co_milestone_policy_badge")}
                           </span>
                           <h4 className="text-sm font-black text-text-primary dark:text-white mt-1">
-                            {milestoneConfig?.rule_name || "Product Payment Milestone Schedule"}
+                            {milestoneConfig?.rule_name || t("co_milestone_schedule_default")}
                           </h4>
                         </div>
                         <span className="text-xs font-bold text-text-secondary bg-surface px-2.5 py-1 rounded-lg border border-border">
-                          Total Order Value: <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
+                          {t("co_total_order_val")} <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
                         </span>
                       </div>
 
@@ -2200,7 +2982,7 @@ export default function CheckOut() {
                             {milestoneBreakdown.m1Desc}
                           </p>
                           <div className="mt-2 text-[10px] font-bold text-amber-700 dark:text-amber-400">
-                            ● Status: Due Now at Order Placement
+                            {t("co_status_due_now")}
                           </div>
                         </div>
 
@@ -2220,13 +3002,13 @@ export default function CheckOut() {
                               {milestoneBreakdown.m2Desc}
                             </p>
                             <div className="mt-2 text-[10px] font-bold text-blue-700 dark:text-blue-400">
-                              ○ Status: Due Before Warehouse Dispatch
+                              {t("co_status_due_dispatch")}
                             </div>
                           </div>
                           <div className="absolute inset-0 flex items-center justify-center">
                             <span className="px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-bold shadow-md flex items-center gap-1.5">
                               <FiLock size={12} className="text-amber-400 shrink-0" />
-                              Unlocks for 2nd Payment (Before Dispatch)
+                              {t("co_unlocks_2nd_payment")}
                             </span>
                           </div>
                         </div>
@@ -2239,23 +3021,23 @@ export default function CheckOut() {
                             <FiCheck size={10} />
                           </span>
                           <div className="text-xs">
-                            <span className="block font-bold">Pay {milestoneBreakdown.m1Pct}% Advance Now (₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")})</span>
-                            <span className="text-[10px] font-normal opacity-80">Required at checkout to confirm order & initiate procurement</span>
+                            <span className="block font-bold">{t("co_pay_adv_now", { pct: milestoneBreakdown.m1Pct, amt: milestoneBreakdown.advanceAmount.toLocaleString("en-IN") })}</span>
+                            <span className="text-[10px] font-normal opacity-80">{t("co_pay_adv_now_sub")}</span>
                           </div>
                         </div>
 
                         <div
                           aria-disabled="true"
                           className="flex-1 flex items-center gap-2.5 p-3 rounded-xl border border-border bg-surface-hover/70 text-text-muted cursor-not-allowed opacity-80 select-none"
-                          title="2nd payment unlocks only when order reaches Ready for Dispatch stage"
+                          title={t("co_2nd_pay_locked_title")}
                         >
                           <FiLock size={15} className="text-amber-500 shrink-0" />
                           <div className="text-xs">
                             <span className="block font-bold text-text-secondary">
-                              2nd Payment ({milestoneBreakdown.m2Pct}% — ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}) Locked
+                              {t("co_2nd_pay_locked", { pct: milestoneBreakdown.m2Pct, amt: milestoneBreakdown.remainingAmount.toLocaleString("en-IN") })}
                             </span>
                             <span className="text-[10px] font-normal opacity-85">
-                              Unlocks only after warehouse marks order Ready for Dispatch
+                              {t("co_2nd_pay_locked_sub")}
                             </span>
                           </div>
                         </div>
@@ -2266,10 +3048,10 @@ export default function CheckOut() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                        UTR / Transaction Ref No. <span className="text-red-500">*</span>
+                        {t("co_utr_label")} <span className="text-red-500">*</span>
                       </label>
                       <CustomInput
-                        placeholder="e.g. HDFC0001928374 or 239847192834"
+                        placeholder={t("co_utr_placeholder")}
                         value={utrNumber}
                         maxLength={22}
                         onChange={(e) => setUtrNumber(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
@@ -2284,29 +3066,29 @@ export default function CheckOut() {
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="block text-xs font-bold text-text-primary dark:text-white">
-                          Amount Paid (₹) <span className="text-red-500">*</span>
+                          {t("co_amount_paid_label")} <span className="text-red-500">*</span>
                         </label>
                         <span className="text-[10px] text-text-muted font-bold flex items-center gap-1">
-                          🔒 Fixed / System Calculated
+                          {t("co_amount_locked_badge")}
                         </span>
                       </div>
                       <CustomInput
                         type="number"
-                        placeholder="Order Total Amount"
+                        placeholder={t("co_total_order_val")}
                         value={amountPaid}
                         readOnly
                         className="font-bold font-mono"
                       />
                       <p className="text-[10px] text-text-secondary mt-1">
                         {isTrialOrder
-                          ? "✓ Locked at 100% Full Payment for Trial Kit (No balance due)."
-                          : `Amount is locked based on Milestone 1 (${milestoneBreakdown.m1Pct}% Advance). Remaining ${milestoneBreakdown.m2Pct}% unlocks before dispatch.`}
+                          ? t("co_amount_trial_note")
+                          : t("co_amount_milestone_note", { m1: milestoneBreakdown.m1Pct, m2: milestoneBreakdown.m2Pct })}
                       </p>
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                        Payment Date <span className="text-red-500">*</span>
+                        {t("co_payment_date_label")} <span className="text-red-500">*</span>
                       </label>
                       <CustomInput
                         type="date"
@@ -2318,10 +3100,10 @@ export default function CheckOut() {
 
                     <div>
                       <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                        Sender Bank Name
+                        {t("co_sender_bank_label")}
                       </label>
                       <CustomInput
-                        placeholder="e.g. State Bank of India / ICICI"
+                        placeholder={t("co_sender_bank_placeholder")}
                         value={senderBankName}
                         onChange={(e) => setSenderBankName(e.target.value)}
                       />
@@ -2331,7 +3113,7 @@ export default function CheckOut() {
                   {/* Receipt Upload Box */}
                   <div className="space-y-2">
                     <label className="block text-xs font-bold text-text-primary dark:text-white">
-                      Upload Payment Transfer Receipt / Screenshot <span className="text-red-500">*</span>
+                      {t("co_upload_receipt_label")} <span className="text-red-500">*</span>
                     </label>
 
                     <div className="border-2 border-dashed border-border hover:border-primary rounded-2xl p-5 text-center transition-colors bg-surface-hover cursor-pointer relative">
@@ -2346,24 +3128,31 @@ export default function CheckOut() {
                         <div className="space-y-2">
                           <img src={receiptPreview} alt="Receipt preview" className="max-h-36 mx-auto rounded-lg object-contain border border-border" />
                           <p className="text-xs font-bold text-primary">{receiptFile?.name}</p>
-                          <p className="text-[11px] text-text-muted">Click to change receipt file</p>
+                          <p className="text-[11px] text-text-muted">{t("co_click_change_receipt")}</p>
                         </div>
                       ) : receiptFile ? (
                         <div className="flex items-center justify-center gap-2 text-primary font-bold text-sm">
                           <FiFileText size={24} />
-                          <span>{receiptFile.name} (Ready to upload)</span>
+                          <span>{t("co_receipt_ready", { name: receiptFile.name })}</span>
                         </div>
                       ) : (
                         <div className="space-y-1.5">
                           <FiUploadCloud size={32} className="mx-auto text-primary" />
                           <p className="text-xs font-bold text-text-primary dark:text-white">
-                            Drag & Drop payment receipt or <span className="text-primary underline">browse</span>
+                            {t("co_drop_receipt_prefix")} <span className="text-primary underline">{t("co_browse")}</span>
                           </p>
-                          <p className="text-[11px] text-text-muted">Supports JPG, PNG, PDF (Max 10MB)</p>
+                          <p className="text-[11px] text-text-muted">{t("co_receipt_formats")}</p>
                         </div>
                       )}
                     </div>
                   </div>
+
+                  {submitError && (
+                    <div className="flex items-start gap-2 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-400 font-semibold">
+                      <FiAlertTriangle className="shrink-0 mt-0.5" size={15} />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
 
                   <Button
                     type="submit"
@@ -2373,7 +3162,7 @@ export default function CheckOut() {
                     loading={submitting}
                     className="py-4 shadow-lg font-black text-base"
                   >
-                    Submit Payment for Accounts Verification
+                    {t("co_submit_payment_btn")}
                   </Button>
                 </div>
               </form>
@@ -2385,7 +3174,7 @@ export default function CheckOut() {
         <div className="space-y-6">
           <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-4">
             <h3 className="text-lg font-black text-text-primary dark:text-white border-b border-border pb-3">
-              Order Pricing Summary
+              {t("co_pricing_summary_title")}
             </h3>
 
             {/* Items in this order */}
@@ -2395,7 +3184,7 @@ export default function CheckOut() {
                   <div className="flex-1 pr-2">
                     <p className="font-bold text-text-primary dark:text-white truncate">{item.kitName || item.title || "Solar Kit"}</p>
                     <p className="text-[11px] text-text-muted font-medium">
-                      {item.qty} {item.qty === 1 ? 'kit' : 'kits'} × ₹{Number(item.ourPrice || 0).toLocaleString("en-IN")} / kit
+                      {item.qty} {item.qty === 1 ? t("kc_kit_singular", { count: item.qty }) : t("kc_kit_plural", { count: item.qty })} × ₹{Number(item.ourPrice || 0).toLocaleString("en-IN")} {t("kc_per_kit")}
                     </p>
                   </div>
                   <span className="font-black text-text-primary dark:text-white">
@@ -2407,32 +3196,32 @@ export default function CheckOut() {
 
             <div className="space-y-2 text-sm border-b border-border pb-3">
               <div className="flex justify-between text-text-secondary">
-                <span>Items Base Subtotal (Excl. GST):</span>
+                <span>{t("co_base_subtotal")}</span>
                 <span className="font-semibold text-text-primary dark:text-white">
                   ₹{(calculatedDiscounts.baseSubtotalExclGst || 0).toLocaleString("en-IN")}
                 </span>
               </div>
               <div className="flex justify-between text-text-secondary">
-                <span>GST ({calculatedDiscounts.gstRate}%):</span>
+                <span>{t("pkc_gst_row", { rate: calculatedDiscounts.gstRate })}</span>
                 <span className="font-semibold text-text-primary dark:text-white">
                   +₹{(calculatedDiscounts.computedGst || 0).toLocaleString("en-IN")}
                 </span>
               </div>
               <div className="flex justify-between text-text-secondary border-t border-border pt-2">
-                <span>Subtotal (Incl. GST):</span>
+                <span>{t("co_subtotal_incl_gst")}</span>
                 <span className="font-black text-text-primary dark:text-white">
                   ₹{(subtotal || 0).toLocaleString("en-IN")}
                 </span>
               </div>
               <div className="flex justify-between text-text-secondary">
-                <span>Total Capacity:</span>
+                <span>{t("co_total_capacity")}</span>
                 <span className="font-bold text-text-primary dark:text-white">{totalCapacityKW} KW</span>
               </div>
 
               {calculatedDiscounts.discountAmount > 0 && (
                 <div className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 p-3 rounded-xl border border-emerald-500/20 space-y-1.5 mt-2">
                   <div className="text-xs font-bold flex items-center gap-1">
-                    <FiAward /> Applied Discounts:
+                    <FiAward /> {t("co_applied_discounts")}
                   </div>
                   {calculatedDiscounts.offersApplied.map((offerStr, idx) => (
                     <div key={idx} className="flex justify-between text-xs">
@@ -2444,7 +3233,7 @@ export default function CheckOut() {
               )}
               {calculatedDiscounts.totalDeliveryFreight > 0 && (
                 <div className="flex justify-between text-text-secondary text-emerald-600 dark:text-emerald-400 font-bold border-t border-dashed border-border pt-2">
-                  <span>Delivery Charge:</span>
+                  <span>{t("pkc_delivery_charge")}:</span>
                   <span>+₹{calculatedDiscounts.totalDeliveryFreight.toLocaleString("en-IN")}</span>
                 </div>
               )}
@@ -2452,7 +3241,7 @@ export default function CheckOut() {
 
             <div className="space-y-2 pt-2 border-t border-border">
               <div className="flex justify-between items-baseline">
-                <span className="text-xs text-text-secondary">Total Order Value:</span>
+                <span className="text-xs text-text-secondary">{t("co_total_order_val")}</span>
                 <span className="text-sm font-bold text-text-primary dark:text-white">
                   ₹{calculatedDiscounts.finalTotal.toLocaleString("en-IN")}
                 </span>
@@ -2461,22 +3250,22 @@ export default function CheckOut() {
                 <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20 space-y-1">
                   <div className="flex justify-between items-center text-xs">
                     <span className="font-bold text-emerald-800 dark:text-emerald-300">
-                      Trial Order Payment Plan:
+                      {t("co_trial_plan_label")}
                     </span>
                     <span className="font-black text-emerald-800 dark:text-emerald-300 text-xs uppercase">
-                      100% Upfront (No Milestones)
+                      {t("co_trial_plan_val")}
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-[11px] text-text-secondary pt-1 border-t border-emerald-500/10">
-                    <span>Balance Due Before Dispatch:</span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400">₹0 (Zero)</span>
+                    <span>{t("co_balance_dispatch_label")}</span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">{t("co_zero_inr")}</span>
                   </div>
                 </div>
               ) : (
                 <div className="p-3 bg-amber-500/10 rounded-xl border border-amber-500/20 space-y-1">
                   <div className="flex justify-between items-center text-xs">
                     <span className="font-bold text-amber-800 dark:text-amber-200">
-                      Milestone 1 Advance Due Now ({milestoneBreakdown.m1Pct}%):
+                      {t("co_m1_adv_due_now", { pct: milestoneBreakdown.m1Pct })}
                     </span>
                     <span className="font-black text-amber-800 dark:text-amber-200 text-sm">
                       ₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")}
@@ -2484,7 +3273,7 @@ export default function CheckOut() {
                   </div>
                   {milestoneBreakdown.remainingAmount > 0 && (
                     <div className="flex justify-between items-center text-[11px] text-text-secondary pt-1 border-t border-amber-500/10">
-                      <span>Milestone 2 Before Dispatch ({milestoneBreakdown.m2Pct}%):</span>
+                      <span>{t("co_m2_before_dispatch", { pct: milestoneBreakdown.m2Pct })}</span>
                       <span className="font-bold text-text-primary dark:text-white">
                         ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}
                       </span>
@@ -2493,7 +3282,7 @@ export default function CheckOut() {
                 </div>
               )}
               <div className="flex justify-between items-baseline pt-1">
-                <span className="font-black text-text-primary dark:text-white">Amount Due Today:</span>
+                <span className="font-black text-text-primary dark:text-white">{t("co_amount_due_today")}</span>
                 <span className="text-2xl font-black text-primary">
                   ₹{(isTrialOrder ? calculatedDiscounts.finalTotal : milestoneBreakdown.advanceAmount).toLocaleString("en-IN")}
                 </span>
@@ -2501,144 +3290,202 @@ export default function CheckOut() {
             </div>
           </div>
 
-          {/* Prominent Coupon Code & Live Available Coupons Card */}
-          <div className="bg-surface px-5 py-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.03] shadow-sm">
-            {appliedCoupon ? (
-              /* Applied state — always visible when active */
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sm">
-                  <FiTag className="text-emerald-600" />
-                  <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">{appliedCoupon.coupon_code}</span>
-                  <span className="text-emerald-600 text-xs font-semibold">applied!</span>
-                </div>
-                <button
-                  onClick={() => { handleRemoveCoupon(); }}
-                  className="text-text-secondary hover:text-red-500 font-bold text-lg leading-none cursor-pointer"
-                  title="Remove coupon"
-                >
-                  &times;
-                </button>
+          {/* Prominent Coupon Code & Live Available Coupons Card (disabled on Trial Kit orders) */}
+          {isTrialOrder ? (
+            <div className="bg-surface px-4 py-3 rounded-2xl border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 shadow-xs">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                <FiTag size={14} className="shrink-0" />
+                <span>{t("pkc_coupons_trial_na")}</span>
               </div>
-            ) : (
-              <>
-                {(() => {
-                  const cartKitIds = new Set(checkoutItems.map((it) => String(it.kit_id || it.id || "")).filter(Boolean));
-                  const availCoupons = activeOffers.filter((o) => {
-                    if (!["coupon", "welcome_coupon"].includes(o.offer_type) || !o.coupon_code || o.already_used_by_me) return false;
-                    if (Array.isArray(o.products_applicable) && o.products_applicable.length > 0) {
-                      const allowedSet = new Set(o.products_applicable.map((id) => String(id._id || id)));
-                      const hasKitMatch = Array.from(cartKitIds).some((kid) => allowedSet.has(kid));
-                      if (!hasKitMatch) return false;
-                    }
-                    if (o.min_order_qty && Number(totalKitsQuantity || 0) < Number(o.min_order_qty)) {
-                      return false;
-                    }
-                    return true;
-                  });
-                  return (
-                    <>
+            </div>
+          ) : (
+            <div className="bg-surface px-5 py-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.03] shadow-sm space-y-2.5">
+              <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
+                {t("co_one_coupon_note")}
+              </div>
+              {appliedCoupon ? (
+                /* Applied state — always visible when active with Change & Revert options */
+                <div className="space-y-2.5">
+                  {scratchCongrats && (
+                    <div className="p-3 rounded-xl bg-gradient-to-r from-blue-900 via-indigo-900 to-orange-600 text-white text-xs shadow-sm flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-black text-sm">
+                          {t("co_scratch_congrats_title", { amt: Number(scratchCongrats.discount_amount || 0).toLocaleString("en-IN") })}
+                        </div>
+                        <div className="text-blue-100 text-[11px]">
+                          {t("co_scratch_congrats_sub", { name: scratchCongrats.offer_name, code: scratchCongrats.coupon_code })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm">
+                      <FiTag className="text-emerald-600" />
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">{appliedCoupon.coupon_code}</span>
+                      <span className="text-emerald-600 text-xs font-semibold">{t("co_coupon_applied")}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setShowCouponInput((v) => !v)}
-                        className="flex items-center gap-2 text-sm text-text-primary hover:text-primary transition-colors w-full text-left cursor-pointer"
+                        onClick={() => { handleRemoveCoupon(); }}
+                        className="px-2.5 py-1 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold cursor-pointer"
                       >
-                        <FiTag size={15} className="text-primary animate-bounce" />
-                        <span className="font-bold">Apply Promo / Coupon Code</span>
-                        {availCoupons.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse">
-                            {availCoupons.length} Available
-                          </span>
-                        )}
-                        <span className="ml-auto text-xs text-text-muted">{showCouponInput ? "▲ Hide" : "▼ Show"}</span>
+                        {t("co_change_coupon")}
                       </button>
-
-                      {showCouponInput && (
-                        <div className="mt-3 space-y-3">
-                          <div className="flex gap-2">
-                            <CustomInput
-                              placeholder="Enter coupon code (e.g. SOLAR500)"
-                              value={couponCodeInput}
-                              onChange={(e) => setCouponCodeInput(e.target.value)}
-                              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleApplyCoupon(); } }}
-                              className="flex-1 uppercase font-mono"
-                            />
-                            <Button onClick={() => handleApplyCoupon()} variant="primary" className="py-2.5 px-4 shadow-sm">
-                              Apply
-                            </Button>
-                          </div>
-                          {couponError && (
-                            <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center gap-1">
-                              <FiAlertTriangle /> {couponError}
-                            </div>
-                          )}
+                      <button
+                        type="button"
+                        onClick={() => { handleRemoveCoupon(); }}
+                        className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold cursor-pointer"
+                        title={t("co_revert")}
+                      >
+                        {t("co_revert")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {(() => {
+                    const cartKitIds = new Set(checkoutItems.map((it) => String(it.kit_id || it.id || "")).filter(Boolean));
+                    const availCoupons = activeOffers.filter((o) => {
+                      if (!["coupon", "welcome_coupon"].includes(o.offer_type) || !o.coupon_code || o.already_used_by_me) return false;
+                      if (Array.isArray(o.products_applicable) && o.products_applicable.length > 0) {
+                        const allowedSet = new Set(o.products_applicable.map((id) => String(id._id || id)));
+                        const hasKitMatch = Array.from(cartKitIds).some((kid) => allowedSet.has(kid));
+                        if (!hasKitMatch) return false;
+                      }
+                      if (o.min_order_qty && Number(totalKitsQuantity || 0) < Number(o.min_order_qty)) {
+                        return false;
+                      }
+                      return true;
+                    });
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowCouponInput((v) => !v)}
+                          className="flex items-center gap-2 text-sm text-text-primary hover:text-primary transition-colors w-full text-left cursor-pointer"
+                        >
+                          <FiTag size={15} className="text-primary animate-bounce" />
+                          <span className="font-bold">{t("co_apply_promo_btn")}</span>
                           {availCoupons.length > 0 && (
-                            <div className="pt-2 border-t border-border/60 space-y-1.5">
-                              <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
-                                Available Coupons for You (Click to Apply):
-                              </div>
-                              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                                {[...availCoupons]
-                                  .sort((a, b) => Number(Boolean(b.is_personal_epc_offer || b.offer_type === "welcome_coupon")) - Number(Boolean(a.is_personal_epc_offer || a.offer_type === "welcome_coupon")))
-                                  .map((cpn) => {
-                                    const isHighlighted = cpn.is_personal_epc_offer || cpn.offer_type === "welcome_coupon";
-                                    return (
-                                  <div
-                                    key={cpn._id || cpn.coupon_code}
-                                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition ${
-                                      isHighlighted
-                                        ? "bg-amber-500/10 border-2 border-amber-500 shadow-sm ring-1 ring-amber-400/40"
-                                        : "bg-surface border border-border hover:border-primary/60"
-                                    }`}
-                                  >
-                                    <div className="min-w-0">
-                                      {cpn.is_personal_epc_offer && (
-                                        <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-500 text-white animate-pulse">
-                                          Special Coupon For You
-                                        </span>
-                                      )}
-                                      {cpn.offer_type === "welcome_coupon" && !cpn.is_personal_epc_offer && (
-                                        <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
-                                          Congrats! Profile Welcome Offer
-                                        </span>
-                                      )}
-                                      <div className="flex items-center gap-2">
-                                        <span className="font-mono font-bold text-xs text-primary">{cpn.coupon_code}</span>
-                                        <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                                          {cpn.discount_type === "percent"
-                                            ? `${cpn.discount_value}% OFF`
-                                            : cpn.discount_type === "per_kit"
-                                            ? `₹${cpn.discount_value}/Kit OFF`
-                                            : `₹${Number(cpn.discount_value || 0).toLocaleString("en-IN")} OFF`}
-                                        </span>
-                                      </div>
-                                      <div className="text-[11px] text-text-muted truncate">{cpn.offer_name}</div>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setCouponCodeInput(cpn.coupon_code);
-                                        handleApplyCoupon(cpn.coupon_code);
-                                      }}
-                                      className={`px-2.5 py-1.5 rounded-lg text-white text-[11px] font-bold hover:opacity-90 shrink-0 cursor-pointer ${
-                                        isHighlighted ? "bg-amber-600" : "bg-primary"
-                                      }`}
-                                    >
-                                      Apply
-                                    </button>
-                                  </div>
-                                    );
-                                  })}
-                              </div>
-                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse">
+                              {t("co_avail_count", { count: availCoupons.length })}
+                            </span>
                           )}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
-              </>
-            )}
-          </div>
+                          <span className="ml-auto text-xs text-text-muted">{showCouponInput ? t("co_hide") : t("co_show")}</span>
+                        </button>
+
+                        {showCouponInput && (
+                          <div className="mt-3 space-y-3">
+                            <div className="flex gap-2">
+                              <CustomInput
+                                placeholder={t("co_coupon_placeholder")}
+                                value={couponCodeInput}
+                                onChange={(e) => setCouponCodeInput(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleApplyCoupon(); } }}
+                                className="flex-1 uppercase font-mono"
+                              />
+                              <Button onClick={() => handleApplyCoupon()} variant="primary" className="py-2.5 px-4 shadow-sm">
+                                {t("co_apply_btn")}
+                              </Button>
+                            </div>
+                            {couponError && (
+                              <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center gap-1">
+                                <FiAlertTriangle /> {couponError}
+                              </div>
+                            )}
+                            {couponsLoading && availCoupons.length === 0 && (
+                              <div className="text-[11px] text-text-muted pt-2 border-t border-border/60">
+                                Loading available coupons...
+                              </div>
+                            )}
+                            {!couponsLoading && couponsError && (
+                              <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center justify-between gap-2">
+                                <span className="flex items-center gap-1 min-w-0">
+                                  <FiAlertTriangle className="shrink-0" /> {couponsError}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={refreshActiveOffers}
+                                  className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                                >
+                                  Retry
+                                </button>
+                              </div>
+                            )}
+                            {!couponsLoading && !couponsError && availCoupons.length === 0 && (
+                              <div className="text-[11px] text-text-muted pt-2 border-t border-border/60">
+                                No coupons available for this order.
+                              </div>
+                            )}
+                            {availCoupons.length > 0 && (
+                              <div className="pt-2 border-t border-border/60 space-y-1.5">
+                                <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                                  {t("co_avail_coupons_heading")}
+                                </div>
+                                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                                  {[...availCoupons]
+                                    .sort((a, b) => Number(Boolean(b.is_personal_epc_offer || b.offer_type === "welcome_coupon")) - Number(Boolean(a.is_personal_epc_offer || a.offer_type === "welcome_coupon")))
+                                    .map((cpn) => {
+                                      const isHighlighted = cpn.is_personal_epc_offer || cpn.offer_type === "welcome_coupon";
+                                      return (
+                                        <div
+                                          key={cpn._id || cpn.coupon_code}
+                                          className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition ${isHighlighted
+                                            ? "bg-amber-500/10 border-2 border-amber-500 shadow-sm ring-1 ring-amber-400/40"
+                                            : "bg-surface border border-border hover:border-primary/60"
+                                            }`}
+                                        >
+                                          <div className="min-w-0">
+                                            {cpn.is_personal_epc_offer && (
+                                              <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-500 text-white animate-pulse">
+                                                {t("co_special_coupon_tag")}
+                                              </span>
+                                            )}
+                                            {cpn.offer_type === "welcome_coupon" && !cpn.is_personal_epc_offer && (
+                                              <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
+                                                {t("co_welcome_coupon_tag")}
+                                              </span>
+                                            )}
+                                            <div className="flex items-center gap-2">
+                                              <span className="font-mono font-bold text-xs text-primary">{cpn.coupon_code}</span>
+                                              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                                {cpn.discount_type === "percent"
+                                                  ? `${cpn.discount_value}% OFF`
+                                                  : cpn.discount_type === "per_kit"
+                                                    ? `₹${cpn.discount_value}/Kit OFF`
+                                                    : `₹${Number(cpn.discount_value || 0).toLocaleString("en-IN")} OFF`}
+                                              </span>
+                                            </div>
+                                            <div className="text-[11px] text-text-muted truncate">{cpn.offer_name}</div>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setCouponCodeInput(cpn.coupon_code);
+                                              handleApplyCoupon(cpn.coupon_code);
+                                            }}
+                                            className={`px-2.5 py-1.5 rounded-lg text-white text-[11px] font-bold hover:opacity-90 shrink-0 cursor-pointer ${isHighlighted ? "bg-amber-600" : "bg-primary"
+                                              }`}
+                                          >
+                                            {t("co_apply_btn")}
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

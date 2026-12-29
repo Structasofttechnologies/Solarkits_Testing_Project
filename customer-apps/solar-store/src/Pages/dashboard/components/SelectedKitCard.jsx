@@ -10,13 +10,14 @@ import { useDispatch, useSelector } from "react-redux";
 import Button from "@/Components/Button";
 import IconButton from "@/Components/IconButton";
 import Dialog from "@/Components/Dialog";
-import { addToCart, decreaseQty, increaseQty, removeFromCart, setShowAuthDialog } from "@/features/slice";
+import { addToCart, decreaseQty, increaseQty, removeFromCart, setShowAuthDialog, getCartItemOrderType, getCartConflictMessage } from "@/features/slice";
 import { setAlert } from "@/features/alert.slice";
 import { hasPermission } from "@/utils/permissions";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
 import CombinedKitDatasheetSection from "@/Components/storefront/CombinedKitDatasheetSection";
 import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const DEFAULT_KIT_IMAGE = null;
 
@@ -87,6 +88,7 @@ const ImageWithPlaceholder = ({ src, alt }) => {
 };
 
 const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, activeOffers = [] }) => {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const cart = useSelector((state) => state.slice.cart);
@@ -96,7 +98,10 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   const [selectedOrderQty, setSelectedOrderQty] = useState(null);
   const [trialModalOpen, setTrialModalOpen] = useState(false);
   const hasTrialKit = Boolean(kit?.allow_trial_kit || kit?.allowTrialKit);
+  const trialKitForPo = kit?.trial_kit_for_po !== undefined ? Boolean(kit.trial_kit_for_po) : true;
+  const trialKitForLoose = Boolean(kit?.trial_kit_for_loose);
   const trialKitQty = Math.max(1, Number(kit?.trial_kit_quantity || 1));
+  const trialUnitLabel = `${trialKitQty} ${trialKitQty === 1 ? t("skc_unit_kit") : t("skc_unit_kits")}`;
   const trialLimit = Number(kit?.trial_kit_max_orders_per_buyer ?? kit?.trialKitMaxOrdersPerBuyer ?? 1);
   const purchasedTrialCount = Number(kit?.trial_kit_purchased_count ?? kit?.trialKitPurchasedCount ?? 0);
   const isTrialLimitReached = Boolean(kit?.trial_kit_limit_reached ?? kit?.trialKitLimitReached) ||
@@ -105,6 +110,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   const isTrialInStock = Boolean((kit?.is_trial_in_stock ?? kit?.isTrialInStock) ?? (trialStock >= trialKitQty && trialStock > 0));
 
   const canShowTrialButton = hasTrialKit && !isTrialLimitReached && isTrialInStock && !isCart;
+  const canShowTrialForPo = canShowTrialButton && trialKitForPo;
+  const canShowTrialForLoose = canShowTrialButton && trialKitForLoose;
   const canShowOutOfStockTrial = hasTrialKit && !isTrialLimitReached && !isTrialInStock && !isCart;
   const canShowOrderedBadge = hasTrialKit && isTrialLimitReached && !isCart;
 
@@ -136,6 +143,9 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   const [activeTierType, setActiveTierType] = useState(() => (hasLooseQuantities ? "loose" : "po"));
   const [poQuoteModalOpen, setPoQuoteModalOpen] = useState(false);
   const [showPoCartPrompt, setShowPoCartPrompt] = useState(false);
+  const [showLooseCartPrompt, setShowLooseCartPrompt] = useState(false);
+  const [trialSourceOrderType, setTrialSourceOrderType] = useState(null);
+  const [linkedPoQuoteRequestId, setLinkedPoQuoteRequestId] = useState(null);
 
   // Active quantities array for the selected tab
   const currentCategoryQuantities = useMemo(() => {
@@ -183,7 +193,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       inStock: kit?.inStock !== false,
       capacityKW: cap,
       tierColor: kit?.tierColor || null,
-      tierBenefits: kit?.tierBenefits || ["Verified Tier-1 Quality", "Factory Direct Supply"],
+      tierBenefits: kit?.tierBenefits || [t("skc_tier_benefit_1"), t("skc_tier_benefit_2")],
       includedDeliveryCharge: kit?.includedDeliveryCharge || 0,
       image: kit?.govt_tender_image || kit?.kitImage || kit?.image_url || kit?.image || kit?.product_image || DEFAULT_KIT_IMAGE,
     };
@@ -204,13 +214,13 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
 
   // Memoize tier styling and icon
   const getTierConfig = useCallback((tier, color, benefits = []) => {
-    const tierLabel = tier || "Standard Upgrade";
+    const tierLabel = tier || t("skc_tier_standard");
     const hasCustomColor = !!color;
     const iconColor = hasCustomColor ? color : undefined;
 
     // Create a dynamic description from the first benefit or a default placeholder
     const firstBenefit = benefits && benefits.length > 0 ? benefits[0] : "";
-    const description = firstBenefit || "Custom configured upgrade variant with premium components";
+    const description = firstBenefit || t("skc_tier_desc_default");
 
     return {
       bg: hasCustomColor ? "" : "bg-primary/5 dark:bg-primary/10",
@@ -222,7 +232,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       customColor: color || null,
       description: description
     };
-  }, []);
+  }, [t]);
 
   const usageTypeClass = useMemo(() => getUsageTypeClass(kit?.usageType), [getUsageTypeClass, kit?.usageType]);
   const tierConfig = useMemo(() => getTierConfig(currentVariant?.productTier, currentVariant?.tierColor, currentVariant?.tierBenefits), [getTierConfig, currentVariant?.productTier, currentVariant?.tierColor, currentVariant?.tierBenefits]);
@@ -345,28 +355,46 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
   // Cart actions
+  const desiredOrderType = hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order";
+  const isSameModeInCart = Boolean(cartItem && getCartItemOrderType(cartItem) === desiredOrderType);
+
   const proceedAddToCart = useCallback(() => {
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
+      return;
+    }
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
 
     dispatch(addToCart({
       id: kit.id,
       variantIndex: selectedVariant,
       qty: qtyToAdd,
+      order_type: desiredOrderType,
       price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
     }));
-  }, [dispatch, kit?.id, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+  }, [dispatch, cart, desiredOrderType, kit?.id, selectedVariant, hasOrderQuantities, activeTierType, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
 
   const handleAddToCart = useCallback(() => {
     if (!isAuthenticated) {
       dispatch(setShowAuthDialog(true));
       return;
     }
-    if (activeTierType === "po" && !localStorage.getItem("solarkits_po_cart_prompt_seen")) {
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+    if (hasOrderQuantities && activeTierType === "po") {
       setShowPoCartPrompt(true);
       return;
     }
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
+      return;
+    }
+    if (hasOrderQuantities && activeTierType === "loose" && canShowTrialForLoose) {
+      setShowLooseCartPrompt(true);
+      return;
+    }
     proceedAddToCart();
-  }, [dispatch, isAuthenticated, activeTierType, proceedAddToCart]);
+  }, [dispatch, isAuthenticated, cart, desiredOrderType, hasOrderQuantities, activeTierType, canShowTrialForLoose, proceedAddToCart]);
 
   const handleDecreaseQty = useCallback(() => {
     if (hasOrderQuantities) {
@@ -425,8 +453,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
 
   // Safe display variables
   const displayKitName = useMemo(() => {
-    return kit?.kitName || kit?.title || kit?.name || "Solar Module";
-  }, [kit?.kitName, kit?.title, kit?.name]);
+    return kit?.kitName || kit?.title || kit?.name || t("skc_default_name");
+  }, [kit?.kitName, kit?.title, kit?.name, t]);
 
   const displayImage = useMemo(() => {
     return resolveImageUrl(
@@ -442,8 +470,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [kit, currentVariant]);
 
   const displayDescription = useMemo(() => {
-    return kit?.description || kit?.summary || currentVariant?.description || "High-efficiency Tier-1 Solar PV Module engineered for rooftop and ground mount installations.";
-  }, [kit?.description, kit?.summary, currentVariant?.description]);
+    return kit?.description || kit?.summary || currentVariant?.description || t("skc_default_desc");
+  }, [kit?.description, kit?.summary, currentVariant?.description, t]);
 
   const displayCapacity = useMemo(() => {
     if (kit?.capacityKW !== undefined && kit.capacityKW !== null && kit.capacityKW !== "") {
@@ -531,7 +559,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                 <div>
                   {/* Price */}
                   <div>
-                    <div className="text-xs text-text-secondary">Our Price</div>
+                    <div className="text-xs text-text-secondary">{t("skc_cmp_our_price")}</div>
                     <div
                       className="text-2xl font-bold text-primary"
                       style={variant.tierColor ? { color: variant.tierColor } : undefined}
@@ -542,7 +570,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                       )}
                       {variantDiscount > 0 && (
                         <span className="bg-success/10 text-success text-xs font-semibold px-2 py-0.5 rounded-full">
-                          {variantDiscount}% off
+                          {t("skc_cmp_pct_off", { pct: variantDiscount })}
                         </span>
                       )}
                     </div>
@@ -551,7 +579,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   {/* Benefits */}
                   {variant.tierBenefits && variant.tierBenefits.length > 0 && (
                     <div>
-                      <div className="text-xs font-semibold text-text-primary mb-2">Benefits:</div>
+                      <div className="text-xs font-semibold text-text-primary mb-2">{t("skc_cmp_benefits")}</div>
                       <ul className="space-y-1">
                         {variant.tierBenefits.map((benefit, i) => (
                           <li key={i} className="text-xs flex items-start gap-1">
@@ -567,7 +595,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   {variant.includedDeliveryCharge > 0 && (
                     <div className="text-xs flex items-center gap-1 text-success">
                       <FaTruck />
-                      Free Delivery (₹{variant.includedDeliveryCharge.toLocaleString("en-IN")} saved)
+                      {t("skc_cmp_free_delivery", { amount: variant.includedDeliveryCharge.toLocaleString("en-IN") })}
                     </div>
                   )}
 
@@ -575,10 +603,10 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   <div className="text-sm">
                     {variant.inStock ? (
                       <span className="text-success flex items-center gap-1">
-                        <FaCheck className="text-xs" /> In Stock
+                        <FaCheck className="text-xs" /> {t("skc_cmp_in_stock")}
                       </span>
                     ) : (
-                      <span className="text-red-500">Out of Stock</span>
+                      <span className="text-red-500">{t("skc_cmp_out_stock")}</span>
                     )}
                   </div>
                 </div>
@@ -590,7 +618,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                     size="sm"
                     className="w-full"
                   >
-                    Select This Variant
+                    {t("skc_cmp_select_variant")}
                   </Button>
                 )}
                 {index === selectedVariant && (
@@ -600,7 +628,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                     className="w-full"
                     onClick={() => setShowVariantComparison(false)}
                   >
-                    Currently Selected
+                    {t("skc_cmp_curr_selected")}
                   </Button>
                 )}
               </div>
@@ -621,7 +649,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
         const isInverter = comp.actualType === "inverter";
         sections.push({
           icon: isPanel ? <FaSolarPanel className="text-amber-500" /> : isInverter ? <FaBolt className="text-blue-600" /> : <FaCogs className="text-purple-600" />,
-          title: isPanel ? "Panel" : isInverter ? "Inverter" : comp.name || "Component",
+          title: isPanel ? t("skc_comp_panel") : isInverter ? t("skc_comp_inverter") : comp.name || t("skc_comp_default"),
+          isBos: false,
           data: comp,
           fields: isPanel
             ? ["brandName", "technologyType", "wattPerPanel", "quantity", "efficiencyPercent", "warrantyYears"]
@@ -635,7 +664,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       if (kit.panel) {
         sections.push({
           icon: <FaSolarPanel className="text-amber-500" />,
-          title: "Panel",
+          title: t("skc_comp_panel"),
+          isBos: false,
           data: kit.panel,
           fields: ["brandName", "technologyType", "wattPerPanel", "quantity", "efficiencyPercent", "warrantyYears"],
           imageField: "panelImage"
@@ -644,7 +674,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       if (kit.inverter) {
         sections.push({
           icon: <FaBolt className="text-blue-600" />,
-          title: "Inverter",
+          title: t("skc_comp_inverter"),
+          isBos: false,
           data: kit.inverter,
           fields: ["brandName", "type", "category", "capacityKW", "efficiencyPercent", "warrantyYears", "quantity"],
           imageField: "inverterImage"
@@ -655,7 +686,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
     if (kit.BOSKit) {
       sections.push({
         icon: <FaCogs className="text-purple-600" />,
-        title: "BOS Kit",
+        title: t("skc_comp_bos"),
+        isBos: true,
         data: kit.BOSKit,
         fields: ["brandName"],
         imageField: "BOSKitImage"
@@ -663,27 +695,27 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
     }
 
     return sections.filter(Boolean);
-  }, [kit]);
+  }, [kit, t]);
 
   // Field label configuration
   const getFieldConfig = useCallback((field) => {
     const configs = {
-      wattPerPanel: { label: "Watt per Panel", unit: "W" },
-      capacityKW: { label: "Capacity", unit: "kW" },
-      capacityKWh: { label: "Battery Capacity", unit: "kWh" },
-      efficiencyPercent: { label: "Efficiency", unit: "%" },
-      installationAngle: { label: "Angle", unit: "" },
-      windResistanceKmph: { label: "Wind Resistance", unit: "km/h" },
-      warrantyYears: { label: "Warranty", unit: "yrs" },
-      cycles: { label: "Cycles", unit: "" },
-      brandName: { label: "Brand", unit: "" },
-      type: { label: "Type", unit: "" },
-      technologyType: { label: "Technology", unit: "" },
-      category: { label: "Category", unit: "" },
-      quantity: { label: "Quantity", unit: "" }
+      wattPerPanel: { label: t("skc_fld_watt"), unit: "W" },
+      capacityKW: { label: t("skc_fld_capacity"), unit: "kW" },
+      capacityKWh: { label: t("skc_fld_battery_cap"), unit: "kWh" },
+      efficiencyPercent: { label: t("skc_fld_efficiency"), unit: "%" },
+      installationAngle: { label: t("skc_fld_angle"), unit: "" },
+      windResistanceKmph: { label: t("skc_fld_wind"), unit: "km/h" },
+      warrantyYears: { label: t("skc_fld_warranty"), unit: t("skc_unit_yrs") },
+      cycles: { label: t("skc_fld_cycles"), unit: "" },
+      brandName: { label: t("skc_fld_brand"), unit: "" },
+      type: { label: t("skc_fld_type"), unit: "" },
+      technologyType: { label: t("skc_fld_tech"), unit: "" },
+      category: { label: t("skc_fld_category"), unit: "" },
+      quantity: { label: t("skc_fld_qty"), unit: "" }
     };
     return configs[field] || { label: field, unit: "" };
-  }, []);
+  }, [t]);
 
   if (!kit) return null;
 
@@ -747,17 +779,17 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           {kit?.is_govt_tender && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-black rounded-full bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-900 text-white border border-blue-400/40 shadow-xs uppercase tracking-wider">
               <FaLandmark className="text-amber-300 text-[10px]" />
-              <span>{kit.govt_tender_badge || "Govt. Tender"}</span>
+              <span>{kit.govt_tender_badge || t("skc_govt_tender")}</span>
             </span>
           )}
           {isBundleEligible && (
             <span className="px-3.5 py-1 text-xs font-bold rounded-full bg-blue-600 text-white shadow-xs flex items-center gap-1">
-              📦 Buy Pack Offer Eligible
+              {t("skc_bundle_eligible")}
             </span>
           )}
           {!currentVariant?.inStock && (
             <span className="px-3.5 py-1 text-xs font-bold rounded-full bg-red-50 text-red-600 border border-red-200 shadow-xs">
-              Out of Stock
+              {t("skc_cmp_out_stock")}
             </span>
           )}
         </div>
@@ -773,7 +805,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             >
               <span className="flex items-center gap-2">
                 {tierConfig.icon}
-                <span className="font-semibold text-text-primary text-sm">Select Variant: </span>
+                <span className="font-semibold text-text-primary text-sm">{t("skc_select_variant")} </span>
                 <span
                   className="font-bold text-sm"
                   style={currentVariant?.tierColor ? { color: currentVariant.tierColor } : { color: 'var(--color-primary)' }}
@@ -817,7 +849,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                           >{variant.productTier}</span>
                           {variantDiscount > 0 && (
                             <span className="text-[10px] text-text-muted font-semibold">
-                              Save {variantDiscount}%
+                              {t("skc_save_pct", { pct: variantDiscount })}
                             </span>
                           )}
                         </div>
@@ -845,7 +877,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             className="sm:w-auto rounded-xl border-border text-text-primary dark:text-info font-bold hover:bg-surface-hover"
             leftIcon={<FaBalanceScale />}
           >
-            Compare Variants
+            {t("skc_compare_variants")}
           </Button>
         </div>
       )}
@@ -854,7 +886,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       <Dialog
         isOpen={showVariantComparison}
         onClose={() => setShowVariantComparison(false)}
-        title={`Compare Variants - ${kit.kitName}`}
+        title={t("skc_compare_title", { name: kit.kitName })}
         size="lg"
       >
         <VariantComparisonContent />
@@ -881,7 +913,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       {(kit.districtName || selectedDistrict?.name) && (
         <div className="flex justify-center mb-3">
           <span className="bg-primary/10 text-primary border border-primary/20 text-xs font-black px-3 py-1 rounded-full flex items-center gap-1.5">
-            <FaMapMarkerAlt size={12} className="text-primary dark:text-info shrink-0" /> District: {kit.districtName || selectedDistrict?.name}
+            <FaMapMarkerAlt size={12} className="text-primary dark:text-info shrink-0" /> {t("skc_district_badge", { name: kit.districtName || selectedDistrict?.name })}
           </span>
         </div>
       )}
@@ -894,7 +926,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-black uppercase tracking-wider transition-all duration-200 shadow-xs cursor-pointer hover:scale-105"
           >
             <FaFilePdf size={14} className="text-red-500" />
-            <span>View / Download System Datasheet</span>
+            <span>{t("skc_view_datasheet")}</span>
           </button>
         </div>
       )}
@@ -908,7 +940,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           <div className="flex items-center gap-3 p-3 bg-surface-hover/60 border border-border rounded-xl">
             <div className="p-2 rounded-lg bg-primary/10 text-primary"><FaBolt size={14} /></div>
             <div>
-              <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">Capacity</div>
+              <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">{t("skc_spec_capacity")}</div>
               <div className="text-sm font-black text-text-primary">{displayCapacity}</div>
             </div>
           </div>
@@ -916,8 +948,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             <div className="flex items-center gap-3 p-3 bg-surface-hover/60 border border-border rounded-xl">
               <div className="p-2 rounded-lg bg-success/10 text-success font-semibold"><FaCheck size={14} /></div>
               <div>
-                <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">Warranty</div>
-                <div className="text-sm font-black text-text-primary">{kit.warrantyYears} Years</div>
+                <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">{t("skc_spec_warranty")}</div>
+                <div className="text-sm font-black text-text-primary">{t("skc_spec_years", { years: kit.warrantyYears })}</div>
               </div>
             </div>
           )}
@@ -941,7 +973,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             <h4
               className="text-base font-black text-text-primary"
               style={currentVariant?.tierColor ? { color: currentVariant.tierColor } : undefined}
-            >{tierConfig.label} Tier Perks & Benefits</h4>
+            >{t("skc_tier_perks", { tier: tierConfig.label })}</h4>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {currentVariant.tierBenefits.map((benefit, index) => (
@@ -973,18 +1005,18 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             <div className="space-y-3">
               {discountPercentage > 0 && (
                 <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">Market Price</span>
+                  <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">{t("skc_market_price")}</span>
                   <span className="text-sm text-text-muted line-through font-medium">
                     ₹{formattedPrices.marketPrice}
                   </span>
                   <span className="bg-success/10 text-success font-semibold border border-success/20 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                    {discountPercentage}% Off
+                    {t("skc_cmp_pct_off", { pct: discountPercentage })}
                   </span>
                 </div>
               )}
 
               <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">Our Price</span>
+                <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">{t("skc_cmp_our_price")}</span>
                 <div
                   className="flex items-center text-primary"
                   style={currentVariant?.tierColor ? { color: currentVariant.tierColor } : undefined}
@@ -993,27 +1025,27 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   <span className="text-3xl font-black tracking-tight">
                     {formattedPrices.ourPrice}
                   </span>
-                  <span className="text-xs text-text-secondary font-semibold ml-1">/ kit</span>
+                  <span className="text-xs text-text-secondary font-semibold ml-1">{t("skc_per_kit")}</span>
                 </div>
                 {activeTierPricing && (
                   <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${activeTierPricing.type === 'po'
                     ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                     : 'bg-primary/10 text-primary dark:text-info border border-primary/20'
                     }`}>
-                    {activeTierPricing.type === 'po' ? 'PO Bulk Tier' : 'Loose Tier'}
+                    {activeTierPricing.type === 'po' ? t("skc_po_bulk_tier") : t("skc_loose_tier")}
                   </span>
                 )}
                 {discountPercentage > 0 && (
                   <span className="bg-emerald-500 text-white text-[11px] font-black px-2.5 py-1 rounded-full shadow-xs">
-                    Save {discountPercentage}%
+                    {t("skc_save_pct", { pct: discountPercentage })}
                   </span>
                 )}
               </div>
               {selectedOrderQty > 1 && (
                 <div className="text-sm font-black text-primary dark:text-info flex items-center gap-1.5 pt-1">
-                  <span>Batch Total:</span>
+                  <span>{t("skc_batch_total")}</span>
                   <span>₹{formattedPrices.totalOrderValue}</span>
-                  <span className="text-xs font-normal text-text-muted">({selectedOrderQty} kits)</span>
+                  <span className="text-xs font-normal text-text-muted">{t("skc_batch_qty", { qty: selectedOrderQty })}</span>
                 </div>
               )}
             </div>
@@ -1023,16 +1055,16 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           <div className="bg-surface rounded-xl p-4 border border-border shadow-xs flex flex-col justify-between">
             <h4 className="font-bold text-text-primary mb-2.5 flex items-center gap-1.5 text-xs uppercase tracking-wider">
               <FaTag className="text-primary text-[10px]" />
-              Batch & Price Summary
+              {t("skc_summary_title")}
             </h4>
             <div className="space-y-2 text-xs">
               <div className="flex justify-between items-center pb-1.5 border-b border-border">
-                <span className="text-text-muted font-medium">Price / Kit:</span>
+                <span className="text-text-muted font-medium">{t("skc_price_per_kit")}</span>
                 <span className="font-black text-text-primary">₹{formattedPrices.ourPrice}</span>
               </div>
               {selectedOrderQty > 1 && (
                 <div className="flex justify-between items-center pb-1.5 border-b border-border">
-                  <span className="text-text-muted font-medium">Batch Total ({selectedOrderQty} kits):</span>
+                  <span className="text-text-muted font-medium">{t("skc_batch_total_qty", { qty: selectedOrderQty })}</span>
                   <span className="font-black text-primary">₹{formattedPrices.totalOrderValue}</span>
                 </div>
               )}
@@ -1040,9 +1072,9 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                 <div className="flex justify-between items-center text-success font-semibold">
                   <span className="flex items-center gap-1">
                     <FaTruck size={10} />
-                    Free Delivery:
+                    {t("skc_free_delivery_lbl")}
                   </span>
-                  <span className="font-bold">Saved ₹{((currentVariant.includedDeliveryCharge) * (Number(selectedOrderQty) || 1)).toLocaleString("en-IN")}</span>
+                  <span className="font-bold">{t("skc_saved_amount", { amount: ((currentVariant.includedDeliveryCharge) * (Number(selectedOrderQty) || 1)).toLocaleString("en-IN") })}</span>
                 </div>
               )}
             </div>
@@ -1055,18 +1087,18 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
         <div className="mb-6 bg-gradient-to-r from-primary/[0.02] via-emerald/[0.02] to-blue-50/10 rounded-2xl p-5 border border-primary/20 shadow-xs">
           <h3 className="text-base font-black text-text-primary mb-4 flex items-center gap-2">
             <FaShoppingCart className="text-primary dark:text-info text-sm" />
-            Cart Summary
+            {t("skc_cart_summary")}
           </h3>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Amounts */}
             <div className="space-y-2.5">
               <div className="flex justify-between items-center p-3 bg-surface border border-border rounded-xl text-xs">
-                <span className="text-text-muted font-semibold">Market Total:</span>
+                <span className="text-text-muted font-semibold">{t("skc_market_total")}</span>
                 <span className="font-black text-text-primary line-through">₹{formattedCalculations.totalMarketPrice}</span>
               </div>
               <div className="flex justify-between items-center p-3 bg-primary/[0.03] border border-primary/20 rounded-xl text-xs">
-                <span className="font-bold text-primary dark:text-info">Total:</span>
+                <span className="font-bold text-primary dark:text-info">{t("skc_total")}</span>
                 <span className="text-base font-black text-primary dark:text-info flex items-center">
                   <FaRupeeSign className="text-xs mr-0.5" />
                   {formattedCalculations.totalAmount}
@@ -1079,23 +1111,23 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
               <div className="bg-surface border border-border rounded-xl p-4 flex flex-col justify-between">
                 <div className="flex items-center gap-1.5 mb-3">
                   <FaPiggyBank className="text-emerald-500 text-sm" />
-                  <span className="font-bold text-emerald-500 text-xs uppercase tracking-wider">Total Savings</span>
+                  <span className="font-bold text-emerald-500 text-xs uppercase tracking-wider">{t("skc_total_savings")}</span>
                 </div>
 
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-text-muted font-medium">You Save:</span>
+                    <span className="text-text-muted font-medium">{t("skc_you_save")}</span>
                     <span className="font-black text-success">₹{formattedCalculations.savings}</span>
                   </div>
                   {currentVariant?.includedDeliveryCharge > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-text-muted font-medium">Free Delivery:</span>
+                      <span className="text-text-muted font-medium">{t("skc_free_delivery_lbl")}</span>
                       <span className="font-black text-blue-600">₹{(currentVariant.includedDeliveryCharge * cartCalculations.quantity).toLocaleString("en-IN")}</span>
                     </div>
                   )}
                   <div className="pt-2 mt-2 border-t border-border">
                     <div className="flex justify-between items-center">
-                      <span className="font-bold text-success">Total Saved:</span>
+                      <span className="font-bold text-success">{t("skc_total_saved")}</span>
                       <span className="font-black text-success text-sm">₹{formattedCalculations.totalSavings}</span>
                     </div>
                   </div>
@@ -1107,10 +1139,13 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           {/* Item Calculation */}
           <div className="mt-4 bg-surface/80 rounded-xl p-3 text-center border border-border text-xs">
             <p className="font-bold text-text-primary">
-              {cartCalculations.quantity} {cartCalculations.quantity === 1 ? 'item' : 'items'} in cart
+              {t("skc_in_cart_count", {
+                count: cartCalculations.quantity,
+                itemWord: cartCalculations.quantity === 1 ? t("skc_item_sing") : t("skc_item_plur"),
+              })}
             </p>
             <p className="text-text-muted font-semibold mt-1">
-              {cartCalculations.quantity} × ₹{formattedPrices.ourPrice} each
+              {t("skc_each_rate", { count: cartCalculations.quantity, price: formattedPrices.ourPrice })}
             </p>
           </div>
         </div>
@@ -1124,11 +1159,11 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-text-secondary uppercase tracking-wider">
-                  Available Order Quantity (Kits)
+                  {t("skc_avail_qty_heading")}
                 </span>
                 {cartItem && (
                   <span className="text-[11px] font-bold text-primary bg-primary/10 px-2.5 py-0.5 rounded-full border border-primary/20">
-                    Selected: {cartItem.qty} Kits
+                    {t("skc_selected_qty", { qty: cartItem.qty })}
                   </span>
                 )}
               </div>
@@ -1144,7 +1179,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                       : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
-                    Loose Orders ({looseOrderQuantities[0] || 5}-{looseOrderQuantities[looseOrderQuantities.length - 1] || 25} Kits)
+                    {t("skc_loose_tab", { min: looseOrderQuantities[0] || 5, max: looseOrderQuantities[looseOrderQuantities.length - 1] || 25 })}
                   </button>
                   <button
                     type="button"
@@ -1154,12 +1189,12 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                       : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
-                    Bulk PO Orders ({poOrderQuantities[0] || 100}+ Kits)
+                    {t("skc_po_tab", { min: poOrderQuantities[0] || 100 })}
                   </button>
                 </div>
               )}
 
-              {!cartItem ? (
+              {!isSameModeInCart ? (
                 <>
                   <div className="flex flex-wrap gap-2">
                     {currentCategoryQuantities.map((qty) => (
@@ -1173,7 +1208,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                             : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                           }`}
                       >
-                        {qty} Kits
+                        {t("skc_qty_kits_btn", { qty })}
                       </button>
                     ))}
                   </div>
@@ -1185,7 +1220,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                     className="w-full rounded-xl py-3 font-black bg-gradient-to-r from-primary to-primary-end shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98 mt-2"
                     leftIcon={<FaShoppingCart />}
                   >
-                    Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart • ₹{formattedPrices.totalOrderValue}
+                    {t("skc_add_kits_cart", { qty: selectedOrderQty || currentCategoryQuantities[0] || 1, amount: formattedPrices.totalOrderValue })}
                   </Button>
                 </>
               ) : (
@@ -1196,11 +1231,17 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                         key={qty}
                         type="button"
                         onClick={() => {
+                          const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+                          if (conflictMsg) {
+                            dispatch(setAlert({ type: "error", message: conflictMsg }));
+                            return;
+                          }
                           dispatch(addToCart({
                             id: kit.id,
                             variantIndex: selectedVariant,
                             qty,
                             replace: true,
+                            order_type: desiredOrderType,
                             price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
                           }));
                           setSelectedOrderQty(qty);
@@ -1211,7 +1252,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                             : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                           }`}
                       >
-                        {qty} Kits
+                        {t("skc_qty_kits_btn", { qty })}
                       </button>
                     ))}
                   </div>
@@ -1222,29 +1263,14 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                     size="md"
                     className="w-full rounded-xl py-2.5 font-bold text-rose-600 border-rose-200 hover:bg-rose-50 transition-colors"
                   >
-                    Remove from Cart
+                    {t("skc_remove_cart")}
                   </Button>
                 </div>
-              )}
-              {activeTierType === "po" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isAuthenticated) {
-                      dispatch(setShowAuthDialog(true));
-                      return;
-                    }
-                    setPoQuoteModalOpen(true);
-                  }}
-                  className="w-full mt-2 py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                >
-                  Request Bulk PO Quote (3-Month Price Lock)
-                </button>
               )}
             </div>
           ) : !currentVariant?.inStock ? (
             <Button variant="danger" size="lg" disabled className="cursor-not-allowed w-full rounded-xl py-3 font-bold">
-              Out of Stock
+              {t("skc_cmp_out_stock")}
             </Button>
           ) : !cartItem ? (
             <Button
@@ -1254,55 +1280,45 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
               className="w-full rounded-xl py-3 font-black bg-gradient-to-r from-primary to-primary-end shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98"
               leftIcon={<FaShoppingCart />}
             >
-              Add to Cart
+              {t("skc_add_to_cart")}
             </Button>
           ) : (
-            <div className="flex justify-between items-center bg-gradient-to-r from-primary to-primary-end rounded-xl py-1 px-1.5 shadow-md">
-              <IconButton
-                onClick={handleDecreaseQty}
-                variant="ghost"
-                size="sm"
-                className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs"
-              >
-                <FaMinus className="text-[10px]" />
-              </IconButton>
-              <span className="text-sm font-black text-white px-2">
-                {cartItem.qty} {cartItem.qty === 1 ? 'Kit' : 'Kits'} in Cart
-              </span>
+            <div className="space-y-2">
+              <div className="flex justify-between items-center bg-gradient-to-r from-primary to-primary-end rounded-xl py-1 px-1.5 shadow-md">
+                <IconButton
+                  onClick={handleDecreaseQty}
+                  variant="ghost"
+                  size="sm"
+                  className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs"
+                >
+                  <FaMinus className="text-[10px]" />
+                </IconButton>
+                <span className="text-sm font-black text-white px-2">
+                  {t("skc_qty_in_cart", {
+                    qty: cartItem.qty,
+                    unit: cartItem.qty === 1 ? t("skc_unit_kit") : t("skc_unit_kits"),
+                  })}
+                </span>
 
-              <IconButton
-                onClick={handleIncreaseQty}
-                variant="ghost"
-                size="sm"
-                className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={isMaxStockReached}
+                <IconButton
+                  onClick={handleIncreaseQty}
+                  variant="ghost"
+                  size="sm"
+                  className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={isMaxStockReached}
+                >
+                  <FaPlus className="text-[10px]" />
+                </IconButton>
+              </div>
+              <Button
+                onClick={() => dispatch(removeFromCart(cartItemId))}
+                variant="outline"
+                size="md"
+                className="w-full rounded-xl py-2 font-bold text-rose-600 border-rose-200 hover:bg-rose-50 transition-colors"
               >
-                <FaPlus className="text-[10px]" />
-              </IconButton>
+                {t("skc_remove_cart")}
+              </Button>
             </div>
-          )}
-
-          {canShowTrialButton && (
-            <button
-              type="button"
-              onClick={() => setTrialModalOpen(true)}
-              className="w-full mt-3 py-3 px-4 rounded-xl text-sm font-black bg-gradient-to-r from-amber-500/10 via-amber-500/15 to-amber-500/10 hover:from-amber-500/20 hover:to-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center justify-center gap-2 shadow-xs transition-all duration-200 cursor-pointer group/trial hover:scale-[1.01]"
-            >
-              <FaTruck className="text-amber-600 dark:text-amber-400 group-hover/trial:animate-pulse" />
-              <span>Order Trial Kit ({trialKitQty} Kits)</span>
-            </button>
-          )}
-
-          {canShowOutOfStockTrial && (
-            <button
-              type="button"
-              disabled
-              className="w-full mt-3 py-3 px-4 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800/80 text-text-muted border border-border cursor-not-allowed flex items-center justify-center gap-2 opacity-75"
-              title="Trial kit is currently out of stock in warehouse buffer. Please contact your BDE."
-            >
-              <FaBan className="text-amber-500 text-sm" />
-              <span>Out of Stock (Trial Kit)</span>
-            </button>
           )}
 
           {canShowOrderedBadge && (
@@ -1310,14 +1326,14 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
               type="button"
               onClick={() => navigate("/track-status?tab=direct")}
               className="w-full mt-3 py-3 px-4 rounded-xl text-sm font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center justify-between shadow-xs transition-all duration-200 cursor-pointer group/trialstatus"
-              title="You have ordered a trial kit for this configuration under your GST number. Click to track shipment and delivery status."
+              title={t("skc_trial_ordered_title")}
             >
               <span className="flex items-center gap-2">
                 <FaCheckCircle className="text-emerald-600 dark:text-emerald-400" />
-                <span>Trial Kit Ordered ({purchasedTrialCount}/{trialLimit})</span>
+                <span>{t("skc_trial_ordered", { count: purchasedTrialCount, limit: trialLimit })}</span>
               </span>
               <span className="text-xs font-extrabold underline group-hover/trialstatus:translate-x-0.5 transition-transform">
-                Track Status &rarr;
+                {t("skc_track_status")}
               </span>
             </button>
           )}
@@ -1328,7 +1344,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       <div>
         <h3 className="text-lg font-bold text-text-primary mb-3 flex items-center gap-2">
           <FaCogs className="text-primary text-sm" />
-          Components
+          {t("skc_components_heading")}
         </h3>
 
         <div
@@ -1350,11 +1366,11 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   <span className="p-1.5 rounded-lg bg-surface-hover">{section.icon}</span>
                   {section.title}
                 </div>
-                {section.title === "BOS Kit" && section.data?.components && (
+                {section.isBos && section.data?.components && (
                   <button
                     onClick={() => setShowBosPopup(true)}
                     className="text-primary dark:text-info hover:text-primary-dark dark:hover:text-info/80 transition-colors p-1 rounded-full hover:bg-surface-hover"
-                    title="View Components Details"
+                    title={t("skc_view_comp_details")}
                   >
                     <FaInfoCircle size={16} />
                   </button>
@@ -1413,9 +1429,9 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                 })}
               </div>
 
-              {section.title === "BOS Kit" && section.data?.components && (
+              {section.isBos && section.data?.components && (
                 <div className="mt-3 pt-2 border-t border-border">
-                  <p className="text-xs font-semibold text-text-primary mb-2">BOS Components:</p>
+                  <p className="text-xs font-semibold text-text-primary mb-2">{t("skc_bos_components")}</p>
                   <ul className="space-y-1">
                     {section.data.components.map((comp, i) => (
                       <li
@@ -1439,7 +1455,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
               {section.data?.datasheet ? (
                 <div className="mt-3 pt-2.5 border-t border-border flex items-center justify-between">
                   <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                    <FaFilePdf className="text-red-500" /> Datasheet Attached
+                    <FaFilePdf className="text-red-500" /> {t("skc_datasheet_attached")}
                   </span>
                   <a
                     href={section.data.datasheet}
@@ -1447,20 +1463,20 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 text-xs font-bold rounded-lg border border-red-500/20 transition-all cursor-pointer"
                   >
-                    <FaFilePdf size={11} /> Download PDF
+                    <FaFilePdf size={11} /> {t("skc_download_pdf")}
                   </a>
                 </div>
               ) : (
                 <div className="mt-3 pt-2.5 border-t border-border flex items-center justify-between">
                   <span className="text-[10px] text-text-muted flex items-center gap-1 font-medium">
-                    <FaFilePdf className="text-text-muted" /> Datasheet
+                    <FaFilePdf className="text-text-muted" /> {t("skc_datasheet_lbl")}
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowDatasheetModal(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-1 bg-surface-hover hover:bg-surface-hover/80 text-text-primary text-xs font-bold rounded-lg border border-border transition-all cursor-pointer"
                   >
-                    <FaFilePdf size={11} className="text-red-500" /> View Datasheet
+                    <FaFilePdf size={11} className="text-red-500" /> {t("skc_view_datasheet_btn")}
                   </button>
                 </div>
               )}
@@ -1479,7 +1495,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           setShowBosPopup(false);
           setSelectedBosComp(null);
         }}
-        title={selectedBosComp ? "Component Product Details" : "BOS Kit Included Components"}
+        title={selectedBosComp ? t("skc_comp_details_title") : t("skc_bos_included_title")}
         size="md"
       >
         {selectedBosComp ? (
@@ -1489,7 +1505,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
               onClick={() => setSelectedBosComp(null)}
               className="flex items-center gap-1 text-xs text-primary dark:text-info font-semibold hover:underline mb-2"
             >
-              &larr; Back to Components List
+              {t("skc_back_to_list")}
             </button>
 
             {/* Product Type Card */}
@@ -1503,7 +1519,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                 </div>
                 <div className="flex-1 min-w-0">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-primary dark:text-info bg-primary/10 px-2 py-0.5 rounded-full inline-block">
-                    BOS Component
+                    {t("skc_bos_comp_badge")}
                   </span>
                   <h3 className="font-bold text-text-primary text-base mt-1 line-clamp-2">
                     {selectedBosComp.name}
@@ -1515,7 +1531,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                       </span>
                     )}
                     <span className="text-[10px] bg-success/10 text-success font-semibold px-2 py-0.5 rounded-md font-medium">
-                      Quantity: {selectedBosComp.quantity}
+                      {t("skc_qty_val", { qty: selectedBosComp.quantity })}
                     </span>
                   </div>
                 </div>
@@ -1523,12 +1539,12 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
 
               <div>
                 <h4 className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
-                  Technical Attributes
+                  {t("skc_tech_attrs")}
                 </h4>
                 {selectedBosComp.attributes && selectedBosComp.attributes.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {selectedBosComp.attributes.map((attr, attrIdx) => {
-                      const attrName = attr.name || attr.attribute_name || "Attribute";
+                      const attrName = attr.name || attr.attribute_name || t("skc_attr_fallback");
                       const attrVal = attr.value ?? attr.option_value ?? attr.value_text ?? attr.value_number ?? "";
                       if (!attrVal) return null;
                       return (
@@ -1541,7 +1557,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   </div>
                 ) : (
                   <div className="text-xs text-text-secondary bg-surface-hover rounded-xl p-4 text-center border border-dashed border-border">
-                    No technical attributes configured for this component.
+                    {t("skc_no_tech_attrs")}
                   </div>
                 )}
               </div>
@@ -1566,7 +1582,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   )}
                 </div>
                 <div className="text-right">
-                  <span className="text-xs text-text-secondary block">Qty</span>
+                  <span className="text-xs text-text-secondary block">{t("skc_qty_short")}</span>
                   <span className="font-bold text-primary dark:text-info text-sm">x{comp.quantity}</span>
                 </div>
               </div>
@@ -1578,10 +1594,18 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       {hasTrialKit && (
         <TrialKitOrderModal
           isOpen={trialModalOpen}
-          onClose={() => setTrialModalOpen(false)}
+          onClose={() => {
+            setTrialModalOpen(false);
+            setLinkedPoQuoteRequestId(null);
+          }}
           kit={kit}
           currentVariant={currentVariant}
           selectedVariantIndex={selectedVariant}
+          trialSourceOrderType={trialSourceOrderType}
+          initialSelectedQty={selectedOrderQty || currentCategoryQuantities[0] || null}
+          trialKitForPo={trialKitForPo}
+          trialKitForLoose={trialKitForLoose}
+          linkedPoQuoteRequestId={linkedPoQuoteRequestId}
         />
       )}
 
@@ -1597,38 +1621,162 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
         onClose={() => setPoQuoteModalOpen(false)}
         kit={kit}
         initialQuantity={selectedOrderQty || currentCategoryQuantities[0] || 100}
+        trialKitInfo={{
+          enabledForPo: hasTrialKit && trialKitForPo,
+          canOrder: canShowTrialForPo,
+          outOfStock: canShowOutOfStockTrial,
+          alreadyOrdered: canShowOrderedBadge,
+          trialKitQty,
+          purchasedCount: purchasedTrialCount,
+          trialLimit,
+        }}
+        onOrderTrialKit={({ linkedPoQuoteRequestId: reqId } = {}) => {
+          setLinkedPoQuoteRequestId(reqId || null);
+          setTrialSourceOrderType("po_order");
+          setPoQuoteModalOpen(false);
+          setTrialModalOpen(true);
+        }}
       />
       {showPoCartPrompt && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
-            <h3 className="text-base font-black text-slate-900 dark:text-white">
-              Want a 3-Month Fixed-Price Bulk PO Quote?
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              You selected the Bulk PO tier. You can request a custom locked-price PO quotation from our team, or continue adding these kits directly to your cart.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowPoCartPrompt(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  {t("skc_po_prompt_title", { qty: selectedOrderQty || currentCategoryQuantities[0] || 100 })}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  {t("skc_po_prompt_sub")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPoCartPrompt(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer px-1"
+                aria-label={t("skc_close_popup")}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {/* Option 1: 3-Month Bulk PO Quote (Trial Kit nested inside!) */}
               <button
                 type="button"
                 onClick={() => {
-                  localStorage.setItem("solarkits_po_cart_prompt_seen", "1");
                   setShowPoCartPrompt(false);
                   setPoQuoteModalOpen(true);
                 }}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                className="w-full text-left p-4 rounded-xl bg-amber-50 hover:bg-amber-100/80 dark:bg-amber-950/30 border-2 border-amber-400 transition cursor-pointer"
               >
-                Request Bulk PO Quote
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-black text-amber-900 dark:text-amber-200">
+                    {t("skc_req_bulk_po_quote")}
+                  </span>
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-white">
+                    {t("skc_recommended")}
+                  </span>
+                </div>
+                <p className="text-xs text-amber-800 dark:text-amber-300 mt-1 font-medium">
+                  {t("skc_po_quote_desc")}
+                  {hasTrialKit && trialKitForPo ? t("skc_po_trial_inside", { unit: trialUnitLabel }) : ""}
+                </p>
+              </button>
+
+              {/* Option 2: Direct One-Time Cart Order */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPoCartPrompt(false);
+                  proceedAddToCart();
+                }}
+                className="w-full text-left p-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white border-2 border-slate-900 transition cursor-pointer"
+              >
+                <div className="text-sm font-black">
+                  {t("skc_direct_cart_order", { qty: selectedOrderQty || currentCategoryQuantities[0] || 100 })}
+                </div>
+                <p className="text-xs text-slate-300 mt-1 font-medium">
+                  {t("skc_direct_cart_desc")}
+                </p>
+              </button>
+            </div>
+
+            {canShowOrderedBadge && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPoCartPrompt(false);
+                  navigate("/track-status?tab=direct");
+                }}
+                className="w-full p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  <FaCheckCircle />
+                  <span>{t("skc_trial_already_ordered", { count: purchasedTrialCount, limit: trialLimit })}</span>
+                </span>
+                <span className="underline">{t("skc_track_status")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {showLooseCartPrompt && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowLooseCartPrompt(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  {t("skc_loose_prompt_title", { qty: selectedOrderQty || currentCategoryQuantities[0] || 1 })}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  {t("skc_loose_prompt_desc_pre", { unit: trialUnitLabel })}<strong>{t("skc_for_loose_order")}</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLooseCartPrompt(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer px-1"
+                aria-label={t("skc_close_popup")}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkedPoQuoteRequestId(null);
+                  setTrialSourceOrderType("loose_order");
+                  setShowLooseCartPrompt(false);
+                  setTrialModalOpen(true);
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer shadow-xs transition"
+              >
+                <FaTruck />
+                <span>{t("skc_order_trial_loose", { unit: trialUnitLabel })}</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  localStorage.setItem("solarkits_po_cart_prompt_seen", "1");
-                  setShowPoCartPrompt(false);
+                  setShowLooseCartPrompt(false);
                   proceedAddToCart();
                 }}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer shadow-xs transition"
               >
-                Continue & Add to Cart
+                {t("skc_continue_add_cart", { qty: selectedOrderQty || currentCategoryQuantities[0] || 1 })}
               </button>
             </div>
           </div>

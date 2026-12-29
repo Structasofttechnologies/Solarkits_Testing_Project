@@ -408,7 +408,10 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
 
     useEffect(() => {
         fetchNotifications();
-        const interval = setInterval(fetchNotifications, 60000);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') fetchNotifications();
+        };
+        document.addEventListener('visibilitychange', onVisible);
 
         // Real-time SSE listener for instant 2nd payment & new order notifications
         let es = null;
@@ -458,7 +461,7 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         } catch (_) {}
 
         return () => {
-            clearInterval(interval);
+            document.removeEventListener('visibilitychange', onVisible);
             if (notifAbortRef.current) notifAbortRef.current.abort();
             if (es) es.close();
             if (liveToastTimerRef.current) clearTimeout(liveToastTimerRef.current);

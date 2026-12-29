@@ -213,11 +213,18 @@ function normalizeCleanDistrict(rawDistrict) {
 
   const officialStateIdByName = new Map();
   const duplicateStates = [];
+  const renameStates = [];
 
-  for (const s of gl1Active) {
+  // Sort exact official matches first so canonical docs always win over variants
+  const sortedGl1 = [...gl1Active].sort((a, b) => (OFFICIAL_SET.has(b.name) ? 1 : 0) - (OFFICIAL_SET.has(a.name) ? 1 : 0));
+
+  for (const s of sortedGl1) {
     const resolved = resolveCleanState(s.name, new Map()).state;
-    if (OFFICIAL_SET.has(s.name)) {
-      officialStateIdByName.set(s.name, s._id);
+    if (resolved && !officialStateIdByName.has(resolved)) {
+      officialStateIdByName.set(resolved, s._id);
+      if (s.name !== resolved) {
+        renameStates.push({ doc: s, targetName: resolved });
+      }
     } else if (resolved) {
       duplicateStates.push({ doc: s, targetName: resolved });
     } else {
@@ -226,7 +233,14 @@ function normalizeCleanDistrict(rawDistrict) {
   }
 
   console.log(`=== 1. geolocation_level_1 ===`);
-  console.log(`Active states: ${gl1Active.length}, Official matched: ${officialStateIdByName.size}, Extra/Duplicate: ${duplicateStates.length}`);
+  console.log(`Active states: ${gl1Active.length}, Official matched: ${officialStateIdByName.size}, Rename: ${renameStates.length}, Extra/Duplicate: ${duplicateStates.length}`);
+
+  for (const item of renameStates) {
+    console.log(`  - Rename state "${item.doc.name}" -> "${item.targetName}" (${item.doc._id})`);
+    if (APPLY) {
+      await gl1Col.updateOne({ _id: item.doc._id }, { $set: { name: item.targetName } });
+    }
+  }
 
   for (const item of duplicateStates) {
     const targetId = item.targetName ? officialStateIdByName.get(item.targetName) : null;

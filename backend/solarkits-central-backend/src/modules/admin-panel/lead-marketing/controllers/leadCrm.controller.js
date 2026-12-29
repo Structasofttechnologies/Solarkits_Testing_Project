@@ -45,10 +45,97 @@ const {
   reserveLeadCodeSequence
 } = require('../services/leadGeoResolver.service');
 const { syncLiveConversions } = require('../services/leadAttribution.service');
-const { listAllGroups, resolveGroupAssignments } = require('../../marketing/services/groupCatalog.service');
-const { fetchUnifiedPlatformEpcs } = require('../services/epcUnifiedCatalog.service');
+const { listAllGroups, createGroupAssignmentResolver } = require('../../marketing/services/groupCatalog.service');
+const { fetchUnifiedPlatformEpcs, getMultiStateEpcGroupSummary } = require('../services/epcUnifiedCatalog.service');
 
 const VALID_PRIMARY_SEGMENTS = ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'];
+
+const escapeRegex = (val) => String(val || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Build canonical group bucket keys for same-group duplicate checks.
+ * Prefixing avoids ID/name collisions; ungrouped leads are scoped by primary_segment_key.
+ */
+const buildLeadGroupKeys = ({ groupIds = [], groupNames = [], primarySegmentKey = '' } = {}) => {
+  const keys = [];
+  const labelByKey = new Map();
+  const ids = Array.isArray(groupIds) ? groupIds : [];
+  const names = Array.isArray(groupNames) ? groupNames : [];
+  ids.forEach((id, idx) => {
+    const s = String(id || '').trim();
+    if (!s) return;
+    const key = `id:${s}`;
+    keys.push(key);
+    if (!labelByKey.has(key)) labelByKey.set(key, String(names[idx] || s).trim());
+  });
+  names.forEach((nm) => {
+    const clean = String(nm || '').trim();
+    if (!clean) return;
+    const key = `name:${clean.toLowerCase()}`;
+    keys.push(key);
+    labelByKey.set(key, clean);
+  });
+  const uniqueKeys = Array.from(new Set(keys));
+  if (uniqueKeys.length === 0) {
+    const fallbackKey = `ungrouped:${String(primarySegmentKey || 'default').trim()}`;
+    labelByKey.set(fallbackKey, `Ungrouped (${primarySegmentKey || 'default'})`);
+    return { keys: [fallbackKey], labelByKey };
+  }
+  return { keys: uniqueKeys, labelByKey };
+};
+
+const registerLeadInGroupBuckets = (bucketMap, groupKeys, email, phone10, meta = null) => {
+  if (!email && !phone10) return;
+  for (const gk of groupKeys) {
+    if (!bucketMap.has(gk)) {
+      bucketMap.set(gk, { emails: new Map(), phones: new Map() });
+    }
+    const bucket = bucketMap.get(gk);
+    if (email && !bucket.emails.has(email)) bucket.emails.set(email, meta);
+    if (phone10 && !bucket.phones.has(phone10)) bucket.phones.set(phone10, meta);
+  }
+};
+
+const findGroupBucketConflict = (bucketMap, groupKeys, labelByKey, email, phone10) => {
+  for (const gk of groupKeys) {
+    const bucket = bucketMap.get(gk);
+    if (!bucket) continue;
+    const groupLabel = labelByKey?.get(gk) || gk.replace(/^(id|name|ungrouped):/, '');
+    if (email && bucket.emails.has(email)) {
+      return { matched_on: 'email', group_key: gk, group_label: groupLabel, existing: bucket.emails.get(email) };
+    }
+    if (phone10 && bucket.phones.has(phone10)) {
+      return { matched_on: 'mobile', group_key: gk, group_label: groupLabel, existing: bucket.phones.get(phone10) };
+    }
+  }
+  return null;
+};
+
+const buildSameGroupMongoMatch = ({ groupIds = [], groupNames = [], primarySegmentKey = '' } = {}) => {
+  const validOids = (Array.isArray(groupIds) ? groupIds : [])
+    .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+    .map((id) => new mongoose.Types.ObjectId(String(id)));
+  const cleanNames = (Array.isArray(groupNames) ? groupNames : [])
+    .map((n) => String(n || '').trim())
+    .filter(Boolean);
+  const groupOr = [];
+  if (validOids.length > 0) groupOr.push({ group_ids: { $in: validOids } });
+  if (cleanNames.length > 0) {
+    groupOr.push({
+      group_names: { $in: cleanNames.map((n) => new RegExp(`^${escapeRegex(n)}$`, 'i')) }
+    });
+  }
+  if (groupOr.length === 0) {
+    return {
+      primary_segment_key: primarySegmentKey,
+      $and: [
+        { $or: [{ group_ids: { $exists: false } }, { group_ids: { $size: 0 } }] },
+        { $or: [{ group_names: { $exists: false } }, { group_names: { $size: 0 } }] }
+      ]
+    };
+  }
+  return { $or: groupOr };
+};
 
 const logAudit = async (req, { action, entity_type, entity_id = null, summary = '', metadata = {} }) => {
   try {
@@ -109,6 +196,13 @@ const syncLeadSubgroupMappings = async (leadDoc, subgroupIds = [], actorName = '
  */
 const getLeadMarketingMeta = async (req, res) => {
   try {
+    const isLmScope = req.query.scope === 'lead_marketing';
+    const lmScopeMatch = isLmScope
+      ? {
+          source_panel: { $ne: 'epc_marketing' },
+          lead_source: { $nin: ['epc_signup', 'store_signup', 'admin_panel', 'admin_epc', 'website_epc', 'epc_sales', 'epc_upload', 'epc_marketing'] }
+        }
+      : {};
     const [
       primarySegments,
       subgroups,
@@ -137,7 +231,9 @@ const getLeadMarketingMeta = async (req, res) => {
       LeadMaster.distinct('group_names', {
         deleted_at: null,
         is_archived: { $ne: true },
+        ...lmScopeMatch,
         $or: [
+          ...(isLmScope ? [{ source_panel: 'lead_marketing' }] : []),
           { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
           { 'import_batch_ids.0': { $exists: true } }
         ]
@@ -145,6 +241,7 @@ const getLeadMarketingMeta = async (req, res) => {
       LeadMaster.distinct('epc_type', {
         deleted_at: null,
         is_archived: { $ne: true },
+        ...lmScopeMatch,
         epc_type: { $nin: [null, ''] }
       }).catch(() => []),
       LeadMarketingSettings.findOne({ key: 'global' }).lean(),
@@ -158,11 +255,18 @@ const getLeadMarketingMeta = async (req, res) => {
       WarehouseComboKit ? WarehouseComboKit.find({ deleted_at: null, is_active: true }).select('name capacity mrp selling_price wholesale_price warehouse_id state_id description image').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
       CoreWarehouseComboKit ? CoreWarehouseComboKit.find({ deleted_at: null, is_active: true }).select('name capacity mrp selling_price wholesale_price warehouse_id state_id description image').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
       GovtTenderKit ? GovtTenderKit.find({ deleted_at: null, is_active: true }).select('name tender_name scheme_name capacity state_name state_id price description').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
-      OfferMaster ? OfferMaster.find({ deleted_at: null, is_active: true, $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }] }).select('offer_name coupon_code discount_type discount_value end_date is_active').sort({ created_at: -1 }).lean().catch(() => []) : [],
+      OfferMaster ? OfferMaster.find({
+        deleted_at: null,
+        is_active: true,
+        status: { $ne: 'disabled' },
+        is_campaign_only: true,
+        source_panel: 'lead_marketing',
+        $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }]
+      }).select('offer_name coupon_code discount_type discount_value end_date is_active status source_panel is_campaign_only').sort({ created_at: -1 }).lean().catch(() => []) : [],
       CompanyWarehouse ? CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } }).select('warehouse_name warehouse_code level_1 address').sort({ warehouse_name: 1 }).lean().catch(() => []) : [],
       WebsiteFormMapping ? WebsiteFormMapping.find({}).select('form_name form_code target_url').lean().catch(() => []) : [],
       LeadMaster.aggregate([
-        { $match: { deleted_at: null, is_archived: { $ne: true } } },
+        { $match: { deleted_at: null, is_archived: { $ne: true }, ...lmScopeMatch } },
         {
           $project: {
             state_name: 1,
@@ -349,14 +453,16 @@ const buildLeadFilterQuery = (params = {}) => {
   if (params.scope === 'lead_marketing') {
     q.$and = [
       ...(q.$and || []),
+      { source_panel: { $ne: 'epc_marketing' } },
       {
         $or: [
+          { source_panel: 'lead_marketing' },
           { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
           { 'import_batch_ids.0': { $exists: true } }
         ]
       },
       {
-        lead_source: { $nin: ['epc_signup', 'store_signup', 'admin_panel', 'admin_epc', 'website_epc', 'epc_sales'] }
+        lead_source: { $nin: ['epc_signup', 'store_signup', 'admin_panel', 'admin_epc', 'website_epc', 'epc_sales', 'epc_upload', 'epc_marketing'] }
       }
     ];
   }
@@ -390,6 +496,12 @@ const listLeads = async (req, res) => {
         allEpcs = await fetchUnifiedPlatformEpcs(req.query);
         epcListCache.set(cacheKey, allEpcs);
       }
+      const multiStateKey = 'epc_mkt_multi_state_summary';
+      let multiStateGroup = req.query.refresh === 'true' ? null : epcListCache.get(multiStateKey);
+      if (!multiStateGroup) {
+        multiStateGroup = await getMultiStateEpcGroupSummary();
+        epcListCache.set(multiStateKey, multiStateGroup);
+      }
       const total = allEpcs.length;
       const paged = allEpcs.slice((page - 1) * limit, page * limit);
       return res.json({
@@ -397,7 +509,8 @@ const listLeads = async (req, res) => {
         data: {
           leads: paged,
           pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
-          segment_summary: []
+          segment_summary: [],
+          multi_state_group: multiStateGroup
         }
       });
     }
@@ -459,20 +572,97 @@ const createLead = async (req, res) => {
 
     const leadIdInput = body.lead_id ? String(body.lead_id).trim() : null;
 
-    // Duplicate check across email / mobile / GST / lead_id (never allow duplicate leads)
-    const dupOr = [];
-    if (email) dupOr.push({ email });
-    if (mobileNormalized && mobileNormalized.length >= 8) dupOr.push({ mobile_normalized: mobileNormalized });
-    if (gstNumber && gstNumber.length >= 10) dupOr.push({ gst_number: gstNumber });
-    if (leadIdInput) dupOr.push({ lead_id: leadIdInput });
-
-    if (dupOr.length > 0) {
-      const existing = await LeadMaster.findOne({ deleted_at: null, $or: dupOr }).lean();
-      if (existing) {
+    // 1. Keep lead_id globally unique
+    if (leadIdInput) {
+      const existingById = await LeadMaster.findOne({ deleted_at: null, lead_id: leadIdInput }).lean();
+      if (existingById) {
         return res.status(409).json({
           success: false,
-          message: `Duplicate lead detected (${existing.lead_id} - ${existing.company_name}). Email, mobile number, GST, or Lead ID already exists.`,
-          duplicate: existing
+          message: `Duplicate Lead ID detected (${existingById.lead_id} - ${existingById.company_name}).`,
+          duplicate: existingById
+        });
+      }
+    }
+
+    // 2. Resolve target groups & enforce SINGLE DB document per email/mobile in lm_marketing_leads:
+    //    - Existing candidate + NEW group(s) -> merge new group(s) into the existing doc (no duplicate DB doc).
+    //    - Existing candidate + SAME group(s) -> block with 409.
+    const resolveGroups = await createGroupAssignmentResolver();
+    const rowGroupText = String(body.group || body.group_name || body.kit_group || body.groups || '').trim();
+    const rawGroupIds = Array.isArray(body.group_ids) ? body.group_ids : (body.group_id ? [body.group_id] : []);
+    const rawGroupNames = Array.isArray(body.group_names) ? body.group_names : (body.group_name ? [body.group_name] : []);
+    const groupMeta = await resolveGroups({
+      defaultGroupIds: rawGroupIds,
+      defaultGroupNames: rawGroupNames,
+      rowGroupText
+    });
+
+    const dupOr = [];
+    if (email) dupOr.push({ email });
+    if (mobileNormalized && mobileNormalized.length >= 10) dupOr.push({ mobile_normalized: mobileNormalized });
+    if (dupOr.length > 0) {
+      const existingGlobal = await LeadMaster.findOne({
+        deleted_at: null,
+        $or: dupOr
+      });
+      if (existingGlobal) {
+        const existingIdSet = new Set((existingGlobal.group_ids || []).map((id) => String(id)));
+        const existingNameSet = new Set((existingGlobal.group_names || []).map((n) => String(n || '').trim().toLowerCase()));
+        const newIds = (groupMeta.group_ids || []).filter((id) => !existingIdSet.has(String(id)));
+        const newNames = (groupMeta.group_names || []).filter((n) => !existingNameSet.has(String(n || '').trim().toLowerCase()));
+
+        if (newIds.length === 0 && newNames.length === 0) {
+          const matchedOn = email && existingGlobal.email === email ? 'Email' : 'Mobile number';
+          const grpLabel = groupMeta.group_names.length > 0 ? groupMeta.group_names.join(', ') : body.primary_segment_key;
+          return res.status(409).json({
+            success: false,
+            message: `${matchedOn} already exists in group "${grpLabel}" (${existingGlobal.lead_id} - ${existingGlobal.company_name}). Each group can have only one lead per email/mobile.`,
+            duplicate: existingGlobal
+          });
+        }
+
+        const actorName = req.user?.name || 'Admin';
+        const addToSet = {};
+        if (newIds.length > 0) addToSet.group_ids = { $each: newIds };
+        if (newNames.length > 0) addToSet.group_names = { $each: newNames };
+        const setBlank = {};
+        if (!existingGlobal.email && email) setBlank.email = email;
+        if (!existingGlobal.mobile_normalized && mobileNormalized) {
+          setBlank.mobile_normalized = mobileNormalized;
+          setBlank.mobile_number = String(body.mobile_number || '').trim();
+        }
+        if (!existingGlobal.contact_person && body.contact_person) setBlank.contact_person = String(body.contact_person).trim();
+        if (!existingGlobal.gst_number && gstNumber) setBlank.gst_number = gstNumber;
+        if (!existingGlobal.kit_capacity_kw && groupMeta.kit_capacity_kw) setBlank.kit_capacity_kw = groupMeta.kit_capacity_kw;
+
+        const updateOps = {
+          $addToSet: addToSet,
+          $push: {
+            source_histories: {
+              source: String(body.lead_source || 'manual').trim(),
+              primary_segment_key: body.primary_segment_key,
+              subgroup_names: newNames,
+              recorded_at: new Date()
+            }
+          }
+        };
+        if (Object.keys(setBlank).length > 0) updateOps.$set = setBlank;
+
+        const mergedLead = await LeadMaster.findByIdAndUpdate(existingGlobal._id, updateOps, { new: true });
+        if (Array.isArray(body.subgroup_ids) && body.subgroup_ids.length > 0) {
+          await syncLeadSubgroupMappings(mergedLead, Array.from(new Set([...(mergedLead.subgroup_ids || []).map(String), ...body.subgroup_ids.map(String)])), actorName);
+        }
+        await logAudit(req, {
+          action: 'MERGE_LEAD_GROUP',
+          entity_type: 'lm_marketing_leads',
+          entity_id: mergedLead.lead_id,
+          summary: `Merged existing lead ${mergedLead.lead_id} into group(s): ${newNames.join(', ') || newIds.join(', ')}`
+        });
+        return res.status(200).json({
+          success: true,
+          merged: true,
+          message: `Existing lead ${mergedLead.lead_id} updated with new group(s): ${newNames.join(', ') || 'assigned'}. No duplicate DB record created.`,
+          data: mergedLead
         });
       }
     }
@@ -506,7 +696,11 @@ const createLead = async (req, res) => {
       ...resolved,
       pincode: body.pincode ? String(body.pincode).trim() : null,
       primary_segment_key: body.primary_segment_key,
+      group_ids: groupMeta.group_ids,
+      group_names: groupMeta.group_names,
+      kit_capacity_kw: groupMeta.kit_capacity_kw,
       lead_source: String(body.lead_source || 'manual').trim(),
+      source_panel: ['epc_marketing', 'lead_marketing'].includes(body.source_panel) ? body.source_panel : 'lead_marketing',
       source_histories: [
         {
           source: String(body.lead_source || 'manual').trim(),
@@ -609,6 +803,8 @@ const updateLead = async (req, res) => {
     const prevStatus = lead.lead_status;
     const prevBdeId = lead.assigned_bde_id ? String(lead.assigned_bde_id) : null;
     const prevSeg = lead.primary_segment_key;
+    const prevEmail = normalizeEmail(lead.email);
+    const prevMobile = lead.mobile_normalized || normalizePhone10(lead.mobile_number);
 
     if (body.company_name) lead.company_name = String(body.company_name).trim();
     if (body.contact_person !== undefined) lead.contact_person = String(body.contact_person || '').trim();
@@ -628,27 +824,74 @@ const updateLead = async (req, res) => {
       lead.gst_number = body.gst_number ? String(body.gst_number).trim().toUpperCase() : null;
     }
 
-    // Prevent updating email, mobile, or GST to a value already used by another lead
-    const updateDupOr = [];
-    if (body.email !== undefined && lead.email) updateDupOr.push({ email: lead.email });
-    if (body.mobile_number !== undefined && lead.mobile_normalized && lead.mobile_normalized.length >= 8) {
-      updateDupOr.push({ mobile_normalized: lead.mobile_normalized });
-    }
-    if (body.gst_number !== undefined && lead.gst_number && lead.gst_number.length >= 10) {
-      updateDupOr.push({ gst_number: lead.gst_number });
-    }
-    if (updateDupOr.length > 0) {
-      const existingDup = await LeadMaster.findOne({
+    // Strict ownership lock on edit: a lead's email or mobile cannot be changed to match ANY other lead (same group or cross group).
+    if (body.email !== undefined && lead.email && lead.email !== prevEmail) {
+      const existingEmailOwner = await LeadMaster.findOne({
         _id: { $ne: lead._id },
         deleted_at: null,
-        $or: updateDupOr
+        email: lead.email
       }).lean();
-      if (existingDup) {
+      if (existingEmailOwner) {
         return res.status(409).json({
           success: false,
-          message: `Duplicate lead detected (${existingDup.lead_id} - ${existingDup.company_name}). Email, mobile number, or GST already exists.`
+          message: `Cannot change email: "${lead.email}" already belongs to another lead (${existingEmailOwner.lead_id} - ${existingEmailOwner.company_name}).`
         });
       }
+    }
+    if (body.mobile_number !== undefined && lead.mobile_normalized && lead.mobile_normalized.length >= 10 && lead.mobile_normalized !== prevMobile) {
+      const existingMobileOwner = await LeadMaster.findOne({
+        _id: { $ne: lead._id },
+        deleted_at: null,
+        mobile_normalized: lead.mobile_normalized
+      }).lean();
+      if (existingMobileOwner) {
+        return res.status(409).json({
+          success: false,
+          message: `Cannot change mobile number: "${lead.mobile_normalized}" already belongs to another lead (${existingMobileOwner.lead_id} - ${existingMobileOwner.company_name}).`
+        });
+      }
+    }
+
+    // If groups are being modified on edit, prevent moving/assigning a duplicate email/mobile into a group that already contains it.
+    if (body.group_ids !== undefined || body.group_names !== undefined || body.group_name !== undefined || body.group !== undefined) {
+      const resolveGroups = await createGroupAssignmentResolver();
+      const rawGroupIds = Array.isArray(body.group_ids) ? body.group_ids : [];
+      const rawGroupNames = Array.isArray(body.group_names) ? body.group_names : (body.group_name ? [body.group_name] : []);
+      const rowGroupText = String(body.group || '').trim();
+      const nextGroupMeta = await resolveGroups({
+        defaultGroupIds: rawGroupIds,
+        defaultGroupNames: rawGroupNames,
+        rowGroupText
+      });
+      const grpDupOr = [];
+      if (lead.email) grpDupOr.push({ email: lead.email });
+      if (lead.mobile_normalized && lead.mobile_normalized.length >= 10) grpDupOr.push({ mobile_normalized: lead.mobile_normalized });
+      if (grpDupOr.length > 0) {
+        const nextSegKey = (body.primary_segment_key && VALID_PRIMARY_SEGMENTS.includes(body.primary_segment_key))
+          ? body.primary_segment_key
+          : lead.primary_segment_key;
+        const sameGroupMatch = buildSameGroupMongoMatch({
+          groupIds: nextGroupMeta.group_ids,
+          groupNames: nextGroupMeta.group_names,
+          primarySegmentKey: nextSegKey
+        });
+        const conflictInGroup = await LeadMaster.findOne({
+          _id: { $ne: lead._id },
+          deleted_at: null,
+          $and: [sameGroupMatch, { $or: grpDupOr }]
+        }).lean();
+        if (conflictInGroup) {
+          const matchedOn = lead.email && conflictInGroup.email === lead.email ? 'Email' : 'Mobile number';
+          const grpLabel = nextGroupMeta.group_names.length > 0 ? nextGroupMeta.group_names.join(', ') : nextSegKey;
+          return res.status(409).json({
+            success: false,
+            message: `${matchedOn} already exists in target group "${grpLabel}" (${conflictInGroup.lead_id} - ${conflictInGroup.company_name}).`
+          });
+        }
+      }
+      lead.group_ids = nextGroupMeta.group_ids;
+      lead.group_names = nextGroupMeta.group_names;
+      lead.kit_capacity_kw = nextGroupMeta.kit_capacity_kw;
     }
     if (body.lead_source !== undefined) lead.lead_source = String(body.lead_source || 'manual').trim();
     if (body.remarks !== undefined) lead.remarks = String(body.remarks || '').trim();
@@ -1081,7 +1324,12 @@ const getBdeTracking = async (req, res) => {
  */
 const previewLeadImport = async (req, res) => {
   try {
-    const { rows = [], primary_segment_key } = req.body || {};
+    const {
+      rows = [],
+      primary_segment_key,
+      default_group_ids = [],
+      default_group_names = []
+    } = req.body || {};
     if (!VALID_PRIMARY_SEGMENTS.includes(primary_segment_key)) {
       return res.status(400).json({ success: false, message: 'Select a valid Primary Segment first.' });
     }
@@ -1089,23 +1337,31 @@ const previewLeadImport = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No rows uploaded for preview.' });
     }
 
+    // Single DB doc per candidate in lm_marketing_leads:
+    // - If email/mobile already exists in DB in a DIFFERENT group -> merge_into_existing_group (no duplicate doc).
+    // - If email/mobile already exists in the SAME group -> duplicate_db / duplicate_file.
     const existingLeads = await LeadMaster.find({ deleted_at: null })
-      .select('_id lead_id company_name email mobile_normalized gst_number primary_segment_key')
+      .select('_id lead_id company_name email mobile_normalized group_ids group_names primary_segment_key')
       .lean();
 
-    const byEmail = new Map();
-    const byPhone = new Map();
-    const byGst = new Map();
+    const dbByEmail = new Map();
+    const dbByPhone = new Map();
     for (const l of existingLeads) {
-      if (l.email) byEmail.set(normalizeEmail(l.email), l);
+      const entry = {
+        _id: l._id,
+        lead_id: l.lead_id,
+        company_name: l.company_name,
+        groupKeys: new Set(buildLeadGroupKeys({ groupIds: l.group_ids, groupNames: l.group_names, primarySegmentKey: l.primary_segment_key }).keys)
+      };
+      const normEm = normalizeEmail(l.email);
       const normPh = l.mobile_normalized || normalizePhone10(l.mobile_number);
-      if (normPh) byPhone.set(normPh, l);
-      if (l.gst_number) byGst.set(String(l.gst_number).toUpperCase(), l);
+      if (normEm && !dbByEmail.has(normEm)) dbByEmail.set(normEm, entry);
+      if (normPh && !dbByPhone.has(normPh)) dbByPhone.set(normPh, entry);
     }
 
-    const seenEmailFile = new Set();
-    const seenPhoneFile = new Set();
+    const fileGroupBuckets = new Map();
     let newValid = 0;
+    let mergeCount = 0;
     let duplicatesDb = 0;
     let duplicatesFile = 0;
     let invalidCount = 0;
@@ -1117,7 +1373,6 @@ const previewLeadImport = async (req, res) => {
       const rawPhone = String(row.mobile_number || '').trim();
       const phoneCheck = validateLeadPhone(rawPhone, { country: row.country_name || 'India' });
       const phone10 = phoneCheck.valid ? phoneCheck.phone10 : '';
-      const gst = row.gst_number ? String(row.gst_number).trim().toUpperCase() : '';
 
       const errors = [];
       if (!company) errors.push('Missing Company Name');
@@ -1125,36 +1380,69 @@ const previewLeadImport = async (req, res) => {
       if (!phoneCheck.isEmpty && !phoneCheck.valid) errors.push(phoneCheck.reason || 'Invalid / Fake Mobile Number');
       if (!email && !phone10) errors.push('Provide valid Email or Mobile Number');
 
-      let duplicateMatch = null;
-      if (email && byEmail.has(email)) duplicateMatch = { matched_on: 'email', existing: byEmail.get(email) };
-      else if (phone10 && byPhone.has(phone10)) duplicateMatch = { matched_on: 'mobile', existing: byPhone.get(phone10) };
-      else if (gst.length >= 10 && byGst.has(gst)) duplicateMatch = { matched_on: 'gst', existing: byGst.get(gst) };
-
-      const isFileDup = (email && seenEmailFile.has(email)) || (phone10 && seenPhoneFile.has(phone10));
-      if (email) seenEmailFile.add(email);
-      if (phone10) seenPhoneFile.add(phone10);
+      const rowGroupText = String(row.group || row.group_name || row.kit_group || row.groups || '').trim();
+      const rowGroupNames = rowGroupText ? rowGroupText.split(/[,;|]+/).map((s) => s.trim()).filter(Boolean) : [];
+      const mergedGroupNames = [...(Array.isArray(default_group_names) ? default_group_names : []), ...rowGroupNames];
+      const { keys: targetGroupKeys, labelByKey } = buildLeadGroupKeys({
+        groupIds: Array.isArray(default_group_ids) ? default_group_ids : [],
+        groupNames: mergedGroupNames,
+        primarySegmentKey: primary_segment_key
+      });
 
       let status = 'valid_new';
+      let duplicateMatch = null;
       if (errors.length > 0) {
         status = 'invalid';
         invalidCount += 1;
-      } else if (duplicateMatch) {
-        status = 'duplicate_db';
-        duplicatesDb += 1;
-      } else if (isFileDup) {
-        status = 'duplicate_file';
-        duplicatesFile += 1;
       } else {
-        newValid += 1;
+        const existingDb = (email && dbByEmail.get(email)) || (phone10 && dbByPhone.get(phone10)) || null;
+        const fileConflict = findGroupBucketConflict(fileGroupBuckets, targetGroupKeys, labelByKey, email, phone10);
+        if (fileConflict) {
+          status = 'duplicate_file';
+          duplicatesFile += 1;
+          duplicateMatch = {
+            lead_id: '',
+            company_name: fileConflict.group_label,
+            matched_on: `${fileConflict.matched_on} repeated in file for "${fileConflict.group_label}"`
+          };
+        } else if (existingDb) {
+          const newTargetKeys = targetGroupKeys.filter((k) => !existingDb.groupKeys.has(k));
+          const matchedOn = email && dbByEmail.get(email) === existingDb ? 'email' : 'mobile';
+          if (newTargetKeys.length === 0) {
+            status = 'duplicate_db';
+            duplicatesDb += 1;
+            duplicateMatch = {
+              lead_id: existingDb.lead_id || '',
+              company_name: existingDb.company_name || '',
+              matched_on: `${matchedOn} already in "${targetGroupKeys.map((k) => labelByKey.get(k) || k).join(', ')}"`
+            };
+          } else {
+            status = 'valid_new';
+            mergeCount += 1;
+            duplicateMatch = {
+              lead_id: existingDb.lead_id || '',
+              company_name: existingDb.company_name || '',
+              matched_on: `Will merge into existing ${existingDb.lead_id} (add group: ${newTargetKeys.map((k) => labelByKey.get(k) || k.replace(/^(id|name|ungrouped):/, '')).join(', ')})`
+            };
+            registerLeadInGroupBuckets(fileGroupBuckets, targetGroupKeys, email, phone10, {
+              lead_id: existingDb.lead_id,
+              company_name: existingDb.company_name
+            });
+          }
+        } else {
+          newValid += 1;
+          registerLeadInGroupBuckets(fileGroupBuckets, targetGroupKeys, email, phone10, {
+            lead_id: '',
+            company_name: company
+          });
+        }
       }
 
       return {
         row_index: idx + 1,
         status,
         errors,
-        duplicate_match: duplicateMatch
-          ? { lead_id: duplicateMatch.existing.lead_id, company_name: duplicateMatch.existing.company_name, matched_on: duplicateMatch.matched_on }
-          : null,
+        duplicate_match: duplicateMatch,
         company_name: company,
         contact_person: String(row.contact_person || '').trim(),
         email,
@@ -1168,6 +1456,7 @@ const previewLeadImport = async (req, res) => {
         summary: {
           total_rows: rows.length,
           valid_new: newValid,
+          merge_into_existing: mergeCount,
           duplicates_in_db: duplicatesDb,
           duplicates_in_file: duplicatesFile,
           invalid_rows: invalidCount
@@ -1195,15 +1484,27 @@ const executeLeadImport = async (req, res) => {
       default_state = '',
       default_district = '',
       default_cluster = '',
+      default_cluster_id = '',
+      default_cluster_code = '',
+      override_geo = false,
       default_bde_id = '',
       default_status = 'New',
       default_remarks = '',
       default_group_ids = [],
       default_group_names = [],
-      required_fields = null
+      required_fields = null,
+      upload_scope = 'lead_marketing'
     } = req.body || {};
 
-    if (!VALID_PRIMARY_SEGMENTS.includes(primary_segment_key)) {
+    const isEpcMarketingUpload = upload_scope === 'epc_marketing';
+    const effectivePrimarySegment = isEpcMarketingUpload
+      ? (VALID_PRIMARY_SEGMENTS.includes(primary_segment_key) ? primary_segment_key : 'epc_signup_leads')
+      : primary_segment_key;
+    const effectiveLeadSource = isEpcMarketingUpload
+      ? ((!lead_source || lead_source === 'upload') ? 'epc_upload' : lead_source)
+      : lead_source;
+
+    if (!isEpcMarketingUpload && !VALID_PRIMARY_SEGMENTS.includes(effectivePrimarySegment)) {
       return res.status(400).json({ success: false, message: 'Mandatory Primary Segment missing.' });
     }
     if (!Array.isArray(rows) || rows.length === 0) {
@@ -1216,23 +1517,57 @@ const executeLeadImport = async (req, res) => {
     const nextLeadCode = await reserveLeadCodeSequence(rows.length);
     const lookups = await buildMasterLookups();
 
-    const validSubgroupIds = (Array.isArray(subgroup_ids) ? subgroup_ids : [])
-      .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
-      .map((id) => new mongoose.Types.ObjectId(String(id)));
+    const validSubgroupIds = isEpcMarketingUpload
+      ? []
+      : (Array.isArray(subgroup_ids) ? subgroup_ids : [])
+          .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+          .map((id) => new mongoose.Types.ObjectId(String(id)));
     const subgroups = validSubgroupIds.length
-      ? await LeadSubgroup.find({ _id: { $in: validSubgroupIds }, primary_segment_key, deleted_at: null }).lean()
+      ? await LeadSubgroup.find({ _id: { $in: validSubgroupIds }, primary_segment_key: effectivePrimarySegment, deleted_at: null }).lean()
       : [];
     const subgroupNames = subgroups.map((s) => s.name);
 
-    const existingLeads = await LeadMaster.find({ deleted_at: null });
-    const byEmail = new Map();
-    const byPhone = new Map();
-    const byGst = new Map();
-    for (const l of existingLeads) {
-      if (l.email) byEmail.set(normalizeEmail(l.email), l);
-      const normPh = l.mobile_normalized || normalizePhone10(l.mobile_number);
-      if (normPh) byPhone.set(normPh, l);
-      if (l.gst_number) byGst.set(String(l.gst_number).toUpperCase(), l);
+    // Panel-scoped deduplication:
+    // - EPC Marketing (upload_scope === 'epc_marketing'): STATE-WISE UNIQUE!
+    //     Same email/phone inside the SAME state is blocked; across DIFFERENT states is ALLOWED
+    //     so multi-state EPCs appear in each state & automatically populate the "Multi-State EPCs" group.
+    // - Lead Marketing: 1 DB document per lead globally, auto-merged across multiple groups.
+    const existingFilter = isEpcMarketingUpload
+      ? { deleted_at: null, source_panel: { $ne: 'lead_marketing' } }
+      : { deleted_at: null, source_panel: { $ne: 'epc_marketing' } };
+
+    const [resolveGroups, existingLeadsForGroups] = await Promise.all([
+      createGroupAssignmentResolver(),
+      LeadMaster.find(existingFilter)
+        .select('_id lead_id company_name email mobile_normalized state_id state_name district_id district_name cluster_id cluster_name cluster_code group_ids group_names primary_segment_key contact_person gst_number kit_capacity_kw')
+        .lean()
+    ]);
+
+    const cleanStateKey = (st) => String(st || '').trim().toLowerCase() || 'unspecified';
+    const dbLeadByEmail = new Map();
+    const dbLeadByPhone = new Map();
+    for (const l of existingLeadsForGroups) {
+      const entry = {
+        _id: l._id,
+        lead_id: l.lead_id,
+        company_name: l.company_name,
+        email: normalizeEmail(l.email) || '',
+        mobile_normalized: l.mobile_normalized || normalizePhone10(l.mobile_number) || '',
+        state_key: cleanStateKey(l.state_name),
+        state_name: l.state_name || '',
+        district_name: l.district_name || '',
+        cluster_name: l.cluster_name || '',
+        contact_person: l.contact_person || '',
+        gst_number: l.gst_number || null,
+        kit_capacity_kw: l.kit_capacity_kw || null,
+        groupIdSet: new Set((l.group_ids || []).map((id) => String(id))),
+        groupNameSet: new Set((l.group_names || []).map((n) => String(n || '').trim().toLowerCase())),
+        groupKeys: new Set(buildLeadGroupKeys({ groupIds: l.group_ids, groupNames: l.group_names, primarySegmentKey: l.primary_segment_key }).keys)
+      };
+      const emailMapKey = isEpcMarketingUpload && entry.email ? `${entry.state_key}::${entry.email}` : entry.email;
+      const phoneMapKey = isEpcMarketingUpload && entry.mobile_normalized ? `${entry.state_key}::${entry.mobile_normalized}` : entry.mobile_normalized;
+      if (emailMapKey && !dbLeadByEmail.has(emailMapKey)) dbLeadByEmail.set(emailMapKey, entry);
+      if (phoneMapKey && !dbLeadByPhone.has(phoneMapKey)) dbLeadByPhone.set(phoneMapKey, entry);
     }
 
     const unsubEmails = new Set(
@@ -1262,11 +1597,18 @@ const executeLeadImport = async (req, res) => {
       const pincode = raw.pincode ? String(raw.pincode).replace(/\D/g, '').slice(0, 6) || null : null;
       const addressLine = raw.address_line ? String(raw.address_line).trim() : null;
 
+      const geoOverrideActive = Boolean(override_geo);
+      const effectiveStateInput = geoOverrideActive && default_state ? default_state : (raw.state_name || default_state);
+      const effectiveDistrictInput = geoOverrideActive && default_district ? default_district : (raw.district_name || default_district);
+      const effectiveClusterInput = geoOverrideActive && (default_cluster || default_cluster_id || default_cluster_code)
+        ? (default_cluster_id || default_cluster || default_cluster_code)
+        : (raw.cluster_name || raw.cluster_id || raw.cluster_code || default_cluster_id || default_cluster || default_cluster_code);
+
       const geo = lookups.resolve({
         country: raw.country_name || default_country,
-        state: raw.state_name || default_state,
-        district: raw.district_name || default_district,
-        cluster: raw.cluster_name || raw.cluster_id || default_cluster,
+        state: effectiveStateInput,
+        district: effectiveDistrictInput,
+        cluster: effectiveClusterInput,
         bde: raw.assigned_bde || raw.assigned_bde_id || raw.assigned_bde_name || default_bde_id
       });
 
@@ -1315,121 +1657,144 @@ const executeLeadImport = async (req, res) => {
         continue;
       }
 
-      const existing =
-        (email && byEmail.get(email)) ||
-        (phone10 && byPhone.get(phone10)) ||
-        (gst && gst.length >= 10 && byGst.get(gst)) ||
-        null;
-
       const sheetLabel = String(raw.__sheet || sheet_names[0] || 'Sheet1');
       const sourceEntry = {
-        source: String(raw.lead_source || lead_source || 'upload').trim(),
+        source: String(raw.lead_source || effectiveLeadSource || (isEpcMarketingUpload ? 'epc_upload' : 'upload')).trim(),
         batch_id: batchId,
         file_name,
         sheet_name: sheetLabel,
-        primary_segment_key,
+        primary_segment_key: effectivePrimarySegment,
         subgroup_names: subgroupNames,
         recorded_at: new Date()
       };
 
-      if (existing) {
-        // Retain source history & prevent duplicate master record (FRD Section 2 & 5)
-        existing.source_histories.push(sourceEntry);
-        if (!existing.import_batch_ids.includes(batchId)) existing.import_batch_ids.push(batchId);
-
-        if (duplicate_rule === 'update') {
-          if (contactPerson) existing.contact_person = contactPerson;
-          if (email && !existing.email) existing.email = email;
-          if (phoneRaw && !existing.mobile_number) {
-            existing.mobile_number = phoneRaw;
-            existing.mobile_normalized = phone10;
-          }
-          if (gst && !existing.gst_number) existing.gst_number = gst;
-          if (pincode && !existing.pincode) existing.pincode = pincode;
-          if (addressLine && !existing.address_line) existing.address_line = addressLine;
-          if (geo.state_name && !existing.state_name) {
-            existing.state_id = geo.state_id;
-            existing.state_name = geo.state_name;
-          }
-          if (geo.district_name && !existing.district_name) {
-            existing.district_id = geo.district_id;
-            existing.district_name = geo.district_name;
-          }
-          if (geo.cluster_name && !existing.cluster_name) {
-            existing.cluster_id = geo.cluster_id;
-            existing.cluster_name = geo.cluster_name;
-            existing.cluster_code = geo.cluster_code;
-          }
-          if (geo.assigned_bde_id && !existing.assigned_bde_id) {
-            existing.assigned_bde_id = geo.assigned_bde_id;
-            existing.assigned_bde_name = geo.assigned_bde_name;
-          }
-          const dupRowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
-          const dupGroupMeta = await resolveGroupAssignments({
+      const rowGroupText = isEpcMarketingUpload
+        ? ''
+        : String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
+      const groupMeta = isEpcMarketingUpload
+        ? { group_ids: [], group_names: [], kit_capacity_kw: null }
+        : await resolveGroups({
             defaultGroupIds: default_group_ids,
             defaultGroupNames: default_group_names,
-            rowGroupText: dupRowGroupText
+            rowGroupText
           });
-          if (dupGroupMeta.group_names.length > 0) {
-            const mergedIds = new Set([...(existing.group_ids || []).map(String), ...dupGroupMeta.group_ids.map(String)]);
-            const mergedNames = new Set([...(existing.group_names || []), ...dupGroupMeta.group_names]);
-            existing.group_ids = Array.from(mergedIds).map((id) => new mongoose.Types.ObjectId(id));
-            existing.group_names = Array.from(mergedNames);
-          }
-          if (raw.custom_fields && typeof raw.custom_fields === 'object') {
-            existing.custom_fields = { ...(existing.custom_fields || {}), ...raw.custom_fields };
-          }
-          const incomingRemark = String(raw.remarks || '').trim();
-          if (incomingRemark) existing.remarks = `${existing.remarks ? `${existing.remarks} | ` : ''}${incomingRemark}`;
-          await existing.save();
 
-          if (existing.primary_segment_key === primary_segment_key && subgroups.length > 0) {
-            const combinedIds = Array.from(new Set([...(existing.subgroup_ids || []).map(String), ...subgroups.map((s) => String(s._id))]));
-            await syncLeadSubgroupMappings(existing, combinedIds, actorName);
+      const rowStateKey = cleanStateKey(geo.state_name);
+      const emailLookupKey = isEpcMarketingUpload && email ? `${rowStateKey}::${email}` : email;
+      const phoneLookupKey = isEpcMarketingUpload && phone10 ? `${rowStateKey}::${phone10}` : phone10;
+
+      const existingEntry = (emailLookupKey && dbLeadByEmail.get(emailLookupKey)) || (phoneLookupKey && dbLeadByPhone.get(phoneLookupKey)) || null;
+      if (existingEntry) {
+        if (isEpcMarketingUpload) {
+          duplicatesSkipped += 1;
+          if (skippedDetails.length < 300) {
+            const matchedOn = emailLookupKey && dbLeadByEmail.get(emailLookupKey) === existingEntry ? 'email' : 'mobile';
+            skippedDetails.push({
+              row_number: i + 1,
+              name: company,
+              phone: phone10 || phoneRaw,
+              email,
+              reason: `Duplicate ${matchedOn} already registered in state "${geo.state_name || 'Unspecified'}" (${existingEntry.lead_id} - ${existingEntry.company_name})`,
+              status: 'duplicate_skipped'
+            });
           }
-          updatedCount += 1;
-        } else {
-          // Even when duplicate_rule === 'skip', still attach newly uploaded Secondary Segment(s) to the existing lead
-          const skipRowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
-          const skipGroupMeta = await resolveGroupAssignments({
-            defaultGroupIds: default_group_ids,
-            defaultGroupNames: default_group_names,
-            rowGroupText: skipRowGroupText
-          });
-          if (skipGroupMeta.group_names.length > 0) {
-            const mergedIds = new Set([...(existing.group_ids || []).map(String), ...skipGroupMeta.group_ids.map(String)]);
-            const mergedNames = new Set([...(existing.group_names || []), ...skipGroupMeta.group_names]);
-            existing.group_ids = Array.from(mergedIds).map((id) => new mongoose.Types.ObjectId(id));
-            existing.group_names = Array.from(mergedNames);
-            await existing.save();
-            updatedCount += 1;
-          } else {
-            await existing.save();
-            duplicatesSkipped += 1;
-            if (skippedDetails.length < 300) {
-              skippedDetails.push({
-                row_number: i + 1,
-                name: company,
-                phone: phone10 || phoneRaw,
-                email,
-                reason: `Duplicate of ${existing.lead_id} (${existing.company_name}) — skipped & source history recorded`,
-                status: 'duplicate_skipped'
-              });
-            }
-          }
+          continue;
         }
+        const newIds = (groupMeta.group_ids || []).filter((id) => !existingEntry.groupIdSet.has(String(id)));
+        const newNames = (groupMeta.group_names || []).filter((n) => !existingEntry.groupNameSet.has(String(n || '').trim().toLowerCase()));
+        const { keys: targetGroupKeys, labelByKey } = buildLeadGroupKeys({
+          groupIds: groupMeta.group_ids,
+          groupNames: groupMeta.group_names,
+          primarySegmentKey: effectivePrimarySegment
+        });
+        const newKeys = targetGroupKeys.filter((k) => !existingEntry.groupKeys.has(k));
+
+        if (newIds.length === 0 && newNames.length === 0 && newKeys.length === 0) {
+          duplicatesSkipped += 1;
+          if (skippedDetails.length < 300) {
+            const matchedOn = email && dbLeadByEmail.get(email) === existingEntry ? 'email' : 'mobile';
+            const grpLabel = targetGroupKeys.map((k) => labelByKey.get(k) || k.replace(/^(id|name|ungrouped):/, '')).join(', ');
+            skippedDetails.push({
+              row_number: i + 1,
+              name: company,
+              phone: phone10 || phoneRaw,
+              email,
+              reason: `Duplicate ${matchedOn} already exists in group "${grpLabel}" (${existingEntry.lead_id} - ${existingEntry.company_name})`,
+              status: 'duplicate_skipped'
+            });
+          }
+          continue;
+        }
+
+        // Merge new group(s) into the EXISTING single DB document (zero duplicate doc!)
+        const addToSet = { import_batch_ids: batchId };
+        if (newIds.length > 0) addToSet.group_ids = { $each: newIds };
+        if (newNames.length > 0) addToSet.group_names = { $each: newNames };
+        if (subgroups.length > 0) {
+          addToSet.subgroup_ids = { $each: subgroups.map((s) => s._id) };
+          addToSet.subgroup_names = { $each: subgroupNames };
+        }
+        const setBlank = {};
+        if (!existingEntry.email && email) setBlank.email = email;
+        if (!existingEntry.mobile_normalized && phone10) {
+          setBlank.mobile_normalized = phone10;
+          setBlank.mobile_number = phoneRaw || phone10;
+        }
+        if (!existingEntry.contact_person && contactPerson) setBlank.contact_person = contactPerson;
+        if (!existingEntry.gst_number && gst) setBlank.gst_number = gst;
+        if (!existingEntry.kit_capacity_kw && groupMeta.kit_capacity_kw) setBlank.kit_capacity_kw = groupMeta.kit_capacity_kw;
+        if ((geoOverrideActive && default_state && geo.state_name) || (!existingEntry.state_name && geo.state_name)) {
+          setBlank.state_id = geo.state_id || null;
+          setBlank.state_name = geo.state_name;
+        }
+        if ((geoOverrideActive && default_district && geo.district_name) || (!existingEntry.district_name && geo.district_name)) {
+          setBlank.district_id = geo.district_id || null;
+          setBlank.district_name = geo.district_name;
+        }
+        if ((geoOverrideActive && (default_cluster || default_cluster_id || default_cluster_code) && geo.cluster_name) || (!existingEntry.cluster_name && geo.cluster_name)) {
+          setBlank.cluster_id = geo.cluster_id || null;
+          setBlank.cluster_name = geo.cluster_name;
+          setBlank.cluster_code = geo.cluster_code || null;
+        }
+
+        const mergeUpdate = {
+          $addToSet: addToSet,
+          $push: { source_histories: sourceEntry }
+        };
+        if (Object.keys(setBlank).length > 0) mergeUpdate.$set = setBlank;
+
+        await LeadMaster.updateOne({ _id: existingEntry._id }, mergeUpdate);
+        newIds.forEach((id) => existingEntry.groupIdSet.add(String(id)));
+        newNames.forEach((n) => existingEntry.groupNameSet.add(String(n || '').trim().toLowerCase()));
+        targetGroupKeys.forEach((k) => existingEntry.groupKeys.add(k));
+        if (email && !existingEntry.email) { existingEntry.email = email; dbLeadByEmail.set(email, existingEntry); }
+        if (phone10 && !existingEntry.mobile_normalized) { existingEntry.mobile_normalized = phone10; dbLeadByPhone.set(phone10, existingEntry); }
+
+        if (subgroups.length > 0) {
+          await LeadSegmentMapping.insertMany(
+            subgroups.map((sg) => ({
+              lead_id: existingEntry._id,
+              primary_segment_key,
+              subgroup_id: sg._id,
+              assigned_by_name: actorName
+            })),
+            { ordered: false }
+          ).catch(() => { });
+        }
+
+        updatedCount += 1;
         continue;
       }
+
+      const { keys: targetGroupKeys } = buildLeadGroupKeys({
+        groupIds: groupMeta.group_ids,
+        groupNames: groupMeta.group_names,
+        primarySegmentKey: effectivePrimarySegment
+      });
 
       const leadCode = nextLeadCode();
       const isUnsub = email ? unsubEmails.has(email) : false;
       const finalRemarks = String(raw.remarks || default_remarks || '').trim();
-      const rowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
-      const groupMeta = await resolveGroupAssignments({
-        defaultGroupIds: default_group_ids,
-        defaultGroupNames: default_group_names,
-        rowGroupText
-      });
 
       const created = await LeadMaster.create({
         lead_id: leadCode,
@@ -1442,13 +1807,14 @@ const executeLeadImport = async (req, res) => {
         ...geo,
         pincode,
         address_line: addressLine,
-        primary_segment_key,
+        primary_segment_key: effectivePrimarySegment,
         subgroup_ids: subgroups.map((s) => s._id),
         subgroup_names: subgroupNames,
         group_ids: groupMeta.group_ids,
         group_names: groupMeta.group_names,
         kit_capacity_kw: groupMeta.kit_capacity_kw,
         lead_source: sourceEntry.source,
+        source_panel: isEpcMarketingUpload ? 'epc_marketing' : 'lead_marketing',
         source_histories: [sourceEntry],
         import_batch_ids: [batchId],
         gst_number: gst,
@@ -1459,6 +1825,25 @@ const executeLeadImport = async (req, res) => {
         unsubscribed_at: isUnsub ? new Date() : null,
         created_by: req.user?._id || null
       });
+
+      const newEntry = {
+        _id: created._id,
+        lead_id: created.lead_id,
+        company_name: created.company_name,
+        email: normalizeEmail(created.email) || '',
+        mobile_normalized: created.mobile_normalized || '',
+        state_key: rowStateKey,
+        contact_person: created.contact_person || '',
+        gst_number: created.gst_number || null,
+        kit_capacity_kw: created.kit_capacity_kw || null,
+        groupIdSet: new Set((created.group_ids || []).map((id) => String(id))),
+        groupNameSet: new Set((created.group_names || []).map((n) => String(n || '').trim().toLowerCase())),
+        groupKeys: new Set(targetGroupKeys)
+      };
+      const newEmailKey = isEpcMarketingUpload && newEntry.email ? `${rowStateKey}::${newEntry.email}` : newEntry.email;
+      const newPhoneKey = isEpcMarketingUpload && newEntry.mobile_normalized ? `${rowStateKey}::${newEntry.mobile_normalized}` : newEntry.mobile_normalized;
+      if (newEmailKey && !dbLeadByEmail.has(newEmailKey)) dbLeadByEmail.set(newEmailKey, newEntry);
+      if (newPhoneKey && !dbLeadByPhone.has(newPhoneKey)) dbLeadByPhone.set(newPhoneKey, newEntry);
 
       if (created.assigned_bde_id) {
         bdeAssignmentsToInsert.push({
@@ -1481,9 +1866,6 @@ const executeLeadImport = async (req, res) => {
         ).catch(() => { });
       }
 
-      if (created.email) byEmail.set(created.email, created);
-      if (created.mobile_normalized) byPhone.set(created.mobile_normalized, created);
-      if (created.gst_number) byGst.set(created.gst_number, created);
       insertedCount += 1;
     }
 
@@ -1495,10 +1877,10 @@ const executeLeadImport = async (req, res) => {
       batch_id: batchId,
       file_name,
       sheet_names,
-      primary_segment_key,
+      primary_segment_key: effectivePrimarySegment,
       subgroup_ids: subgroups.map((s) => s._id),
       subgroup_names: subgroupNames,
-      lead_source,
+      lead_source: effectiveLeadSource,
       duplicate_rule,
       column_mapping,
       total_rows: rows.length,
@@ -1511,13 +1893,22 @@ const executeLeadImport = async (req, res) => {
       uploaded_by_name: actorName
     });
 
-    const summaryMsg = `Batch ${batchId}: ${insertedCount} new lead(s) imported${updatedCount ? `, ${updatedCount} updated` : ''}${duplicatesSkipped ? `, ${duplicatesSkipped} duplicate(s) skipped` : ''}${invalidCount ? `, ${invalidCount} invalid` : ''}.`;
+    if (isEpcMarketingUpload) {
+      epcListCache.flushAll();
+    }
+    try {
+      require('./leadAnalyticsAndCampaigns.controller').flushLeadSegmentCache?.();
+    } catch (_) {}
+
+    const summaryMsg = isEpcMarketingUpload
+      ? `Batch ${batchId}: ${insertedCount} state-wise Registered EPC(s) imported${duplicatesSkipped ? `, ${duplicatesSkipped} same-state duplicate(s) skipped` : ''}${invalidCount ? `, ${invalidCount} invalid` : ''}.`
+      : `Batch ${batchId}: ${insertedCount} new lead(s) created${updatedCount ? `, ${updatedCount} existing lead(s) merged into new group(s)` : ''}${duplicatesSkipped ? `, ${duplicatesSkipped} same-group duplicate(s) skipped` : ''}${invalidCount ? `, ${invalidCount} invalid` : ''}.`;
 
     await logAudit(req, {
       action: 'IMPORT_LEADS',
       entity_type: 'lm_import_histories',
       entity_id: batchId,
-      summary: `Imported ${insertedCount} new, ${updatedCount} updated, ${duplicatesSkipped} duplicates skipped (${file_name})`
+      summary: `Imported ${insertedCount} new${updatedCount ? `, merged ${updatedCount} into new group(s)` : ''}${duplicatesSkipped ? `, ${duplicatesSkipped} same-group duplicate(s) skipped` : ''}${invalidCount ? `, ${invalidCount} invalid` : ''} (${file_name})`
     });
 
     res.json({

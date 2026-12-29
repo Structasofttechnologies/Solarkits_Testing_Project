@@ -41,7 +41,7 @@ export default function MobileHeroCarousel({ slides = [] }) {
           setLiveKits(list);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       active = false;
     };
@@ -59,11 +59,11 @@ export default function MobileHeroCarousel({ slides = [] }) {
     return slides.map((slide) => {
       const matchedKit = slide.kw
         ? liveKits.find(
-            (k) =>
-              Number(k.capacityKW || k.capacity_kw) === Number(slide.kw) &&
-              /on.?grid|dcr|combo/i.test(k.kitName || k.name || k.category || "")
-          ) ||
-          liveKits.find((k) => Number(k.capacityKW || k.capacity_kw) === Number(slide.kw))
+          (k) =>
+            Number(k.capacityKW || k.capacity_kw) === Number(slide.kw) &&
+            /on.?grid|dcr|combo/i.test(k.kitName || k.name || k.category || "")
+        ) ||
+        liveKits.find((k) => Number(k.capacityKW || k.capacity_kw) === Number(slide.kw))
         : null;
 
       return {
@@ -99,7 +99,7 @@ export default function MobileHeroCarousel({ slides = [] }) {
         {/* BOX 1 (Top on Mobile, Left on Tablet): Crisp Readable Specifications Card */}
         <div className="hero-resp-info-card">
           <div className="hero-resp-badge">{activeSlide.badge}</div>
-          <h1 className="hero-resp-title">{activeSlide.heading}</h1>
+          <h2 className="hero-resp-title">{activeSlide.heading}</h2>
           <p className="hero-resp-subtitle">{activeSlide.subHeading}</p>
 
           <ul className="hero-resp-bullets">

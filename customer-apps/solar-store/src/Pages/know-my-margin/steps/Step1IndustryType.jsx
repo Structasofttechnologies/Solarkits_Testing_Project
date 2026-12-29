@@ -1,5 +1,6 @@
 import React from "react";
 import { FiCheck, FiSun, FiHome, FiBriefcase, FiCompass } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const getIndustryIcon = (name = "") => {
   const lower = name.toLowerCase();
@@ -14,19 +15,20 @@ export default function Step1IndustryType({
   selectedIndustry,
   onSelect,
 }) {
+  const { t } = useLanguage();
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-          Step 1: Select Industry Type
+          {t("kmm_s1_title")}
         </h2>
         <p className="text-sm text-slate-500 mt-1">
-          Choose the market sector for your solar project to load eligible configurations and subsidies
+          {t("kmm_s1_sub")}
         </p>
       </div>
 
       {industries.length === 0 ? (
-        <div className="py-16 text-center text-slate-400">Loading industry sectors...</div>
+        <div className="py-16 text-center text-slate-400">{t("kmm_s1_loading")}</div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {industries.map((ind) => {
@@ -64,7 +66,7 @@ export default function Step1IndustryType({
                       {ind.name}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1 line-clamp-2">
-                      {ind.description || "Standard industry sector project configurations"}
+                      {ind.description || t("kmm_s1_default_desc")}
                     </p>
                   </div>
                 </div>
@@ -76,7 +78,7 @@ export default function Step1IndustryType({
                       isSelected ? "text-primary dark:text-blue-400" : "text-slate-400 group-hover:text-primary"
                     }`}
                   >
-                    {isSelected ? "Selected" : "Select & Proceed →"}
+                    {isSelected ? t("kmm_selected") : t("kmm_s1_proceed")}
                   </span>
                 </div>
               </div>

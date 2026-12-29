@@ -2336,18 +2336,13 @@ exports.onboard_epc_with_gst = async (req, res) => {
     const cleanMobile = cleanMobile10.length === 10 ? cleanMobile10 : cleanMobileRaw;
     const cleanName = epcCompanyName.trim();
 
-    // Duplicate Check across GSTIN, Email, and Mobile/WhatsApp
-    const dupOr = [{ email: cleanEmail }];
-    if (cleanMobileRaw) {
-      dupOr.push({ mobile: cleanMobileRaw }, { whatsapp: cleanMobileRaw }, { registered_whatsapp: cleanMobileRaw });
-    }
-    if (cleanMobile10 && cleanMobile10.length === 10) {
-      dupOr.push({ mobile: cleanMobile10 }, { whatsapp: cleanMobile10 }, { registered_whatsapp: cleanMobile10 });
-    }
-    if (cleanGst) {
-      dupOr.push({ gstin: cleanGst });
-    }
-    const existingAccount = await EpcAccount.findOne({ deleted_at: null, $or: dupOr }).lean();
+    // Duplicate Check across GSTIN, Email, and Mobile/WhatsApp (with +91/91/0 variants)
+    const { findExistingEpcAccount } = require('../utils/epcDedup.util');
+    const existingAccount = await findExistingEpcAccount(
+      EpcAccount,
+      { email: cleanEmail, phone: cleanMobileRaw || cleanMobile10, gstin: cleanGst },
+      { lean: true }
+    );
     if (existingAccount) {
       return res.status(409).json({
         status: 'error',
@@ -2408,12 +2403,19 @@ exports.onboard_epc_with_gst = async (req, res) => {
       targetFranchisee = await _findDistrictFranchisee(finalDistrictName, finalStateName);
     }
 
-    // 1. Create or Find EpcCompany in Core DB
-    let epcCompany = await EpcCompany.findOne({ email: cleanEmail, deleted_at: null });
+    // 1. Create or Find EpcCompany in Core DB (strict dedup by email, phone variants, GSTIN)
+    const { findExistingEpcCompany } = require('../utils/epcDedup.util');
+    let epcCompany = await findExistingEpcCompany(EpcCompany, {
+      email: cleanEmail,
+      phone: cleanMobileRaw || cleanMobile10,
+      gstin: cleanGst,
+    });
     if (!epcCompany) {
       epcCompany = await EpcCompany.create({
         name: cleanName,
         email: cleanEmail,
+        mobile_number: cleanMobile || null,
+        gst_number: cleanGst || null,
         source: 'verified',
         working_states: geoState ? [geoState._id] : (territory?.state_id ? [territory.state_id] : []),
       });
@@ -2449,6 +2451,9 @@ exports.onboard_epc_with_gst = async (req, res) => {
       status: 'approved', // Active Direct Solar Store access
       epc_type: resolvedEpcTypeDoc.name,
       epc_type_id: resolvedEpcTypeDoc.id,
+      epc_tags: resolvedEpcTypeDoc.name ? [resolvedEpcTypeDoc.name] : [],
+      epc_tag_ids: resolvedEpcTypeDoc.id && mongoose.Types.ObjectId.isValid(resolvedEpcTypeDoc.id) ? [resolvedEpcTypeDoc.id] : [],
+      gst_state_code: cleanGst && cleanGst.length >= 2 ? cleanGst.substring(0, 2) : null,
       is_email_verified: true,
       onboarding_source: 'bde',
       onboarded_by_bde_id: bdeId,

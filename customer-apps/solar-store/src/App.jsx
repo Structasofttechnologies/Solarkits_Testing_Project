@@ -9,7 +9,11 @@ import { Suspense, lazy, useEffect } from "react"
 import { checkAuth } from "./features/auth.slice"
 import { fetchCart, detectLocationByIp } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
+import CookieConsentBanner from "./Components/CookieConsentBanner"
 import BulkLeadEngagementManager from "./Components/BulkLeadEngagementManager"
+import { LanguageProvider } from "./i18n/LanguageContext"
+import { EpcTourProvider } from "./context/EpcTourContext"
+import FirstLoginLanguageModal from "./Components/FirstLoginLanguageModal"
 
 const LandingPage = lazy(() => import("./Pages/LandingPage.jsx"))
 const EpcLeadFormPage = lazy(() => import("./Pages/EpcLeadFormPage.jsx"))
@@ -23,6 +27,7 @@ const PrivacyPolicy = lazy(() => import("./Pages/policies/PrivacyPolicy"))
 const TermsOfService = lazy(() => import("./Pages/policies/TermsOfService"))
 const RefundPolicy = lazy(() => import("./Pages/policies/RefundPolicy"))
 const ShippingPolicy = lazy(() => import("./Pages/policies/ShippingPolicy"))
+const PublicQrServicePage = lazy(() => import("./Pages/PublicQrServicePage"))
 const Board = lazy(() => import("./Pages/Board"))
 
 const RouteFallback = () => (
@@ -57,11 +62,13 @@ function AppContent() {
   return (
     <>
       <WebsiteTelemetryTracker />
+      <CookieConsentBanner privacyHref="/privacy-policy" />
       <BulkLeadEngagementManager />
       <Alert />
       <AddToCartPopup />
       <Toaster position="top-right" />
       <AuthDialog />
+      <FirstLoginLanguageModal />
       <Suspense fallback={<RouteFallback />}>
       <Routes>
         {/* Public landing and shop pages */}
@@ -80,6 +87,9 @@ function AppContent() {
         <Route path="/refund-policy" element={<RefundPolicy />} />
         <Route path="/shipping-policy" element={<ShippingPolicy />} />
 
+        {/* Public QR Inverter Service Portal */}
+        <Route path="/qr/:qrCode" element={<PublicQrServicePage />} />
+
         {/* Auth routes */}
         <Route path="/auth/signup" element={<SignUp />} />
         <Route path="/auth/login" element={<Login />} />
@@ -96,9 +106,13 @@ function AppContent() {
 function App() {
   return (
     <Provider store={store}>
-      <BrowserRouter>
-        <AppContent />
-      </BrowserRouter>
+      <LanguageProvider>
+        <EpcTourProvider>
+          <BrowserRouter>
+            <AppContent />
+          </BrowserRouter>
+        </EpcTourProvider>
+      </LanguageProvider>
     </Provider>
   )
 }

@@ -873,6 +873,7 @@ exports.update_order_priority = async (req, res) => {
         priority_reason: priority_reason || null,
       });
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({ status: 'success', message: 'Order priority updated successfully.' });
   } catch (err) {

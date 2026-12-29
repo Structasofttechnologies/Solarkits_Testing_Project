@@ -1,0 +1,4 @@
+company_name,contact_person,mobile_number,email,state_name,district_name,cluster_name,remarks
+QA Override Test 1,Arjun Singh,9999000401,qa.override1@solarkitsqa.in,Rajasthan,Jaipur,,Test Case 1D - unchecked keeps Rajasthan/Jaipur; checked overrides to default
+QA Override Test 2,Kavita Gowda,9999000402,qa.override2@solarkitsqa.in,Karnataka,Mysuru,,Test Case 1D - unchecked keeps Karnataka/Mysuru; checked overrides to default
+QA Override Test 3,Deepak Nair,9999000403,qa.override3@solarkitsqa.in,Maharashtra,Nagpur,,Test Case 1D - unchecked keeps Maharashtra/Nagpur; checked overrides to default

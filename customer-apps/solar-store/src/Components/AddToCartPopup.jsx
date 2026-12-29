@@ -16,6 +16,7 @@ import {
   selectCartTotalItems,
   selectBulkCartTotalItems,
 } from "@/features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const MotionDiv = motion.div;
 const AUTO_DISMISS_MS = 4000;
@@ -25,6 +26,7 @@ const isImageUrl = (val) =>
   (val.startsWith("http") || val.startsWith("/") || val.startsWith("data:"));
 
 export default function AddToCartPopup() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
@@ -111,17 +113,17 @@ export default function AddToCartPopup() {
                 <FiCheckCircle size={15} className="shrink-0" />
                 <span className="text-xs font-bold tracking-wide truncate">
                   {item.isTrial
-                    ? "Trial Kit Added to Cart"
+                    ? t("atc_trial_added")
                     : isBulk
-                      ? "Added to Bulk Cart"
-                      : "Product Added to Cart"}
+                      ? t("atc_bulk_added")
+                      : t("atc_product_added")}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={handleClose}
                 className="w-6 h-6 -mr-1 rounded-full flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer shrink-0"
-                aria-label="Close notification"
+                aria-label={t("header_wh_close_aria")}
               >
                 <FiX size={14} />
               </button>
@@ -148,7 +150,7 @@ export default function AddToCartPopup() {
                 </p>
                 <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-text-secondary">
                   <span>
-                    Qty: <strong className="text-text-primary">{item.qtyAdded}</strong>
+                    {t("atc_qty_label")} <strong className="text-text-primary">{item.qtyAdded}</strong>
                     {item.productTier ? ` · ${item.productTier}` : ""}
                   </span>
                   {Number(item.lineTotal) > 0 && (
@@ -164,15 +166,15 @@ export default function AddToCartPopup() {
             <div className="px-3 py-2 bg-surface-hover/50 border-t border-border flex items-center justify-between">
               <span className="text-[11px] text-text-secondary flex items-center gap-1.5 font-medium">
                 <FiShoppingCart size={12} className="text-primary dark:text-info" />
-                Cart: <strong className="text-text-primary">{activeCartCount}</strong>{" "}
-                {activeCartCount === 1 ? "item" : "items"}
+                {t("atc_cart_label")} <strong className="text-text-primary">{activeCartCount}</strong>{" "}
+                {activeCartCount === 1 ? t("atc_item_one") : t("atc_item_other")}
               </span>
               <button
                 type="button"
                 onClick={handleViewCart}
                 className="text-xs font-bold text-primary dark:text-info hover:underline flex items-center gap-1 cursor-pointer"
               >
-                View Cart <FiArrowRight size={12} />
+                {t("atc_view_cart")} <FiArrowRight size={12} />
               </button>
             </div>
           </MotionDiv>

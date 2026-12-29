@@ -8,6 +8,8 @@ let geoStatesSnapshotInFlight = null;
 let geoAreaClassificationInFlight = null;
 let unsubsSnapshotInFlight = null;
 let orderAggSnapshotInFlight = null;
+let websiteLeadsSnapshotInFlight = null;
+let convertedLeadMasterSnapshotInFlight = null;
 const epcCandidatesSnapshotInFlight = new Map();
 const prefsConsentsSnapshotInFlight = new Map();
 
@@ -461,7 +463,7 @@ const CONVERTED_EPC_LEAD_MATCH = {
     { 'milestones.epc_registered.is_registered': true },
     { 'milestones.epc_sales_converted.has_order': true },
     { 'milestones.epc_registered.epc_account_id': { $ne: null } },
-    { gst_number: { $exists: true, $nin: [null, ''] } }
+    { linked_epc_id: { $ne: null } }
   ]
 };
 
@@ -470,7 +472,7 @@ const isConvertedEpcLead = (lm) => Boolean(
     lm.milestones?.epc_registered?.is_registered === true ||
     lm.milestones?.epc_sales_converted?.has_order === true ||
     lm.milestones?.epc_registered?.epc_account_id != null ||
-    (lm.gst_number && GSTIN_REGEX.test(String(lm.gst_number).trim()))
+    lm.linked_epc_id != null
   )
 );
 
@@ -581,6 +583,9 @@ const expandAreaFilters = async ({
   const districtTokenSet = new Set((district_names || []).map((d) => cleanGeoToken(d)).filter(Boolean));
   const clusterCodesSet = new Set((cluster_codes || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean));
   const clusterNameTokenSet = new Set((cluster_names || []).map((c) => cleanGeoToken(c)).filter(Boolean));
+  const rawStateNames = new Set((state_names || []).map((s) => String(s || '').trim()).filter(Boolean));
+  const rawDistrictNames = new Set((district_names || []).map((d) => String(d || '').trim()).filter(Boolean));
+  const rawClusterNames = new Set((cluster_names || []).map((c) => String(c || '').trim()).filter(Boolean));
 
   // Symmetrically resolve GeoLevel1 state IDs <-> state tokens
   if (stateIdList.length > 0 || stateTokenSet.size > 0) {
@@ -591,6 +596,7 @@ const expandAreaFilters = async ({
       if (stateIdStrSet.has(idStr) || (tok && stateTokenSet.has(tok))) {
         stateIdStrSet.add(idStr);
         if (tok) stateTokenSet.add(tok);
+        if (gs.name) rawStateNames.add(String(gs.name).trim());
       }
     }
   }
@@ -604,6 +610,7 @@ const expandAreaFilters = async ({
       districtIdStrSet.add(String(gd._id));
       const tok = cleanGeoToken(gd.name);
       if (tok) districtTokenSet.add(tok);
+      if (gd.name) rawDistrictNames.add(String(gd.name).trim());
     }
   }
 
@@ -627,16 +634,19 @@ const expandAreaFilters = async ({
         if (cl.state_name) {
           const stTok = cleanStateToken(cl.state_name);
           if (stTok) stateTokenSet.add(stTok);
+          rawStateNames.add(String(cl.state_name).trim());
         }
         if (cl.cluster_code) clusterCodesSet.add(String(cl.cluster_code).trim().toUpperCase());
         if (cl.cluster_name) {
           const clTok = cleanGeoToken(cl.cluster_name);
           if (clTok) clusterNameTokenSet.add(clTok);
+          rawClusterNames.add(String(cl.cluster_name).trim());
         }
         for (const did of cl.district_ids || []) districtIdStrSet.add(String(did));
         for (const dname of cl.district_names || []) {
           const dTok = cleanGeoToken(dname);
           if (dTok) districtTokenSet.add(dTok);
+          if (dname) rawDistrictNames.add(String(dname).trim());
         }
       }
     }
@@ -668,15 +678,18 @@ const expandAreaFilters = async ({
       for (const sname of m.states || []) {
         const stTok = cleanStateToken(sname);
         if (stTok) stateTokenSet.add(stTok);
+        if (sname) rawStateNames.add(String(sname).trim());
       }
       for (const fc of m.franchise_clusters || []) {
         if (fc.state_name) {
           const stTok = cleanStateToken(fc.state_name);
           if (stTok) stateTokenSet.add(stTok);
+          rawStateNames.add(String(fc.state_name).trim());
         }
         for (const dname of fc.district_names || []) {
           const dTok = cleanGeoToken(dname);
           if (dTok) districtTokenSet.add(dTok);
+          if (dname) rawDistrictNames.add(String(dname).trim());
         }
       }
     }
@@ -702,8 +715,123 @@ const expandAreaFilters = async ({
     districtIdStrSet,
     districtTokenSet,
     clusterCodesSet,
-    clusterNameTokenSet
+    clusterNameTokenSet,
+    rawStateNames,
+    rawDistrictNames,
+    rawClusterNames
   };
+};
+
+const toFlexibleRegex = (val) =>
+  new RegExp(`^\\s*${escapeRegex(String(val || '').trim()).replace(/\\s+/g, '\\s*')}\\s*$`, 'i');
+
+const buildTerritoryMongoMatch = (area, fields = {}) => {
+  if (!area || area.isAllIndia) return null;
+  const {
+    stateIdField,
+    stateNameField,
+    districtIdField,
+    districtNameField,
+    clusterCodeField,
+    clusterNameField
+  } = fields;
+
+  const orConds = [];
+  if (area.hasDistrictConstraint) {
+    if (districtIdField && area.districtIdStrSet?.size > 0) {
+      const distObjIds = toObjectIds(Array.from(area.districtIdStrSet));
+      if (distObjIds.length > 0) orConds.push({ [districtIdField]: { $in: distObjIds } });
+    }
+    if (districtNameField && (area.rawDistrictNames?.size > 0 || area.rawClusterNames?.size > 0)) {
+      const distNames = Array.from(new Set([...(area.rawDistrictNames || []), ...(area.rawClusterNames || [])]));
+      orConds.push({ [districtNameField]: { $in: distNames.map(toFlexibleRegex) } });
+    }
+    if (clusterCodeField && area.clusterCodesSet?.size > 0) {
+      orConds.push({ [clusterCodeField]: { $in: Array.from(area.clusterCodesSet) } });
+    }
+    if (clusterNameField && area.rawClusterNames?.size > 0) {
+      orConds.push({ [clusterNameField]: { $in: Array.from(area.rawClusterNames).map(toFlexibleRegex) } });
+    }
+  } else {
+    if (stateIdField && area.stateIdStrSet?.size > 0) {
+      const stObjIds = toObjectIds(Array.from(area.stateIdStrSet));
+      if (stObjIds.length > 0) orConds.push({ [stateIdField]: { $in: stObjIds } });
+    }
+    if (stateNameField && area.rawStateNames?.size > 0) {
+      orConds.push({ [stateNameField]: { $in: Array.from(area.rawStateNames).map(toFlexibleRegex) } });
+    }
+  }
+
+  return orConds.length > 0 ? { $or: orConds } : null;
+};
+
+const WEBSITE_LEAD_PROJECT = {
+  name: 1, company_name: 1, contact_person: 1, phone: 1, mobile_number: 1, email: 1,
+  state_id: 1, state_name: 1, district_id: 1, district_name: 1, cluster_name: 1, cluster_code: 1,
+  pincode: 1, location_category: 1, gst_number: 1, gst_verification_status: 1,
+  lead_source: 1, source: 1, import_batch_id: 1, lifetime_orders: 1, marketing_consent: 1,
+  group_ids: 1, group_names: 1, kit_capacity_kw: 1, created_at: 1
+};
+
+const CONVERTED_LM_PROJECT = {
+  lead_id: 1, company_name: 1, contact_person: 1, mobile_number: 1, email: 1,
+  state_id: 1, state_name: 1, district_id: 1, district_name: 1, cluster_name: 1, cluster_code: 1,
+  pincode: 1, location_category: 1, gst_number: 1, primary_segment_key: 1,
+  lead_source: 1, group_ids: 1, group_names: 1, subgroup_names: 1, kit_capacity_kw: 1,
+  linked_epc_id: 1, milestones: 1, created_at: 1
+};
+
+const refreshWebsiteLeadsSnapshot = () => {
+  if (websiteLeadsSnapshotInFlight) return websiteLeadsSnapshotInFlight;
+  websiteLeadsSnapshotInFlight = (WebsiteEpcLead
+    ? WebsiteEpcLead.aggregate([{ $match: { deleted_at: null } }, { $project: WEBSITE_LEAD_PROJECT }])
+      .allowDiskUse(true)
+      .catch(logQueryWarn('refreshWebsiteLeadsSnapshot', []))
+    : Promise.resolve([])
+  )
+    .then((docs) => {
+      audienceSnapshotCache.set('website_leads_all', { docs, fetchedAt: Date.now() });
+      return docs;
+    })
+    .finally(() => { websiteLeadsSnapshotInFlight = null; });
+  return websiteLeadsSnapshotInFlight;
+};
+
+const getCachedWebsiteLeadsSnapshot = async (forceRefresh = false) => {
+  if (forceRefresh) return refreshWebsiteLeadsSnapshot();
+  const cached = audienceSnapshotCache.get('website_leads_all');
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > BASE_SNAPSHOT_TTL_MS) refreshWebsiteLeadsSnapshot();
+    return cached.docs;
+  }
+  return refreshWebsiteLeadsSnapshot();
+};
+
+const refreshConvertedLeadMasterSnapshot = () => {
+  if (convertedLeadMasterSnapshotInFlight) return convertedLeadMasterSnapshotInFlight;
+  convertedLeadMasterSnapshotInFlight = (LeadMaster
+    ? LeadMaster.aggregate([{ $match: CONVERTED_EPC_LEAD_MATCH }, { $project: CONVERTED_LM_PROJECT }])
+      .allowDiskUse(true)
+      .then((rows) => rows.filter(isConvertedEpcLead))
+      .catch(logQueryWarn('refreshConvertedLeadMasterSnapshot', []))
+    : Promise.resolve([])
+  )
+    .then((docs) => {
+      audienceSnapshotCache.set('converted_lm_all', { docs, fetchedAt: Date.now() });
+      return docs;
+    })
+    .finally(() => { convertedLeadMasterSnapshotInFlight = null; });
+  return convertedLeadMasterSnapshotInFlight;
+};
+
+const getCachedConvertedLeadMasterSnapshot = async (forceRefresh = false) => {
+  if (forceRefresh) return refreshConvertedLeadMasterSnapshot();
+  const cached = audienceSnapshotCache.get('converted_lm_all');
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > BASE_SNAPSHOT_TTL_MS) refreshConvertedLeadMasterSnapshot();
+    return cached.docs;
+  }
+  return refreshConvertedLeadMasterSnapshot();
 };
 
 const matchesTerritoryFields = (
@@ -818,6 +946,7 @@ const resolveAudience = async (inputConfig = {}) => {
       $and: [
         {
           $or: [
+            { source_panel: 'lead_marketing' },
             { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
             { 'import_batch_ids.0': { $exists: true } }
           ]
@@ -834,8 +963,25 @@ const resolveAudience = async (inputConfig = {}) => {
     if (Array.isArray(district_names) && district_names.length > 0) {
       lmQuery.district_name = { $in: district_names.map((d) => new RegExp(`^${escapeRegex(String(d).trim())}$`, 'i')) };
     }
+    const lmClusterOr = [];
     if (Array.isArray(cluster_names) && cluster_names.length > 0) {
-      lmQuery.cluster_name = { $in: cluster_names.map((c) => new RegExp(`^${escapeRegex(String(c).trim())}$`, 'i')) };
+      const cRegexes = cluster_names.map((c) => String(c || '').trim()).filter(Boolean).map((c) => new RegExp(`^${escapeRegex(c)}$`, 'i'));
+      if (cRegexes.length > 0) {
+        lmClusterOr.push({ cluster_name: { $in: cRegexes } }, { cluster_code: { $in: cRegexes } });
+      }
+    }
+    if (Array.isArray(cluster_codes) && cluster_codes.length > 0) {
+      const codeRegexes = cluster_codes.map((c) => String(c || '').trim()).filter(Boolean).map((c) => new RegExp(`^${escapeRegex(c)}$`, 'i'));
+      if (codeRegexes.length > 0) {
+        lmClusterOr.push({ cluster_code: { $in: codeRegexes } }, { cluster_name: { $in: codeRegexes } });
+      }
+    }
+    const validLmClusterOids = toObjectIds(cluster_ids);
+    if (validLmClusterOids.length > 0) {
+      lmClusterOr.push({ cluster_id: { $in: validLmClusterOids } });
+    }
+    if (lmClusterOr.length > 0) {
+      lmQuery.$and.push({ $or: lmClusterOr });
     }
     if (Array.isArray(epc_types) && epc_types.length > 0) {
       const cleanTypes = epc_types.map((t) => String(t || '').trim()).filter(Boolean);
@@ -995,13 +1141,41 @@ const resolveAudience = async (inputConfig = {}) => {
   const isLegacySegmentOnlyMode = validSegmentIds.length > 0 && !hasAnyEpcGroup;
   const needsOrderData = hasAnyEpcGroup || Boolean(import_batch_id) || (include_imported_leads && !isLegacySegmentOnlyMode);
   const needsEpcAccounts = Boolean(hasAnyEpcGroup && !import_batch_id);
+  const area = await expandAreaFilters({
+    area_type,
+    state_ids,
+    state_names,
+    district_ids,
+    district_names,
+    cluster_ids,
+    cluster_names,
+    cluster_codes,
+    warehouse_ids
+  });
+
   const epcQuery = {
     deleted_at: null,
     is_marketing_unsubscribed: { $ne: true }
   };
+  let dynamicVerifiedStatuses = ['verified_admin'];
+  let dynamicExperiencedDays = 365;
+  try {
+    const cls = require('../../services/epc.classification.service');
+    const ruleCfg = await cls.getActiveRuleConfig();
+    if (Array.isArray(ruleCfg?.verifiedStatuses) && ruleCfg.verifiedStatuses.length > 0) {
+      dynamicVerifiedStatuses = ruleCfg.verifiedStatuses;
+    }
+    if (ruleCfg?.experiencedMinDays > 0) {
+      dynamicExperiencedDays = ruleCfg.experiencedMinDays;
+    }
+  } catch (_) {}
+
   const epcTypeObjIds = toObjectIds(epc_types);
   if (epcTypeObjIds.length > 0) {
-    epcQuery.epc_type_id = { $in: epcTypeObjIds };
+    epcQuery.$or = [
+      { epc_type_id: { $in: epcTypeObjIds } },
+      { epc_tag_ids: { $in: epcTypeObjIds } },
+    ];
   }
   if (Array.isArray(selected_pincodes) && selected_pincodes.length > 0) {
     const cleanPins = selected_pincodes.map((p) => String(p || '').trim()).filter(Boolean);
@@ -1009,19 +1183,19 @@ const resolveAudience = async (inputConfig = {}) => {
       epcQuery.pincode = { $in: cleanPins };
     }
   }
+  if (!area.isAllIndia && location_basis !== 'delivery') {
+    const epcTerritoryMatch = buildTerritoryMongoMatch(area, {
+      stateIdField: 'states',
+      stateNameField: 'state_name',
+      districtIdField: 'districts',
+      districtNameField: 'district_name'
+    });
+    if (epcTerritoryMatch) {
+      epcQuery.$and = epcQuery.$and ? [...epcQuery.$and, epcTerritoryMatch] : [epcTerritoryMatch];
+    }
+  }
 
-  const [area, unsubs, orders, allCandidates, geoAreaLookup] = await Promise.all([
-    expandAreaFilters({
-      area_type,
-      state_ids,
-      state_names,
-      district_ids,
-      district_names,
-      cluster_ids,
-      cluster_names,
-      cluster_codes,
-      warehouse_ids
-    }),
+  const [unsubs, orders, allCandidates, geoAreaLookup] = await Promise.all([
     getCachedUnsubscribes(),
     needsOrderData
       ? getCachedOrderAgg(Boolean(inputConfig.refresh))
@@ -1158,8 +1332,8 @@ const resolveAudience = async (inputConfig = {}) => {
 
         const isBuyer = buyerEpcIdSet.has(epcIdStr) || (cleanPhone10 && buyerPhoneSet.has(cleanPhone10));
         const hasVerifiedFlag =
-          ['verified_automatic', 'verified_admin'].includes(epc.gst_verification_status) ||
-          epc.is_gstin_active === true ||
+          dynamicVerifiedStatuses.includes(String(epc.gst_verification_status || '').trim().toLowerCase()) &&
+          epc.is_gstin_active === true &&
           Boolean(epc.gstin && String(epc.gstin).trim().length >= 10);
         const isVerified = !isBuyer && hasVerifiedFlag;
         const isRegistered = !isBuyer && !isVerified;
@@ -1339,9 +1513,9 @@ const resolveAudience = async (inputConfig = {}) => {
         else if (isVerified) tierBreakdown.verified_epc++;
         else tierBreakdown.registered_epc++;
 
-        const gstRegDate = epc.gstin_registered_at || epc.gst_registration_date || epc.gstin_verified_at || epc.created_at;
+        const gstRegDate = epc.gstin_registered_at || epc.gst_registration_date || null;
         const verifiedExperience = epc.verified_epc_subtype || (isVerified
-          ? (gstRegDate && (Date.now() - new Date(gstRegDate).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new')
+          ? (gstRegDate ? ((Date.now() - new Date(gstRegDate).getTime()) >= dynamicExperiencedDays * 86400 * 1000 ? 'experienced' : 'new') : 'pending_gst_date')
           : null);
 
         if (verified_experience === 'experienced' || verified_experience === 'new') {
@@ -1422,8 +1596,14 @@ const resolveAudience = async (inputConfig = {}) => {
         companyFilterMeta.typeCodesLower = typeCodes.map((c) => c.toLowerCase());
         companyFilterMeta.hasGovType = hasGovType;
 
-        const typeOr = [{ epc_type_id: { $in: companyEpcTypeIds } }];
-        typeNames.forEach((n) => typeOr.push({ epc_type: new RegExp(`^${escapeRegex(n)}$`, 'i') }));
+        const typeOr = [
+          { epc_type_id: { $in: companyEpcTypeIds } },
+          { epc_tag_ids: { $in: companyEpcTypeIds } },
+        ];
+        typeNames.forEach((n) => {
+          typeOr.push({ epc_type: new RegExp(`^${escapeRegex(n)}$`, 'i') });
+          typeOr.push({ epc_tags: new RegExp(`^${escapeRegex(n)}$`, 'i') });
+        });
         typeCodes.forEach((c) => typeOr.push({ epc_type_code: new RegExp(`^${escapeRegex(c)}$`, 'i') }));
         if (hasGovType) {
           typeOr.push({ source: /^government/i });
@@ -1442,19 +1622,58 @@ const resolveAudience = async (inputConfig = {}) => {
         }
       }
 
-      const [leads, adminEpcCompanies, convertedMarketingLeads, geoStatesAll] = await Promise.all([
-        WebsiteEpcLead.find(leadQuery)
-          .select('name company_name contact_person phone mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number gst_verification_status lead_source import_batch_id lifetime_orders marketing_consent group_ids group_names kit_capacity_kw created_at')
-          .lean()
-          .catch(logQueryWarn('resolveAudience.WebsiteEpcLead', [])),
-        getCachedEpcCompanies(companyQuery, companyFilterMeta),
-        LeadMaster && !import_batch_id
-          ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
-            .select('lead_id company_name contact_person mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw milestones created_at')
-            .lean()
+      const cleanPinList = Array.isArray(selected_pincodes)
+        ? selected_pincodes.map((p) => String(p || '').trim()).filter(Boolean)
+        : [];
+      if (cleanPinList.length > 0) {
+        leadQuery.pincode = { $in: cleanPinList };
+      }
+
+      const leadTerritoryMatch = buildTerritoryMongoMatch(area, {
+        stateIdField: 'state_id',
+        stateNameField: 'state_name',
+        districtIdField: 'district_id',
+        districtNameField: 'district_name',
+        clusterCodeField: 'cluster_code',
+        clusterNameField: 'cluster_name'
+      });
+      if (leadTerritoryMatch) {
+        leadQuery.$and = leadQuery.$and ? [...leadQuery.$and, leadTerritoryMatch] : [leadTerritoryMatch];
+      }
+
+      const isUnfilteredLeadQuery =
+        !import_batch_id &&
+        leadSourceRegexes.length === 0 &&
+        companyEpcTypeIds.length === 0 &&
+        cleanPinList.length === 0 &&
+        !leadTerritoryMatch;
+
+      let lmPromise = Promise.resolve([]);
+      if (LeadMaster && !import_batch_id) {
+        if (!leadTerritoryMatch && cleanPinList.length === 0) {
+          lmPromise = getCachedConvertedLeadMasterSnapshot(Boolean(inputConfig.refresh));
+        } else {
+          const lmAnd = [CONVERTED_EPC_LEAD_MATCH];
+          if (leadTerritoryMatch) lmAnd.push(leadTerritoryMatch);
+          if (cleanPinList.length > 0) lmAnd.push({ pincode: { $in: cleanPinList } });
+          lmPromise = LeadMaster.aggregate([
+            { $match: lmAnd.length === 1 ? lmAnd[0] : { $and: lmAnd } },
+            { $project: CONVERTED_LM_PROJECT }
+          ])
+            .allowDiskUse(true)
             .then((rows) => rows.filter(isConvertedEpcLead))
-            .catch(logQueryWarn('resolveAudience.LeadMaster', []))
-          : [],
+            .catch(logQueryWarn('resolveAudience.LeadMaster', []));
+        }
+      }
+
+      const [leads, adminEpcCompanies, convertedMarketingLeads, geoStatesAll] = await Promise.all([
+        isUnfilteredLeadQuery
+          ? getCachedWebsiteLeadsSnapshot(Boolean(inputConfig.refresh))
+          : WebsiteEpcLead.aggregate([{ $match: leadQuery }, { $project: WEBSITE_LEAD_PROJECT }])
+            .allowDiskUse(true)
+            .catch(logQueryWarn('resolveAudience.WebsiteEpcLead', [])),
+        getCachedEpcCompanies(companyQuery, companyFilterMeta),
+        lmPromise,
         getCachedGeoStates()
       ]);
 
@@ -1524,8 +1743,7 @@ const resolveAudience = async (inputConfig = {}) => {
         const isBuyer = Boolean(candidate.force_buyer) || ordersCount > 0 || (cleanPhone10 && buyerPhoneSet.has(cleanPhone10));
         const hasVerifiedFlag =
           Boolean(candidate.force_verified) ||
-          ['verified_automatic', 'verified_admin'].includes(candidate.gst_verification_status) ||
-          Boolean(candidate.gst_number && String(candidate.gst_number).trim().length >= 10);
+          ['verified_automatic', 'verified_admin'].includes(candidate.gst_verification_status);
         const isVerified = !isBuyer && hasVerifiedFlag;
         const isRegistered = !isBuyer && !isVerified;
 
@@ -1571,9 +1789,9 @@ const resolveAudience = async (inputConfig = {}) => {
         else if (isVerified) tierBreakdown.verified_epc++;
         else tierBreakdown.registered_epc++;
 
-        const candRegDate = candidate.gstin_registered_at || candidate.gst_registration_date || candidate.gstin_verified_at || candidate.created_at;
+        const candRegDate = candidate.gstin_registered_at || candidate.gst_registration_date || null;
         const verifiedExperience = candidate.verified_epc_subtype || (isVerified
-          ? (candRegDate && (Date.now() - new Date(candRegDate).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new')
+          ? (candRegDate ? ((Date.now() - new Date(candRegDate).getTime()) >= dynamicExperiencedDays * 86400 * 1000 ? 'experienced' : 'new') : 'pending_gst_date')
           : null);
 
         if (verified_experience === 'experienced' || verified_experience === 'new') {
@@ -1695,7 +1913,7 @@ const resolveAudience = async (inputConfig = {}) => {
           location_category: lm.location_category || '',
           gst_number: lm.gst_number,
           force_buyer: Boolean(lm.milestones?.epc_sales_converted?.has_order),
-          force_verified: Boolean(lm.gst_number && GSTIN_REGEX.test(String(lm.gst_number).trim())),
+          force_verified: Boolean(lm.milestones?.epc_registered?.gst_verified === true),
           lifetime_orders: lm.milestones?.epc_sales_converted?.total_orders || 0,
           marketing_consent: true,
           group_ids: lm.group_ids,

@@ -389,12 +389,15 @@ const list_loose_orders = async (req, res) => {
 
     const [epcOrders, fpoOrders] = await Promise.all([
       EpcOrder.find(epcQuery)
-        .populate('reseller_id', 'business_name name mobile email gst_number')
-        .populate('epc_id', 'company_name full_name name email mobile gstin')
+        .populate('reseller_id', 'business_name name mobile email gst_number state_name district_name')
+        .populate('epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name')
         .sort({ created_at: -1 })
         .lean(),
       FpoOrder.find(fpoQuery)
-        .populate('franchisee_id', 'business_name name mobile email gst_number address')
+        .populate('franchisee_id', 'business_name name mobile email gst_number address state_name district_name')
+        .populate('epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name state_name district_name')
+        .populate('state_id', 'name')
+        .populate('district_id', 'name')
         .sort({ created_at: -1 })
         .lean(),
     ]);
@@ -406,6 +409,9 @@ const list_loose_orders = async (req, res) => {
       const subtotalPaise = o.subtotal_paise || (o.items || []).reduce((acc, it) => acc + (it.total_price_paise || 0), 0);
       const taxPaise = o.tax_total_paise || (o.items || []).reduce((acc, it) => acc + (it.tax_paise || 0), 0);
       const grandTotalPaise = o.grand_total_paise || (subtotalPaise + taxPaise);
+      const buyerName = buyer.gstin_trade_name || buyer.name || buyer.gstin_legal_name || o.delivery_address?.contact_name || 'EPC Buyer Partner';
+      const buyerDistrict = o.delivery_address?.district_name || buyer.district_name || null;
+      const buyerState = o.delivery_address?.state_name || buyer.state_name || o.epc_profile_gst_state_snapshot?.primary_state_name || null;
 
       return {
         _id: o._id,
@@ -415,6 +421,8 @@ const list_loose_orders = async (req, res) => {
         order_number: o.order_number || `ORD-${String(o._id).slice(-8).toUpperCase()}`,
         routing_source: o.routing_source || 'direct_fallback',
         is_franchise_attributed: o.routing_source === 'primary_reseller' || Boolean(o.reseller_id),
+        created_by_role: o.acted_by_type ? String(o.acted_by_type).toUpperCase() : (o.reseller_id ? 'FRANCHISEE' : 'SOLAR_EPC'),
+        acted_by_name: o.acted_by_name || null,
         reseller: o.reseller_id ? {
           _id: partner._id,
           business_name: partner.business_name || partner.name || 'Gujarat SolarTech Enterprises',
@@ -423,10 +431,12 @@ const list_loose_orders = async (req, res) => {
         } : null,
         buyer: {
           _id: buyer._id || o.epc_id,
-          name: buyer.company_name || buyer.full_name || buyer.name || 'EPC Buyer Partner',
+          name: buyerName,
           email: buyer.email || 'N/A',
-          mobile: buyer.mobile || 'N/A',
+          mobile: buyer.whatsapp || buyer.registered_whatsapp || o.delivery_address?.contact_phone || 'N/A',
           gstin: buyer.gstin || 'N/A',
+          district_name: buyerDistrict,
+          state_name: buyerState,
         },
         total_kit_quantity: totalKits,
         subtotal_paise: subtotalPaise,
@@ -442,7 +452,11 @@ const list_loose_orders = async (req, res) => {
         reseller_margin_inr: Math.round((o.items || []).reduce((acc, it) => acc + (it.reseller_margin_paise || 0), 0)) / 100,
         status: (o.order_status || o.status || 'CONFIRMED').toUpperCase(),
         payment_status: (o.payment_status || (o.status === 'PAID' || o.status === 'COMPLETED' ? 'PAID' : 'PENDING')).toUpperCase(),
-        payment_utr: o.payment_utr || o.payment_reference || null,
+        payment_utr: o.payment_utr || o.payment_reference || o.offline_payment?.utr_number || null,
+        offline_payment: o.offline_payment || null,
+        payment_milestones: o.payment_milestones || null,
+        assigned_vehicle: o.assigned_vehicle || null,
+        dispatch_tracking: o.dispatch_tracking || null,
         delivery_address: o.delivery_address || null,
         items: (o.items || []).map((it) => ({
           item_name: it.item_name || 'Solar Combo Kit',
@@ -459,11 +473,16 @@ const list_loose_orders = async (req, res) => {
 
     const formattedFpo = fpoOrders.map((o) => {
       const partner = o.franchisee_id || {};
+      const epcDoc = o.epc_id || {};
       const totalKits = (o.items || []).reduce((acc, it) => acc + (it.quantity || 0), 0);
       const subtotalPaise = o.subtotal_paise || (o.items || []).reduce((acc, it) => acc + (it.total_price_paise || 0), 0);
       const taxPaise = o.tax_total_paise || (o.items || []).reduce((acc, it) => acc + (it.tax_paise || 0), 0);
       const grandTotalPaise = o.grand_total_paise || (subtotalPaise + taxPaise);
       const firstAlloc = (o.items || []).flatMap(it => it.epc_allocations || [])[0];
+      const fpoDistrict = o.delivery_location?.district_name || o.delivery_address?.district_name || o.customer_details?.district || epcDoc.district_name || o.district_id?.name || partner.district_name || null;
+      const fpoState = o.delivery_location?.state_name || o.delivery_address?.state_name || o.customer_details?.state || epcDoc.state_name || o.state_id?.name || partner.state_name || null;
+      const epcBuyerName = epcDoc.gstin_trade_name || epcDoc.name || epcDoc.gstin_legal_name || o.customer_details?.company_name || o.customer_details?.name || o.po_origin?.epc_company || o.po_origin?.epc_name || null;
+      const hasReseller = Boolean(o.franchisee_id);
 
       return {
         _id: o._id,
@@ -471,26 +490,40 @@ const list_loose_orders = async (req, res) => {
         order_type: 'loose_order',
         source_model: 'fpo_orders',
         order_number: o.po_number || `FPO-${String(o._id).slice(-8).toUpperCase()}`,
-        routing_source: 'franchise_portal',
-        is_franchise_attributed: true,
-        reseller: {
+        routing_source: hasReseller ? 'franchise_portal' : 'direct_fallback',
+        is_franchise_attributed: hasReseller,
+        created_by_role: o.created_by_role || (hasReseller ? 'FRANCHISEE' : 'SOLAR_EPC'),
+        creator_name: o.creator_name || o.acted_by_name || null,
+        reseller: hasReseller ? {
           _id: partner._id,
           business_name: partner.business_name || partner.name || 'Franchise Partner',
           mobile: partner.mobile || 'N/A',
           email: partner.email || 'N/A',
-        },
+        } : null,
         buyer: firstAlloc ? {
           _id: firstAlloc.epc_buyer_id,
-          name: firstAlloc.company_name || firstAlloc.buyer_name || 'Allocated EPC Partner',
-          email: partner.email || 'N/A',
-          mobile: partner.mobile || 'N/A',
-          gstin: firstAlloc.gstin || 'N/A',
+          name: firstAlloc.company_name || firstAlloc.buyer_name || epcBuyerName || 'Allocated EPC Partner',
+          email: epcDoc.email || partner.email || 'N/A',
+          mobile: epcDoc.whatsapp || epcDoc.registered_whatsapp || partner.mobile || 'N/A',
+          gstin: firstAlloc.gstin || epcDoc.gstin || 'N/A',
+          district_name: fpoDistrict,
+          state_name: fpoState,
+        } : epcBuyerName ? {
+          _id: epcDoc._id || o.epc_id,
+          name: epcBuyerName,
+          email: epcDoc.email || o.customer_details?.email || 'N/A',
+          mobile: epcDoc.whatsapp || epcDoc.registered_whatsapp || o.customer_details?.phone || 'N/A',
+          gstin: epcDoc.gstin || o.customer_details?.gstin || 'N/A',
+          district_name: fpoDistrict,
+          state_name: fpoState,
         } : {
           _id: partner._id,
           name: partner.business_name || partner.name || 'Regional Franchise Hub',
           email: partner.email || 'N/A',
           mobile: partner.mobile || 'N/A',
           gstin: partner.gst_number || 'N/A',
+          district_name: fpoDistrict,
+          state_name: fpoState,
         },
         total_kit_quantity: totalKits,
         subtotal_paise: subtotalPaise,
@@ -658,22 +691,50 @@ const update_order_stage = async (req, res) => {
 const assign_order_vehicle = async (req, res) => {
   try {
     const { id } = req.params;
-    const { vehicle_id, is_override, override_reason } = req.body;
+    const { vehicle_id, vehicle: vehiclePayload, driver = null, is_override, override_reason } = req.body;
     const admin_user_id = req.user?._id || req.user?.id || 'admin';
 
-    const order = await assignVehicleToOrder({
-      order_id: id,
-      vehicle_id,
-      admin_user_id,
-      is_override,
+    let vehicle = vehiclePayload || null;
+    if (!vehicle && vehicle_id && mongoose.Types.ObjectId.isValid(vehicle_id)) {
+      const { DeliveryVehicle } = require('../../warehouse-panel/models/company_warehouse_db');
+      vehicle = await DeliveryVehicle.findById(vehicle_id).lean();
+    }
+    if (!vehicle) {
+      return res.status(400).json({ status: 'error', message: 'Valid vehicle_id is required.' });
+    }
+
+    const isEpc = await EpcOrder.exists({ _id: id });
+    if (isEpc) {
+      const order = await assignVehicleToOrder({
+        order_id: id,
+        vehicle,
+        driver,
+        is_recommended: is_override !== true,
+        override_reason,
+        admin_user_id,
+        req,
+      });
+      return res.json({
+        status: 'success',
+        data: order,
+        message: 'Vehicle assigned to order successfully.',
+      });
+    }
+
+    const { assignVehicleToPo } = require('../services/franchisee.po.service');
+    const fpoOrder = await assignVehicleToPo({
+      po_id: id,
+      vehicle,
+      driver,
+      is_recommended: is_override !== true,
       override_reason,
+      admin_user_id,
       req,
     });
-
     return res.json({
       status: 'success',
-      data: order,
-      message: 'Vehicle assigned to order successfully.',
+      data: fpoOrder,
+      message: 'Vehicle assigned to PO order successfully.',
     });
   } catch (err) {
     console.error('[assign_order_vehicle] Error:', err);

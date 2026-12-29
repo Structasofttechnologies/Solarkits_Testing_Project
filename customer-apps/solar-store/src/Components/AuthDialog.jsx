@@ -17,6 +17,7 @@ import {
   FiZap 
 } from "react-icons/fi";
 import axios from "axios";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 // 🔒 Only show demo fill on localhost — never on live domains
 const isLocalhost =
@@ -26,6 +27,7 @@ const isLocalhost =
 export default function AuthDialog() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const showAuthDialog = useSelector((state) => state.slice.showAuthDialog);
   const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -64,11 +66,11 @@ export default function AuthDialog() {
 
     const identifier = emailOrPhone.trim();
     if (!identifier) {
-      setErrorMessage("Please enter your registered email or phone number.");
+      setErrorMessage(t("auth_err_identifier"));
       return;
     }
     if (!password) {
-      setErrorMessage("Please enter your account password.");
+      setErrorMessage(t("auth_err_password"));
       return;
     }
 
@@ -119,20 +121,20 @@ export default function AuthDialog() {
         dispatch(
           setAlert({
             type: "success",
-            message: `Welcome back, ${loggedUser.name || "Customer"}! You can now add kits to your cart.`,
+            message: t("auth_welcome_back", { name: loggedUser.name || t("auth_customer_fallback") }),
           })
         );
 
         handleClose();
       } else {
-        setErrorMessage(response.data.message || "Invalid credentials. Please verify and try again.");
+        setErrorMessage(response.data.message || t("auth_err_invalid"));
       }
     } catch (err) {
       if (err.name === "CanceledError" || err.code === "ERR_CANCELED") return;
       console.error("Login popup error:", err);
       const serverMsg = err.response?.data?.message || err.message;
       setErrorMessage(
-        serverMsg || "Unable to sign in. Please check your credentials or try again later."
+        serverMsg || t("auth_err_unable")
       );
     } finally {
       setLoading(false);
@@ -148,7 +150,7 @@ export default function AuthDialog() {
     <Dialog
       isOpen={showAuthDialog}
       onClose={handleClose}
-      title="Solar Store — Sign In to Continue"
+      title={t("auth_dialog_title")}
       size="sm"
     >
       <div className="space-y-4 pt-1">
@@ -159,10 +161,10 @@ export default function AuthDialog() {
           </div>
           <div>
             <h4 className="text-xs font-bold text-gray-900 dark:text-gray-100 leading-snug">
-              Account Required for Cart & Checkout
+              {t("auth_banner_title")}
             </h4>
             <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-tight mt-0.5">
-              Please sign in to add complete combo kits to your cart and place orders.
+              {t("auth_banner_desc")}
             </p>
           </div>
         </div>
@@ -180,7 +182,7 @@ export default function AuthDialog() {
           {/* Email or Phone */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-              Email Address or WhatsApp Number
+              {t("auth_label_identifier")}
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
@@ -193,7 +195,7 @@ export default function AuthDialog() {
                   setEmailOrPhone(e.target.value);
                   if (errorMessage) setErrorMessage("");
                 }}
-                placeholder="customer@solarkits.com or 7777939842"
+                placeholder={t("auth_placeholder_identifier")}
                 className="w-full pl-9 pr-3 py-2.5 text-xs bg-surface-hover dark:bg-slate-800/80 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-text-primary transition-all"
                 autoFocus
               />
@@ -204,14 +206,14 @@ export default function AuthDialog() {
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                Password
+                {t("auth_label_password")}
               </label>
               <button
                 type="button"
                 onClick={() => handleNavigateToAuth("/auth/forgot-password")}
                 className="text-[11px] font-semibold text-primary-600 hover:text-primary-700 dark:text-primary-400 hover:underline"
               >
-                Forgot Password?
+                {t("auth_forgot_password")}
               </button>
             </div>
             <div className="relative">
@@ -225,7 +227,7 @@ export default function AuthDialog() {
                   setPassword(e.target.value);
                   if (errorMessage) setErrorMessage("");
                 }}
-                placeholder="Enter account password"
+                placeholder={t("auth_placeholder_password")}
                 className="w-full pl-9 pr-10 py-2.5 text-xs bg-surface-hover dark:bg-slate-800/80 border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-text-primary transition-all"
               />
               <button
@@ -247,7 +249,7 @@ export default function AuthDialog() {
                 onChange={(e) => setRememberMe(e.target.checked)}
                 className="rounded text-primary focus:ring-primary h-3.5 w-3.5"
               />
-              <span>Remember me</span>
+              <span>{t("auth_remember_me")}</span>
             </label>
 
             {/* Demo Fill — localhost only */}
@@ -256,10 +258,10 @@ export default function AuthDialog() {
                 type="button"
                 onClick={fillDemoCredentials}
                 className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:underline bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded border border-amber-200/70 cursor-pointer"
-                title="Click to auto-fill verified demo customer credentials"
+                title={t("auth_demo_fill_title")}
               >
                 <FiZap className="text-amber-500" />
-                Demo Fill
+                {t("auth_demo_fill")}
               </button>
             )}
           </div>
@@ -279,12 +281,12 @@ export default function AuthDialog() {
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                 </svg>
-                Authenticating...
+                {t("auth_signing_in")}
               </span>
             ) : (
               <span className="flex items-center justify-center gap-1.5">
                 <FiLogIn className="text-base" />
-                Sign In & Continue
+                {t("auth_signin_btn")}
               </span>
             )}
           </Button>
@@ -296,7 +298,7 @@ export default function AuthDialog() {
             <div className="w-full border-t border-border" />
           </div>
           <div className="relative flex justify-center text-[10px] uppercase font-bold text-text-muted bg-surface px-2">
-            <span>New to SolarKits?</span>
+            <span>{t("auth_new_divider")}</span>
           </div>
         </div>
 
@@ -311,7 +313,7 @@ export default function AuthDialog() {
             leftIcon={<FiUserPlus />}
             className="rounded-xl font-semibold"
           >
-            Create a New Account
+            {t("auth_create_account_btn")}
           </Button>
           
           <div className="flex items-center justify-center gap-3 pt-1">
@@ -320,7 +322,7 @@ export default function AuthDialog() {
               onClick={() => handleNavigateToAuth("/auth/login")}
               className="text-[11px] text-primary-600 hover:text-primary-700 dark:text-primary-400 font-semibold hover:underline cursor-pointer"
             >
-              Open Full Sign In Page →
+              {t("auth_open_login_page")}
             </button>
             <span className="text-gray-300 dark:text-gray-600">•</span>
             <button
@@ -328,7 +330,7 @@ export default function AuthDialog() {
               onClick={handleClose}
               className="text-[11px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 font-medium cursor-pointer"
             >
-              Cancel
+              {t("auth_cancel")}
             </button>
           </div>
         </div>

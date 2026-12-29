@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { FiArrowLeft, FiTruck, FiAlertTriangle } from "react-icons/fi";
 import Navbar from "../landing/Navbar";
 import FooterSection from "../landing/FooterSection";
 import { getWebsiteLandingContent } from "../../services/websiteContentService";
+import Seo from "../../components/Seo";
 
 const FALLBACK_SHIPPING = {
   title: "Shipping & Logistics Policy",
@@ -39,12 +40,10 @@ const FALLBACK_SHIPPING = {
 };
 
 export default function ShippingPolicy() {
-  const navigate = useNavigate();
   const [policyData, setPolicyData] = useState(FALLBACK_SHIPPING);
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = "Shipping & Logistics Policy — Solarkits.in";
 
     getWebsiteLandingContent()
       .then((data) => {
@@ -57,12 +56,17 @@ export default function ShippingPolicy() {
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
+      <Seo
+        title="Shipping & Logistics Policy — Solarkits.in"
+        description="Learn about SolarKits India's pan-India insured delivery timelines, dispatch hubs, and heavy cargo logistics for solar kits."
+        path="/shipping-policy"
+      />
       <Navbar />
 
       <div style={{ paddingTop: "110px", paddingBottom: "80px", maxWidth: "900px", margin: "0 auto", paddingLeft: "24px", paddingRight: "24px" }}>
-        {/* Back Button */}
-        <button
-          onClick={() => navigate("/")}
+        {/* Back Link */}
+        <Link
+          to="/"
           style={{
             display: "inline-flex",
             alignItems: "center",
@@ -77,10 +81,11 @@ export default function ShippingPolicy() {
             cursor: "pointer",
             marginBottom: "28px",
             boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
+            textDecoration: "none",
           }}
         >
           <FiArrowLeft /> Back to Home
-        </button>
+        </Link>
 
         {/* Header Title */}
         <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "20px", padding: "36px 40px", marginBottom: "32px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>

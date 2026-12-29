@@ -22,7 +22,7 @@ const { india_solarshop_db: db } = require('../../config/databases');
 // ── Status History Entry ─────────────────────────────────────────────────────
 const statusHistorySchema = new mongoose.Schema({
   status: { type: String, required: true },
-  actor_type: { type: String, enum: ['reseller', 'epc_buyer', 'epc_partner', 'admin', 'system'], required: true },
+  actor_type: { type: String, enum: ['reseller', 'epc_buyer', 'epc_partner', 'admin', 'system', 'supplier', 'qr_customer'], required: true },
   actor_id: { type: mongoose.Schema.Types.ObjectId, default: null },
   actor_name: { type: String, default: null },
   comment: { type: String, default: null, trim: true, maxlength: 1000 },
@@ -51,7 +51,7 @@ const schema = new mongoose.Schema({
   // ── Who Raised ───────────────────────────────────────────────────────────
   raised_by_type: {
     type: String,
-    enum: ['reseller', 'epc_buyer', 'epc_partner'],
+    enum: ['reseller', 'epc_buyer', 'epc_partner', 'qr_customer'],
     required: true,
   },
   raised_by_id: {
@@ -193,6 +193,29 @@ const schema = new mongoose.Schema({
   // ── Resolution ───────────────────────────────────────────────────────────
   resolution_confirmed_at: { type: Date, default: null },
   closed_at: { type: Date, default: null },
+
+  // ── Plan A: Supplier / OEM Service Routing, QR & Replacement Serials (Additive) ──
+  service_owner_type: {
+    type: String,
+    enum: ['front_end', 'back_end', 'both', 'internal'],
+    default: 'internal',
+    index: true,
+  },
+  assigned_supplier_id: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+  assigned_supplier_name: { type: String, default: null },
+  qr_code: { type: String, default: null, index: true },
+  serial_number: { type: String, default: null, index: true },
+  product_brand: { type: String, default: null },
+  product_model: { type: String, default: null },
+  warranty_status: { type: String, enum: ['in_warranty', 'out_of_warranty', 'unknown'], default: 'unknown' },
+  assigned_engineer_name: { type: String, default: null },
+  assigned_engineer_phone: { type: String, default: null },
+  visit_status: { type: String, enum: ['pending', 'scheduled', 'visited', 'resolved'], default: 'pending' },
+  resolution_details: { type: String, default: null, maxlength: 2000 },
+  old_inverter_serial: { type: String, default: null },
+  replacement_inverter_serial: { type: String, default: null },
+  defective_return_status: { type: String, enum: ['na', 'pending', 'received', 'returned_to_oem'], default: 'na' },
+  replacement_stock_id: { type: mongoose.Schema.Types.ObjectId, default: null },
 
   // ── Soft Delete ──────────────────────────────────────────────────────────
   deleted_at: { type: Date, default: null },

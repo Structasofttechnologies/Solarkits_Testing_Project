@@ -1,0 +1,2 @@
+company_name,contact_person,mobile_number,email,state_name,district_name,cluster_name,remarks
+QA Conversion Lifecycle EPC,Ravi Test EPC,9999000701,test.conv.28dec@solarkitsqa.in,Gujarat,Ahmedabad,Ahmadabad Region,Walkthrough: Upload -> Signup (Registered EPC) -> Admin GST Approve (Verified EPC) -> Order (Buyer EPC)

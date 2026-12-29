@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
@@ -24,8 +24,11 @@ import {
   FaUniversity,
   FaUndoAlt,
   FaBan,
-  FaShoppingCart
+  FaShoppingCart,
+  FaExternalLinkAlt,
+  FaRoute
 } from "react-icons/fa";
+import { loadGoogleMaps } from "../../../components/LoadGoogleMaps";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/components/Button";
 import CustomTable from "@/components/CustomTable";
@@ -80,6 +83,363 @@ function getStageBadgeText(status) {
   return map[norm] || "Stage 1/8";
 }
 
+function formatAmendLocSummary(loc = {}) {
+  return [
+    loc?.address,
+    loc?.district_name || loc?.city,
+    loc?.state_name,
+    loc?.pincode,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function formatSiteTypeLabel(siteType) {
+  if (siteType === "epc_warehouse") return "EPC Warehouse";
+  if (siteType === "other") return "Other Site";
+  return "Project Site";
+}
+
+function AmendmentLocationMapModal({ amendment, initialFocus = "both", onClose }) {
+  const mapRef = useRef(null);
+  const mapInstanceRef = useRef(null);
+  const overlaysRef = useRef([]);
+  const [focusMode, setFocusMode] = useState(initialFocus || "both"); // 'both' | 'original' | 'proposed'
+  const [loading, setLoading] = useState(true);
+  const [fallbackEmbed, setFallbackEmbed] = useState(false);
+  const [distanceKm, setDistanceKm] = useState(null);
+  const [geoCoords, setGeoCoords] = useState({ orig: null, prop: null });
+
+  const orig = amendment?.original_location_snapshot || {};
+  const prop = amendment?.proposed_location || {};
+
+  const origSummary = formatAmendLocSummary(orig) || orig.state_name || "India";
+  const propSummary = formatAmendLocSummary(prop) || prop.state_name || "India";
+
+  const origGeoPrimary = [orig.address, orig.district_name || orig.city, orig.state_name, orig.pincode, "India"].filter(Boolean).join(", ");
+  const origGeoFallback = [orig.district_name || orig.city, orig.state_name, orig.pincode, "India"].filter(Boolean).join(", ");
+  const propGeoPrimary = [prop.address, prop.district_name || prop.city, prop.state_name, prop.pincode, "India"].filter(Boolean).join(", ");
+  const propGeoFallback = [prop.district_name || prop.city, prop.state_name, prop.pincode, "India"].filter(Boolean).join(", ");
+
+  useEffect(() => {
+    setFocusMode(initialFocus || "both");
+  }, [initialFocus, amendment?._id]);
+
+  useEffect(() => {
+    if (!amendment) return;
+    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+    if (!apiKey) {
+      setFallbackEmbed(true);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setFallbackEmbed(false);
+
+    const geocodeAddr = (geocoder, primary, fallback) =>
+      new Promise((resolve) => {
+        const tryQuery = (q, nextFallback) => {
+          if (!q) {
+            resolve(null);
+            return;
+          }
+          geocoder.geocode({ address: q, componentRestrictions: { country: "IN" } }, (results, status) => {
+            if (status === "OK" && results?.[0]?.geometry?.location) {
+              const loc = results[0].geometry.location;
+              resolve({ lat: loc.lat(), lng: loc.lng(), formatted: results[0].formatted_address });
+            } else if (nextFallback && nextFallback !== q) {
+              tryQuery(nextFallback, null);
+            } else {
+              resolve(null);
+            }
+          });
+        };
+        tryQuery(primary, fallback);
+      });
+
+    loadGoogleMaps(apiKey)
+      .then(async (gmaps) => {
+        if (cancelled) return;
+        const geocoder = new gmaps.Geocoder();
+        const [origPt, propPt] = await Promise.all([
+          orig.lat && orig.lng
+            ? Promise.resolve({ lat: Number(orig.lat), lng: Number(orig.lng) })
+            : geocodeAddr(geocoder, origGeoPrimary, origGeoFallback),
+          prop.lat && prop.lng
+            ? Promise.resolve({ lat: Number(prop.lat), lng: Number(prop.lng) })
+            : geocodeAddr(geocoder, propGeoPrimary, propGeoFallback),
+        ]);
+        if (cancelled) return;
+
+        if (!origPt && !propPt) {
+          setFallbackEmbed(true);
+          setLoading(false);
+          return;
+        }
+
+        setGeoCoords({ orig: origPt, prop: propPt });
+        if (origPt && propPt && gmaps.geometry?.spherical?.computeDistanceBetween) {
+          const meters = gmaps.geometry.spherical.computeDistanceBetween(
+            new gmaps.LatLng(origPt.lat, origPt.lng),
+            new gmaps.LatLng(propPt.lat, propPt.lng)
+          );
+          setDistanceKm(Math.round((meters / 1000) * 10) / 10);
+        } else {
+          setDistanceKm(null);
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFallbackEmbed(true);
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [amendment?._id, origGeoPrimary, origGeoFallback, propGeoPrimary, propGeoFallback]);
+
+  useEffect(() => {
+    if (loading || fallbackEmbed || !mapRef.current || !window.google?.maps) return;
+    const gmaps = window.google.maps;
+
+    if (!mapInstanceRef.current) {
+      mapInstanceRef.current = new gmaps.Map(mapRef.current, {
+        center: { lat: 22.3072, lng: 73.1812 },
+        zoom: 5,
+        mapTypeControl: false,
+        streetViewControl: false,
+        fullscreenControl: true,
+      });
+    }
+    const map = mapInstanceRef.current;
+
+    overlaysRef.current.forEach((o) => o.setMap?.(null));
+    overlaysRef.current = [];
+
+    const makePinIcon = (bg, label) => {
+      const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='36' height='48' viewBox='0 0 36 48'><path d='M18 0C8.1 0 0 8.1 0 18c0 13.5 18 30 18 30s18-16.5 18-30C36 8.1 27.9 0 18 0z' fill='${bg}' stroke='#fff' stroke-width='2'/><circle cx='18' cy='17' r='10' fill='#fff'/><text x='18' y='21' font-size='11' font-family='sans-serif' font-weight='900' fill='${bg}' text-anchor='middle'>${label}</text></svg>`;
+      return {
+        url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+        scaledSize: new gmaps.Size(34, 45),
+        anchor: new gmaps.Point(17, 45),
+      };
+    };
+
+    const bounds = new gmaps.LatLngBounds();
+    const showOrig = (focusMode === "both" || focusMode === "original") && geoCoords.orig;
+    const showProp = (focusMode === "both" || focusMode === "proposed") && geoCoords.prop;
+
+    if (showOrig) {
+      const markerA = new gmaps.Marker({
+        position: geoCoords.orig,
+        map,
+        icon: makePinIcon("#334155", "A"),
+        title: `Original: ${origSummary}`,
+      });
+      const infoA = new gmaps.InfoWindow({
+        content: `<div style="font-size:12px;color:#0f172a;max-width:220px;"><strong>A • Original Locked Location</strong><br/><span style="color:#475569">${origSummary}</span></div>`,
+      });
+      markerA.addListener("click", () => infoA.open(map, markerA));
+      if (focusMode === "original") infoA.open(map, markerA);
+      overlaysRef.current.push(markerA);
+      bounds.extend(geoCoords.orig);
+    }
+
+    if (showProp) {
+      const markerB = new gmaps.Marker({
+        position: geoCoords.prop,
+        map,
+        icon: makePinIcon("#d97706", "B"),
+        title: `Proposed: ${propSummary}`,
+      });
+      const infoB = new gmaps.InfoWindow({
+        content: `<div style="font-size:12px;color:#0f172a;max-width:220px;"><strong>B • Proposed New Location</strong><br/><span style="color:#b45309">${propSummary}</span></div>`,
+      });
+      markerB.addListener("click", () => infoB.open(map, markerB));
+      if (focusMode === "proposed") infoB.open(map, markerB);
+      overlaysRef.current.push(markerB);
+      bounds.extend(geoCoords.prop);
+    }
+
+    if (showOrig && showProp) {
+      const routeLine = new gmaps.Polyline({
+        path: [geoCoords.orig, geoCoords.prop],
+        geodesic: true,
+        strokeColor: "#d97706",
+        strokeOpacity: 0.85,
+        strokeWeight: 3,
+        map,
+      });
+      overlaysRef.current.push(routeLine);
+    }
+
+    if (!bounds.isEmpty()) {
+      if (showOrig && showProp) {
+        map.fitBounds(bounds, 60);
+      } else {
+        map.setCenter(showOrig ? geoCoords.orig : geoCoords.prop);
+        map.setZoom(11);
+      }
+    }
+  }, [loading, fallbackEmbed, focusMode, geoCoords, origSummary, propSummary]);
+
+  if (!amendment) return null;
+
+  const googleDirectionsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origGeoPrimary || origSummary)}&destination=${encodeURIComponent(propGeoPrimary || propSummary)}`;
+  const activeEmbedQuery = focusMode === "original" ? (origGeoPrimary || origSummary) : (propGeoPrimary || propSummary);
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+      <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-3xl bg-surface border border-border shadow-2xl overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-border flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-black text-text-primary flex items-center gap-2">
+              <FaMapMarkerAlt className="text-amber-500" />
+              Location Comparison Map — {amendment.amendment_number || amendment.po_number}
+            </h3>
+            <p className="text-xs text-text-muted mt-0.5">
+              Compare Original Locked Location (Pin A) vs Proposed New Location (Pin B)
+              {distanceKm != null ? ` • Straight-line shift: ~${distanceKm} km` : ""}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <a
+              href={googleDirectionsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <FaRoute size={11} />
+              <span>Directions in Google Maps</span>
+              <FaExternalLinkAlt size={10} />
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl hover:bg-surface-hover text-text-muted hover:text-text-primary cursor-pointer"
+            >
+              <FaTimes size={16} />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl border border-border bg-bg p-1 gap-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setFocusMode("both")}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${focusMode === "both" ? "bg-primary text-white" : "text-text-secondary hover:bg-surface-hover"}`}
+              >
+                Compare Both (A → B)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFocusMode("original")}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${focusMode === "original" ? "bg-slate-700 text-white" : "text-text-secondary hover:bg-surface-hover"}`}
+              >
+                Pin A: Original
+              </button>
+              <button
+                type="button"
+                onClick={() => setFocusMode("proposed")}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${focusMode === "proposed" ? "bg-amber-600 text-white" : "text-text-secondary hover:bg-surface-hover"}`}
+              >
+                Pin B: Proposed
+              </button>
+            </div>
+            {distanceKm != null && (
+              <span className="px-2.5 py-1 rounded-full text-xs font-black bg-amber-500/15 text-amber-700 border border-amber-500/30">
+                Approx. Distance: {distanceKm} km
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+            <div className="p-3 rounded-xl bg-bg border border-border">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-black uppercase text-slate-600">Pin A • Original Locked Location</div>
+                {orig.site_type && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold">
+                    {formatSiteTypeLabel(orig.site_type)}
+                  </span>
+                )}
+              </div>
+              <div className="font-bold text-text-primary mt-0.5">
+                {[orig.district_name || orig.city, orig.state_name, orig.pincode].filter(Boolean).join(", ") || "—"}
+              </div>
+              {orig.address && <div className="text-[11px] text-text-secondary">{orig.address}</div>}
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-300">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-black uppercase text-amber-700">Pin B • Proposed Location</div>
+                {prop.site_type && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                    {formatSiteTypeLabel(prop.site_type)}
+                  </span>
+                )}
+              </div>
+              <div className="font-bold text-text-primary mt-0.5">
+                {[prop.district_name || prop.city, prop.state_name, prop.pincode].filter(Boolean).join(", ") || "—"}
+              </div>
+              {prop.address && <div className="text-[11px] text-text-secondary">{prop.address}</div>}
+            </div>
+          </div>
+
+          <div className="w-full h-[360px] rounded-2xl border border-border overflow-hidden bg-bg relative">
+            {loading ? (
+              <div className="w-full h-full flex items-center justify-center text-xs font-bold text-text-muted">
+                Loading map view...
+              </div>
+            ) : fallbackEmbed ? (
+              focusMode === "both" ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 w-full h-full divide-y md:divide-y-0 md:divide-x divide-border">
+                  <div className="relative h-full">
+                    <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-slate-800/90 text-white text-[10px] font-bold">
+                      Pin A: Original
+                    </span>
+                    <iframe
+                      title="Original Location Map"
+                      className="w-full h-full border-0"
+                      loading="lazy"
+                      src={`https://maps.google.com/maps?q=${encodeURIComponent(origGeoPrimary || origSummary)}&output=embed`}
+                    />
+                  </div>
+                  <div className="relative h-full">
+                    <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-amber-600/90 text-white text-[10px] font-bold">
+                      Pin B: Proposed
+                    </span>
+                    <iframe
+                      title="Proposed Location Map"
+                      className="w-full h-full border-0"
+                      loading="lazy"
+                      src={`https://maps.google.com/maps?q=${encodeURIComponent(propGeoPrimary || propSummary)}&output=embed`}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <iframe
+                  title="Amendment Location Map"
+                  className="w-full h-full border-0"
+                  loading="lazy"
+                  src={`https://maps.google.com/maps?q=${encodeURIComponent(activeEmbedQuery)}&output=embed`}
+                />
+              )
+            ) : (
+              <div ref={mapRef} className="w-full h-full" />
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StatusBadge({ status }) {
   const norm = String(status || "SUBMITTED").toUpperCase();
   const cfg = STATUS_BADGES[norm] || { label: norm, bg: "#eff6ff", text: "#1d4ed8", border: "#93c5fd" };
@@ -120,6 +480,16 @@ export default function PoOrders({ moduleUniqueId }) {
 
   // PO Token Refund Requests State
   const [refundRequests, setRefundRequests] = useState([]);
+
+  // Plan B v2: PO Delivery Amendments & Loose Address Changes State
+  const [amendmentsList, setAmendmentsList] = useState([]);
+  const [addressChangesList, setAddressChangesList] = useState([]);
+  const [amendLoading, setAmendLoading] = useState(false);
+  const [amendFreightDraft, setAmendFreightDraft] = useState({});
+  const [amendNotesDraft, setAmendNotesDraft] = useState({});
+  const [amendReviewingId, setAmendReviewingId] = useState(null);
+  const [inlineAmendPo, setInlineAmendPo] = useState(null);
+  const [amendmentMapModal, setAmendmentMapModal] = useState(null);
   const [refundLoading, setRefundLoading] = useState(false);
   const [refundSearch, setRefundSearch] = useState("");
   const [refundStatusFilter, setRefundStatusFilter] = useState("");
@@ -174,6 +544,20 @@ export default function PoOrders({ moduleUniqueId }) {
     }
   }, [moduleUniqueId]);
 
+  const fetchDeliveryAmendments = useCallback(async () => {
+    setAmendLoading(true);
+    try {
+      const [amdRes, addrRes] = await Promise.all([
+        axios.get(`${API_URL}/quote-settings/delivery-amendments?unique_id=${moduleUniqueId || "ADM_PO_ORDERS"}&req_for=view`, { headers: authHeaderObj() }).catch(() => null),
+        axios.get(`${API_URL}/quote-settings/address-change-requests?unique_id=${moduleUniqueId || "ADM_PO_ORDERS"}&req_for=view`, { headers: authHeaderObj() }).catch(() => null),
+      ]);
+      if (amdRes?.data?.success) setAmendmentsList(amdRes.data.data || []);
+      if (addrRes?.data?.success) setAddressChangesList(addrRes.data.data || []);
+    } finally {
+      setAmendLoading(false);
+    }
+  }, [moduleUniqueId]);
+
   // ── Fetch Active Countries ────────────────────────────────────────────────
   const fetchActiveCountries = useCallback(async () => {
     try {
@@ -205,15 +589,17 @@ export default function PoOrders({ moduleUniqueId }) {
       fetchFpoOrders();
       fetchActiveCountries();
       fetchRefundRequests();
+      fetchDeliveryAmendments();
     }
-  }, [token, countryName, fetchFpoOrders, fetchActiveCountries, fetchRefundRequests]);
+  }, [token, countryName, fetchFpoOrders, fetchActiveCountries, fetchRefundRequests, fetchDeliveryAmendments]);
 
-  useSmartAutoRefresh(["orders"], () => {
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
     if (token) {
       fetchFpoOrders();
       fetchRefundRequests();
+      fetchDeliveryAmendments();
     }
-  }, 10000);
+  });
 
   // Current Country
   const currentCountry = activeCountries.find(
@@ -474,6 +860,56 @@ export default function PoOrders({ moduleUniqueId }) {
     }
   };
 
+  const resolvePoPartnerMeta = (order) => {
+    const firstAlloc = order?.items?.[0]?.epc_allocations?.[0] || null;
+    const epcDoc = order?.epc_id || order?.on_behalf_of_epc_id || order?.po_origin?.epc_id || null;
+    const epcName =
+      epcDoc?.gstin_trade_name ||
+      epcDoc?.name ||
+      epcDoc?.gstin_legal_name ||
+      order?.customer_details?.company_name ||
+      order?.customer_details?.name ||
+      order?.po_origin?.epc_company ||
+      order?.po_origin?.epc_name ||
+      firstAlloc?.company_name ||
+      firstAlloc?.buyer_name ||
+      (!order?.franchisee_id ? order?.creator_name : null) ||
+      null;
+    const district =
+      order?.delivery_location?.district_name ||
+      order?.delivery_address?.district_name ||
+      order?.customer_details?.district ||
+      epcDoc?.district_name ||
+      order?.district_id?.name ||
+      order?.franchisee_id?.district_name ||
+      "";
+    const state =
+      order?.delivery_location?.state_name ||
+      order?.delivery_address?.state_name ||
+      order?.customer_details?.state ||
+      epcDoc?.state_name ||
+      order?.state_id?.name ||
+      order?.franchisee_id?.state_name ||
+      "";
+    const epcLocation = [district, state].filter(Boolean).join(", ");
+    const epcContact =
+      epcDoc?.whatsapp ||
+      epcDoc?.registered_whatsapp ||
+      order?.customer_details?.phone ||
+      order?.delivery_location?.contact_phone ||
+      order?.delivery_address?.contact_phone ||
+      epcDoc?.email ||
+      order?.customer_details?.email ||
+      "";
+    const isDirectEpc =
+      !order?.franchisee_id ||
+      order?.created_by_role === "SOLAR_EPC" ||
+      order?.customer_type === "SOLAR_EPC" ||
+      order?.acted_by_type === "epc";
+    const isBde = order?.created_by_role === "BDE" || order?.acted_by_type === "bde";
+    return { epcDoc, epcName, district, state, epcLocation, epcContact, isDirectEpc, isBde };
+  };
+
   // Filtered Franchisee PO Orders
   const filteredFpoOrders = useMemo(() => {
     return fpoOrders.filter((o) => {
@@ -485,10 +921,13 @@ export default function PoOrders({ moduleUniqueId }) {
       if (fpoStatusFilter && o.status !== fpoStatusFilter) return false;
       if (fpoSearch) {
         const q = fpoSearch.toLowerCase();
+        const meta = resolvePoPartnerMeta(o);
         const num = (o.po_number || "").toLowerCase();
         const fName = (o.franchisee_id?.business_name || "").toLowerCase();
+        const eName = (meta.epcName || "").toLowerCase();
+        const loc = (meta.epcLocation || "").toLowerCase();
         const kitName = (o.items?.[0]?.item_name || "").toLowerCase();
-        return num.includes(q) || fName.includes(q) || kitName.includes(q);
+        return num.includes(q) || fName.includes(q) || eName.includes(q) || loc.includes(q) || kitName.includes(q);
       }
       return true;
     });
@@ -521,6 +960,371 @@ export default function PoOrders({ moduleUniqueId }) {
 
   const totalRefundRequestsCount = refundRequests.length;
   const pendingRefundsCount = refundRequests.filter((r) => r.status === "PENDING").length;
+  const pendingAmendmentsCount =
+    amendmentsList.filter((a) => a.status === "pending").length +
+    addressChangesList.filter((r) => r.status === "pending").length;
+
+  const getPendingAmendmentsForOrder = useCallback(
+    (order) => {
+      const ordId = order?._id ? String(order._id) : "";
+      const poNum = order?.po_number ? String(order.po_number).toUpperCase() : "";
+      return amendmentsList.filter(
+        (a) =>
+          a.status === "pending" &&
+          ((ordId && String(a.fpo_order_id?._id || a.fpo_order_id || "") === ordId) ||
+            (poNum && String(a.po_number || "").toUpperCase() === poNum))
+      );
+    },
+    [amendmentsList]
+  );
+
+  const renderAmendmentCard = (a, parentOrder = null) => {
+    const reqEpc =
+      (a.epc_id && typeof a.epc_id === "object" ? a.epc_id : null) ||
+      (a.on_behalf_of_epc_id && typeof a.on_behalf_of_epc_id === "object" ? a.on_behalf_of_epc_id : null) ||
+      (parentOrder?.epc_id && typeof parentOrder.epc_id === "object" ? parentOrder.epc_id : null);
+    const reqEpcName =
+      reqEpc?.gstin_trade_name ||
+      reqEpc?.name ||
+      reqEpc?.company_name ||
+      reqEpc?.gstin_legal_name ||
+      parentOrder?.customer_details?.company_name ||
+      parentOrder?.customer_details?.name ||
+      a.acted_by_name ||
+      "—";
+    const reqPhone =
+      reqEpc?.whatsapp ||
+      reqEpc?.registered_whatsapp ||
+      parentOrder?.customer_details?.phone ||
+      a.proposed_location?.contact_phone ||
+      "—";
+    const reqEmail = reqEpc?.email || parentOrder?.customer_details?.email || "—";
+    const reqLoc = [
+      reqEpc?.district_name || parentOrder?.customer_details?.district,
+      reqEpc?.state_name || a.epc_profile_gst_state_snapshot?.primary_state_name || parentOrder?.customer_details?.state,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const reqGstin = reqEpc?.gstin || a.epc_profile_gst_state_snapshot?.primary_gstin || parentOrder?.customer_details?.gstin || null;
+    const actorTypeLabel =
+      a.acted_by_type === "bde"
+        ? "BDE"
+        : a.acted_by_type === "reseller"
+          ? "Franchisee"
+          : a.acted_by_type === "admin"
+            ? "Admin"
+            : "Direct EPC";
+
+    const poSummary = a.po_summary || (parentOrder ? {
+      po_number: parentOrder.po_number,
+      status: parentOrder.status,
+      total_booked_quantity: parentOrder.total_booked_quantity || 0,
+      fulfilled_quantity: parentOrder.fulfilled_quantity || 0,
+      remaining_quantity: parentOrder.remaining_quantity ?? parentOrder.total_booked_quantity ?? 0,
+      grand_total_inr: Math.round((parentOrder.grand_total_paise || 0) / 100),
+      item_name: parentOrder.items?.[0]?.item_name || "Solar Kit",
+      created_at: parentOrder.created_at,
+    } : null);
+
+    const historyItems =
+      Array.isArray(a.previous_orders) && a.previous_orders.length > 0
+        ? a.previous_orders
+        : (parentOrder?.linked_repeat_orders || []).map((c) => ({
+            number: c.po_number,
+            type_label: "PO Drawdown",
+            status: c.status,
+            qty: c.total_quantity || (c.items || []).reduce((s, it) => s + (it.quantity || 0), 0),
+            amount_inr: Math.round((c.grand_total_paise || 0) / 100),
+            location: [c.delivery_location?.district_name || c.delivery_address?.district_name, c.delivery_location?.state_name || c.delivery_address?.state_name].filter(Boolean).join(", "),
+            item_name: c.items?.[0]?.item_name || "Solar Kit",
+            created_at: c.created_at,
+          }));
+
+    return (
+      <div key={a._id} className="p-4 rounded-2xl border border-border bg-bg space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono font-black text-sm text-text-primary">{a.amendment_number}</span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-700">PO: {a.po_number}</span>
+            {a.is_cross_state_after && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-600 text-white">
+                Cross-State ({a.tax_type || "IGST"})
+              </span>
+            )}
+          </div>
+          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${a.status === "approved" ? "bg-emerald-500/15 text-emerald-700" : a.status === "rejected" ? "bg-rose-500/15 text-rose-700" : "bg-amber-500/15 text-amber-700"}`}>
+            {a.status}
+          </span>
+        </div>
+
+        {/* Requester & EPC Details */}
+        <div className="p-3 rounded-xl bg-surface border border-border space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[10px] font-black uppercase text-text-muted">Requested By:</span>
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-cyan-50 text-cyan-800 border border-cyan-200">
+                {actorTypeLabel}
+              </span>
+              <span className="font-bold text-text-primary">{a.acted_by_name || reqEpcName}</span>
+            </div>
+            {a.created_at && (
+              <span className="text-[10px] text-text-muted">
+                {new Date(a.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-text-secondary">
+            <div><strong>EPC:</strong> <span className="text-text-primary font-semibold">{reqEpcName}</span></div>
+            <div><strong>Location:</strong> <span className="text-primary font-semibold">{reqLoc || "—"}</span></div>
+            <div><strong>Phone / Email:</strong> {reqPhone} {reqEmail !== "—" ? `• ${reqEmail}` : ""}</div>
+            <div><strong>GSTIN:</strong> <span className="font-mono">{reqGstin || "—"}</span></div>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase text-text-muted">
+              Location Comparison (Original vs Proposed)
+            </span>
+            <button
+              type="button"
+              onClick={() => setAmendmentMapModal({ amendment: a, initialFocus: "both" })}
+              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <FaMapMarkerAlt size={11} />
+              <span>View in Map</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="p-3 rounded-xl bg-surface border border-border space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-black uppercase text-text-muted">Original Locked Location</div>
+                <button
+                  type="button"
+                  onClick={() => setAmendmentMapModal({ amendment: a, initialFocus: "original" })}
+                  className="text-[10px] font-bold text-blue-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <FaMapMarkerAlt size={9} /> View in Map
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                <span className="font-bold text-text-primary">
+                  {[a.original_location_snapshot?.district_name, a.original_location_snapshot?.state_name, a.original_location_snapshot?.pincode].filter(Boolean).join(", ") || "—"}
+                </span>
+                {a.original_location_snapshot?.site_type && (
+                  <span className="px-1.5 py-0.5 rounded bg-surface-hover border border-border text-[9px] font-bold text-text-secondary">
+                    {formatSiteTypeLabel(a.original_location_snapshot.site_type)}
+                  </span>
+                )}
+              </div>
+              {a.original_location_snapshot?.address && (
+                <div className="text-[11px] text-text-secondary">{a.original_location_snapshot.address}</div>
+              )}
+              {(a.original_location_snapshot?.contact_person || a.original_location_snapshot?.contact_phone) && (
+                <div className="text-[10px] text-text-muted">
+                  Contact: {[a.original_location_snapshot?.contact_person, a.original_location_snapshot?.contact_phone].filter(Boolean).join(" • ")}
+                </div>
+              )}
+            </div>
+            <div className="p-3 rounded-xl bg-surface border border-amber-300 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-black uppercase text-amber-700">Proposed Location</div>
+                <button
+                  type="button"
+                  onClick={() => setAmendmentMapModal({ amendment: a, initialFocus: "proposed" })}
+                  className="text-[10px] font-bold text-amber-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <FaMapMarkerAlt size={9} /> View in Map
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                <span className="font-bold text-text-primary">
+                  {[a.proposed_location?.district_name, a.proposed_location?.state_name, a.proposed_location?.pincode].filter(Boolean).join(", ") || "—"}
+                </span>
+                {a.proposed_location?.site_type && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[9px] font-bold text-amber-800">
+                    {formatSiteTypeLabel(a.proposed_location.site_type)}
+                  </span>
+                )}
+              </div>
+              {a.proposed_location?.address && (
+                <div className="text-[11px] text-text-primary">{a.proposed_location.address}</div>
+              )}
+              {(a.proposed_location?.contact_person || a.proposed_location?.contact_phone) && (
+                <div className="text-[10px] text-text-muted">
+                  Contact: {[a.proposed_location?.contact_person, a.proposed_location?.contact_phone].filter(Boolean).join(" • ")}
+                </div>
+              )}
+              {(a.proposed_location?.delivery_instructions || a.proposed_location?.map_link) && (
+                <div className="text-[10px] text-text-muted flex flex-wrap items-center gap-2 pt-0.5">
+                  {a.proposed_location?.delivery_instructions && (
+                    <span>Note: {a.proposed_location.delivery_instructions}</span>
+                  )}
+                  {a.proposed_location?.map_link && (
+                    <a href={a.proposed_location.map_link} target="_blank" rel="noreferrer" className="text-blue-600 underline font-bold">
+                      Open Map Link
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="text-[11px] text-text-secondary flex flex-wrap items-center gap-2">
+          <span><strong>Reason:</strong> {a.reason}</span>
+          {a.supporting_doc_url && (
+            <a href={a.supporting_doc_url} target="_blank" rel="noreferrer" className="text-primary font-bold underline">
+              View Supporting Doc
+            </a>
+          )}
+        </div>
+
+        {/* Previous Order & Drawdown History */}
+        <div className="p-3 rounded-xl bg-surface border border-border space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase text-text-muted">
+              PO Summary &amp; Previous Order History ({historyItems.length})
+            </span>
+            {poSummary && (
+              <span className="text-[10px] font-bold text-text-secondary">
+                {poSummary.item_name} • Quota: <strong className="text-text-primary">{poSummary.fulfilled_quantity}/{poSummary.total_booked_quantity} Kits</strong> ({poSummary.remaining_quantity} left)
+              </span>
+            )}
+          </div>
+          {historyItems.length > 0 ? (
+            <div className="max-h-36 overflow-y-auto divide-y divide-border/60 rounded-lg border border-border/70 bg-bg/60">
+              {historyItems.map((h, idx) => (
+                <div key={`${h.number}-${idx}`} className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    <span className="font-mono font-bold text-text-primary">{h.number}</span>
+                    <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      {h.type_label}
+                    </span>
+                    <span className="text-text-secondary truncate max-w-[170px]" title={h.item_name}>
+                      {h.qty ? `${h.qty} Kits • ` : ""}{h.item_name}
+                    </span>
+                    {h.location && <span className="text-[10px] text-text-muted">({h.location})</span>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-bold text-text-primary">₹{Number(h.amount_inr || 0).toLocaleString("en-IN")}</span>
+                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-surface-hover border border-border text-text-secondary uppercase">
+                      {h.status}
+                    </span>
+                    {h.created_at && (
+                      <span className="text-[10px] text-text-muted">
+                        {new Date(h.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[11px] text-text-muted italic">
+              No prior drawdowns or past orders recorded yet for this EPC.
+            </div>
+          )}
+        </div>
+
+        {a.status === "pending" && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
+            <input
+              type="number"
+              placeholder={`Revised Freight ₹ (Orig: ₹${Math.round((a.original_freight_paise || 0) / 100)})`}
+              value={amendFreightDraft[a._id] ?? ""}
+              onChange={(e) => setAmendFreightDraft((p) => ({ ...p, [a._id]: e.target.value }))}
+              className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs w-52"
+            />
+            <input
+              type="text"
+              placeholder="Tax review & approval notes..."
+              value={amendNotesDraft[a._id] ?? ""}
+              onChange={(e) => setAmendNotesDraft((p) => ({ ...p, [a._id]: e.target.value }))}
+              className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs flex-1 min-w-[180px]"
+            />
+            <button
+              type="button"
+              disabled={amendReviewingId === a._id}
+              onClick={() => handleReviewPoAmendment(a._id, "approved", a.is_cross_state_after ? "IGST" : "CGST_SGST")}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
+            >
+              Approve Amendment
+            </button>
+            <button
+              type="button"
+              disabled={amendReviewingId === a._id}
+              onClick={() => handleReviewPoAmendment(a._id, "rejected", a.tax_type)}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer"
+            >
+              Reject
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const handleReviewPoAmendment = async (amendmentId, decision, taxType) => {
+    setAmendReviewingId(amendmentId);
+    try {
+      const freightRupees = amendFreightDraft[amendmentId];
+      const revised_freight_paise =
+        freightRupees !== undefined && freightRupees !== "" ? Math.round(Number(freightRupees) * 100) : null;
+      const res = await axios.post(
+        `${API_URL}/quote-settings/delivery-amendments/${amendmentId}/review`,
+        {
+          decision,
+          revised_freight_paise,
+          tax_type: taxType,
+          tax_review_status: decision === "approved" ? "verified" : "pending",
+          tax_review_notes: amendNotesDraft[amendmentId] || "",
+          review_remarks: amendNotesDraft[amendmentId] || `Amendment ${decision} by Admin`,
+        },
+        { headers: authHeaderObj() }
+      );
+      if (res.data?.success) {
+        dispatch(setAlert({ type: "success", message: res.data.message || `Amendment ${decision}` }));
+        await fetchDeliveryAmendments();
+        fetchFpoOrders();
+        if (inlineAmendPo) {
+          const remainingForPo = amendmentsList.filter(
+            (a) =>
+              a._id !== amendmentId &&
+              a.status === "pending" &&
+              ((inlineAmendPo._id && String(a.fpo_order_id?._id || a.fpo_order_id || "") === String(inlineAmendPo._id)) ||
+                (inlineAmendPo.po_number && String(a.po_number || "").toUpperCase() === String(inlineAmendPo.po_number).toUpperCase()))
+          );
+          if (remainingForPo.length === 0) {
+            setInlineAmendPo(null);
+          }
+        }
+      }
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to review amendment" }));
+    } finally {
+      setAmendReviewingId(null);
+    }
+  };
+
+  const handleReviewAddressChange = async (requestId, decision) => {
+    setAmendReviewingId(requestId);
+    try {
+      const res = await axios.post(
+        `${API_URL}/quote-settings/address-change-requests/${requestId}/review`,
+        { decision, review_remarks: amendNotesDraft[requestId] || `Address change ${decision}` },
+        { headers: authHeaderObj() }
+      );
+      if (res.data?.success) {
+        dispatch(setAlert({ type: "success", message: res.data.message || `Request ${decision}` }));
+        fetchDeliveryAmendments();
+      }
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to review address change" }));
+    } finally {
+      setAmendReviewingId(null);
+    }
+  };
   const approvedRefundsCount = refundRequests.filter((r) => ["APPROVED", "PROCESSED"].includes(r.status)).length;
   const totalSettledRefundPaise = refundRequests
     .filter((r) => ["APPROVED", "PROCESSED"].includes(r.status))
@@ -578,6 +1382,21 @@ export default function PoOrders({ moduleUniqueId }) {
               {pendingRefundsCount > 0 && (
                 <span className="inline-flex items-center justify-center px-1.5 py-0.2 text-[9px] font-black rounded-full bg-amber-400 text-amber-950 ml-0.5">
                   {pendingRefundsCount} new
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setActiveTab("delivery_amendments")}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer relative ${activeTab === "delivery_amendments"
+                  ? "bg-white text-primary shadow-lg"
+                  : "text-white/80 hover:text-white"
+                }`}
+            >
+              <FaTruckMoving size={13} />
+              <span>Delivery Amendments ({amendmentsList.length + addressChangesList.length})</span>
+              {pendingAmendmentsCount > 0 && (
+                <span className="inline-flex items-center justify-center px-1.5 py-0.2 text-[9px] font-black rounded-full bg-amber-400 text-amber-950 ml-0.5">
+                  {pendingAmendmentsCount} pending
                 </span>
               )}
             </button>
@@ -693,7 +1512,7 @@ export default function PoOrders({ moduleUniqueId }) {
           <CustomTable
             headers={[
               { key: "po_number", label: "PO Number & Date" },
-              { key: "franchisee", label: "Franchisee Partner" },
+              { key: "franchisee", label: "Partner / Initiated By" },
               { key: "po_type_quota", label: "PO Type & Quota" },
               { key: "token_deposit", label: "Token Deposit" },
               { key: "product", label: "Product & Kit" },
@@ -714,6 +1533,7 @@ export default function PoOrders({ moduleUniqueId }) {
               const allocationsList = item.epc_allocations || [];
               const grandTotal = (order.grand_total_paise || 0) / 100;
               const hasPendingReceipt = allocationsList.some((a) => a.payment_status === "RECEIPT_SUBMITTED");
+              const partnerMeta = resolvePoPartnerMeta(order);
 
               return (
                 <tr
@@ -742,14 +1562,53 @@ export default function PoOrders({ moduleUniqueId }) {
                     </div>
                   </td>
 
-                  {/* Franchisee Partner */}
+                  {/* Partner / Initiated By */}
                   <td className="px-5 py-4">
-                    <div className="font-bold text-text-primary text-xs max-w-[170px] truncate" title={order.franchisee_id?.business_name}>
-                      {order.franchisee_id?.business_name || "Franchisee Account"}
-                    </div>
-                    <div className="text-[11px] text-text-muted font-medium mt-0.5 max-w-[170px] truncate">
-                      {order.franchisee_id?.mobile || order.franchisee_id?.email || "Partner"}
-                    </div>
+                    {partnerMeta.isDirectEpc ? (
+                      <div className="space-y-0.5 max-w-[200px]">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-text-primary text-xs truncate" title={partnerMeta.epcName || "Solar EPC"}>
+                            {partnerMeta.epcName || "Solar EPC"}
+                          </span>
+                          <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-cyan-50 text-cyan-700 border border-cyan-200 shrink-0">
+                            Direct EPC
+                          </span>
+                        </div>
+                        {partnerMeta.epcLocation && (
+                          <div className="text-[11px] font-semibold text-primary truncate" title={partnerMeta.epcLocation}>
+                            {partnerMeta.epcLocation}
+                          </div>
+                        )}
+                        {partnerMeta.epcContact && (
+                          <div className="text-[10px] text-text-muted truncate" title={partnerMeta.epcContact}>
+                            {partnerMeta.epcContact}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-0.5 max-w-[200px]">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-text-primary text-xs truncate" title={partnerMeta.isBde ? (order.acted_by_name || order.creator_name) : order.franchisee_id?.business_name}>
+                            {partnerMeta.isBde
+                              ? (order.acted_by_name || order.creator_name || "BDE")
+                              : (order.franchisee_id?.business_name || order.creator_name || "Franchisee Account")}
+                          </span>
+                          <span className={`px-1.5 py-0.2 rounded text-[9px] font-black uppercase shrink-0 ${partnerMeta.isBde ? "bg-blue-50 text-blue-700 border border-blue-200" : "bg-purple-50 text-purple-700 border border-purple-200"}`}>
+                            {partnerMeta.isBde ? "BDE" : "Franchisee"}
+                          </span>
+                        </div>
+                        {partnerMeta.epcName && (
+                          <div className="text-[11px] font-semibold text-text-secondary truncate" title={partnerMeta.epcName}>
+                            EPC: {partnerMeta.epcName}
+                          </div>
+                        )}
+                        {(partnerMeta.epcLocation || order.franchisee_id?.mobile || order.franchisee_id?.email) && (
+                          <div className="text-[10px] text-text-muted truncate">
+                            {partnerMeta.epcLocation || order.franchisee_id?.mobile || order.franchisee_id?.email}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </td>
 
                   {/* PO Type & Quota */}
@@ -762,6 +1621,10 @@ export default function PoOrders({ moduleUniqueId }) {
                       ) : (order.items?.[0]?.epc_allocations || []).length > 0 ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 border border-blue-200">
                           Single PO ({order.items[0].epc_allocations[0].company_name || order.items[0].epc_allocations[0].buyer_name || "1 EPC"})
+                        </span>
+                      ) : partnerMeta.epcName ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black bg-cyan-50 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-300 border border-cyan-200 max-w-[180px] truncate" title={`Single PO (${partnerMeta.epcName})`}>
+                          Single PO ({partnerMeta.epcName})
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200">
@@ -785,21 +1648,42 @@ export default function PoOrders({ moduleUniqueId }) {
 
                   {/* Token Deposit */}
                   <td className="px-5 py-4 whitespace-nowrap">
-                    {order.token_amount_paise > 0 ? (
-                      <div>
-                        <div className="font-black text-emerald-600 dark:text-emerald-400 text-xs">
-                          ₹{Math.round(order.token_amount_paise / 100).toLocaleString("en-IN")}
+                    {order.token_amount_paise > 0 ? (() => {
+                      const tokenINR = Math.round(order.token_amount_paise / 100);
+                      const bookedQty = Number(order.total_booked_quantity || order.total_quantity || order.items?.[0]?.quantity || 0);
+                      const fulfilledQty = Number(order.fulfilled_quantity || 0);
+                      const remainingQty = order.remaining_quantity != null ? Number(order.remaining_quantity) : Math.max(0, bookedQty - fulfilledQty);
+                      const perKitINR = bookedQty > 0 ? Math.round(tokenINR / bookedQty) : 0;
+                      const appliedPenINR = Math.round((order.applicable_penalty_paise || 0) / 100);
+                      const livePenINR = appliedPenINR > 0 ? appliedPenINR : Math.min(tokenINR, remainingQty * perKitINR);
+                      return (
+                        <div className="space-y-0.5">
+                          <div className="font-black text-emerald-600 dark:text-emerald-400 text-xs">
+                            ₹{tokenINR.toLocaleString("en-IN")}
+                          </div>
+                          {perKitINR > 0 && (
+                            <div className="text-[10px] font-semibold text-text-muted">
+                              ₹{perKitINR.toLocaleString("en-IN")}/kit •{" "}
+                              {remainingQty === 0 ? (
+                                <span className="text-emerald-600 font-bold">₹0 Pen</span>
+                              ) : (
+                                <span className="text-rose-600 font-bold">
+                                  {appliedPenINR > 0 ? "Pen:" : "Risk:"} ₹{livePenINR.toLocaleString("en-IN")}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-black ${order.token_payment_status === "ADJUSTED"
+                              ? "bg-blue-100 text-blue-800"
+                              : order.token_payment_status === "PAID"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}>
+                            {order.token_payment_status || "PENDING"}
+                          </span>
                         </div>
-                        <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-black ${order.token_payment_status === "ADJUSTED"
-                            ? "bg-blue-100 text-blue-800"
-                            : order.token_payment_status === "PAID"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-amber-100 text-amber-800"
-                          }`}>
-                          {order.token_payment_status || "PENDING"}
-                        </span>
-                      </div>
-                    ) : order.token_adjusted_paise > 0 ? (
+                      );
+                    })() : order.token_adjusted_paise > 0 ? (
                       <div>
                         <div className="font-black text-emerald-600 text-xs">
                           -₹{Math.round(order.token_adjusted_paise / 100).toLocaleString("en-IN")}
@@ -848,6 +1732,17 @@ export default function PoOrders({ moduleUniqueId }) {
                         >
                           {allocationsList.map((a) => `${a.company_name || a.buyer_name} (${a.allocated_quantity})`).join(", ")}
                         </div>
+                      </div>
+                    ) : partnerMeta.epcName ? (
+                      <div className="space-y-0.5 max-w-[200px]">
+                        <div className="text-xs font-bold text-text-primary truncate" title={partnerMeta.epcName}>
+                          {partnerMeta.epcName}
+                        </div>
+                        {partnerMeta.epcLocation && (
+                          <div className="text-[10px] text-text-muted truncate" title={partnerMeta.epcLocation}>
+                            {partnerMeta.epcLocation}
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <span className="text-xs text-text-muted italic">Direct Purchase</span>
@@ -943,6 +1838,21 @@ export default function PoOrders({ moduleUniqueId }) {
                   {/* Actions */}
                   <td className="px-5 py-4 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-2">
+                      {(() => {
+                        const rowPendingAmends = getPendingAmendmentsForOrder(order);
+                        if (rowPendingAmends.length === 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setInlineAmendPo(order)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-amber-500 hover:bg-amber-600 text-white shadow-xs hover:shadow-md transition-all cursor-pointer whitespace-nowrap animate-pulse"
+                            title="Review Pending Warehouse / Delivery Amendment Request"
+                          >
+                            <FaExclamationTriangle size={11} />
+                            <span>WH Change Req ({rowPendingAmends.length})</span>
+                          </button>
+                        );
+                      })()}
                       <button
                         onClick={() => {
                           setJourneyOrder(order);
@@ -1282,37 +2192,134 @@ export default function PoOrders({ moduleUniqueId }) {
         </div>
       )}
 
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {/* TAB 3: PO DELIVERY AMENDMENTS & LOOSE ADDRESS CHANGE REVIEWS              */}
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {activeTab === "delivery_amendments" && (
+        <div className="space-y-6">
+          <div className="card p-5 border border-border space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-black text-text-primary">
+                  Bulk PO Delivery Amendments (Freight Re-Costing &amp; Tax Review)
+                </h2>
+                <p className="text-xs text-text-secondary">
+                  Review requested changes to locked PO warehouses/addresses. Historical dispatches remain preserved.
+                </p>
+              </div>
+              <Button size="sm" onClick={fetchDeliveryAmendments} disabled={amendLoading}>
+                {amendLoading ? "Refreshing..." : "Refresh"}
+              </Button>
+            </div>
+
+            {amendmentsList.length === 0 ? (
+              <p className="text-xs text-text-muted py-6 text-center">No PO delivery amendment requests found.</p>
+            ) : (
+              <div className="space-y-3">
+                {amendmentsList.map((a) => renderAmendmentCard(a))}
+              </div>
+            )}
+          </div>
+
+          <div className="card p-5 border border-border space-y-4">
+            <h2 className="text-base font-black text-text-primary">
+              Loose Order Post-Confirmation Address Change Requests ({addressChangesList.length})
+            </h2>
+            {addressChangesList.length === 0 ? (
+              <p className="text-xs text-text-muted py-4 text-center">No loose address change requests found.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {addressChangesList.map((r) => (
+                  <div key={r._id} className="p-3.5 rounded-xl border border-border bg-bg flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-text-primary">
+                        {r.request_number} • Order: {r.order_number || r.order_id}
+                      </div>
+                      <div className="text-[11px] text-text-secondary">
+                        Proposed PIN: <strong>{r.proposed_address?.pincode || "—"}</strong> • Address: {r.proposed_address?.line || r.proposed_address?.address || "—"}
+                      </div>
+                      <div className="text-[11px] text-text-muted">Reason: {r.reason}</div>
+                    </div>
+                    {r.status === "pending" ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={amendReviewingId === r._id}
+                          onClick={() => handleReviewAddressChange(r._id, "approved")}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={amendReviewingId === r._id}
+                          onClick={() => handleReviewAddressChange(r._id, "rejected")}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-200 text-slate-700">{r.status}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ── ADMIN / ACCOUNTS ORDER REVIEW & ACTION MODAL ────────────────────── */}
       {selectedOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
           <div className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-surface border border-border shadow-2xl overflow-hidden z-10">
             <div className="p-6 border-b border-border flex items-center justify-between">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-black text-text-primary">
-                    Franchisee PO Order: {selectedOrder.po_number}
-                  </h2>
-                  <StatusBadge status={selectedOrder.status} />
-                </div>
-                <p className="text-xs text-text-muted mt-0.5">
-                  Partner: <strong className="text-text-primary">{selectedOrder.franchisee_id?.business_name || "Franchisee"}</strong> • Plan: <strong className="text-primary">{selectedOrder.plan_id?.name || "Standard Plan"}</strong>
-                </p>
-                {/* Creator Attribution */}
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="text-[10px] text-text-muted font-bold">Created By:</span>
-                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase ${selectedOrder.created_by_role === "BDE"
-                      ? "bg-blue-100 text-blue-800 border border-blue-200"
-                      : "bg-purple-100 text-purple-800 border border-purple-200"
+            {(() => {
+              const modalPartner = resolvePoPartnerMeta(selectedOrder);
+              return (
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-lg font-black text-text-primary">
+                      {modalPartner.isDirectEpc ? "EPC PO Order" : "Franchisee PO Order"}: {selectedOrder.po_number}
+                    </h2>
+                    <StatusBadge status={selectedOrder.status} />
+                  </div>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    {modalPartner.isDirectEpc ? (
+                      <>
+                        EPC: <strong className="text-text-primary">{modalPartner.epcName || "Solar EPC"}</strong>
+                        {modalPartner.epcLocation && <> • <strong className="text-primary">{modalPartner.epcLocation}</strong></>}
+                      </>
+                    ) : (
+                      <>
+                        Partner: <strong className="text-text-primary">{selectedOrder.franchisee_id?.business_name || "Franchisee"}</strong>
+                        {modalPartner.epcName && <> • EPC: <strong className="text-text-primary">{modalPartner.epcName}</strong></>}
+                        {modalPartner.epcLocation && <> ({modalPartner.epcLocation})</>}
+                      </>
+                    )} • Plan: <strong className="text-primary">{selectedOrder.plan_id?.name || "Standard Plan"}</strong>
+                  </p>
+                  {/* Creator Attribution */}
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className="text-[10px] text-text-muted font-bold">Initiated By:</span>
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                      modalPartner.isDirectEpc
+                        ? "bg-cyan-100 text-cyan-800 border border-cyan-200"
+                        : modalPartner.isBde
+                          ? "bg-blue-100 text-blue-800 border border-blue-200"
+                          : "bg-purple-100 text-purple-800 border border-purple-200"
                     }`}>
-                    {selectedOrder.created_by_role === "BDE" ? "BDE" : "Franchisee Partner"}
-                  </span>
-                  {(selectedOrder.creator_name || selectedOrder.creator_code) && (
-                    <span className="text-[11px] font-bold text-text-secondary">
-                      ({selectedOrder.creator_name || selectedOrder.creator_code})
+                      {modalPartner.isDirectEpc ? "Direct EPC" : modalPartner.isBde ? "BDE" : "Franchisee Partner"}
                     </span>
-                  )}
+                    {(modalPartner.epcName || selectedOrder.creator_name || selectedOrder.creator_code) && (
+                      <span className="text-[11px] font-bold text-text-secondary">
+                        ({modalPartner.isDirectEpc ? (modalPartner.epcName || selectedOrder.creator_name) : (selectedOrder.creator_name || selectedOrder.creator_code)})
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
+              );
+            })()}
               <button
                 onClick={() => setSelectedOrder(null)}
                 className="p-2 rounded-xl hover:bg-surface-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer"
@@ -1394,17 +2401,28 @@ export default function PoOrders({ moduleUniqueId }) {
                 const daysLeft = expiryDate
                   ? Math.ceil((new Date(expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
                   : null;
+                const createdMs = new Date(selectedOrder.created_at || selectedOrder.createdAt || Date.now()).getTime();
+                const daysElapsed = Math.max(0, Math.floor((Date.now() - createdMs) / (1000 * 60 * 60 * 24)));
                 const tokenPaid = (selectedOrder.token_amount_paise || 0) / 100;
                 const tokenAdjusted = (selectedOrder.token_adjusted_total_paise || selectedOrder.token_adjusted_paise || 0) / 100;
-                const escrowBal = (selectedOrder.token_balance_paise || (selectedOrder.token_amount_paise - (selectedOrder.token_adjusted_total_paise || selectedOrder.token_adjusted_paise || 0))) / 100;
-                const penaltyAmt = (selectedOrder.applicable_penalty_paise || 0) / 100;
-                const refundableToken = (selectedOrder.refundable_token_paise || 0) / 100;
+                const escrowBal = Math.max(0, (selectedOrder.token_balance_paise || (selectedOrder.token_amount_paise - (selectedOrder.token_adjusted_total_paise || selectedOrder.token_adjusted_paise || 0))) / 100);
+                const bookedQty = Number(selectedOrder.total_booked_quantity || selectedOrder.total_quantity || selectedOrder.items?.[0]?.quantity || 0);
+                const fulfilledQty = Number(selectedOrder.fulfilled_quantity || 0);
+                const remainingQty = selectedOrder.remaining_quantity != null ? Number(selectedOrder.remaining_quantity) : Math.max(0, bookedQty - fulfilledQty);
+                const perKitToken = bookedQty > 0 ? Math.round(tokenPaid / bookedQty) : 0;
+                const liveProRataPenalty = remainingQty * perKitToken;
+                const penaltyAmt = (selectedOrder.applicable_penalty_paise || 0) > 0
+                  ? (selectedOrder.applicable_penalty_paise || 0) / 100
+                  : Math.min(escrowBal, liveProRataPenalty);
+                const refundableToken = (selectedOrder.refundable_token_paise || 0) > 0
+                  ? (selectedOrder.refundable_token_paise || 0) / 100
+                  : Math.max(0, escrowBal - penaltyAmt);
 
                 return (
                   <div className="p-4 rounded-2xl bg-surface-hover/50 border-2 border-border/80 space-y-3">
                     <div className="flex items-center justify-between border-b border-border/60 pb-2">
                       <span className="font-black text-text-primary uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                        <FaClock className="text-primary" /> PO Validity, Escrow & Expiry Penalty Lifecycle
+                        <FaClock className="text-primary" /> PO Validity, Escrow &amp; Pro-Rata Penalty Lifecycle
                       </span>
                       <span className={`px-2 py-0.2 rounded text-[9px] font-black uppercase ${selectedOrder.settlement_status === "REFUNDED"
                           ? "bg-emerald-100 text-emerald-800"
@@ -1418,10 +2436,11 @@ export default function PoOrders({ moduleUniqueId }) {
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
-                        <span className="text-[10px] text-text-muted block">Expiry Date</span>
-                        <strong className="text-text-primary text-[11px]">
+                        <span className="text-[10px] text-text-muted block">Expiry &amp; Days</span>
+                        <strong className="text-text-primary text-[11px] block">
                           {expiryDate ? new Date(expiryDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "30 Days SLA"}
                         </strong>
+                        <span className="text-[9px] font-semibold text-text-muted">Day {daysElapsed} elapsed</span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
                         <span className="text-[10px] text-text-muted block">Days to Expiry</span>
@@ -1435,18 +2454,44 @@ export default function PoOrders({ moduleUniqueId }) {
                         </strong>
                       </div>
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
-                        <span className="text-[10px] text-text-muted block">Escrow Balance</span>
-                        <strong className="text-text-primary text-[11px]">
-                          ₹{Math.max(0, Math.round(escrowBal)).toLocaleString("en-IN")}
+                        <span className="text-[10px] text-text-muted block">Per-Kit Token (Pro-Rata)</span>
+                        <strong className="text-indigo-600 dark:text-indigo-400 text-[11px] block">
+                          ₹{perKitToken.toLocaleString("en-IN")} / kit
                         </strong>
+                        <span className="text-[9px] text-text-muted">
+                          ₹{Math.round(tokenPaid).toLocaleString("en-IN")} ÷ {bookedQty} kits
+                        </span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
-                        <span className="text-[10px] text-text-muted block">Applicable Penalty</span>
-                        <strong className={`text-[11px] ${penaltyAmt > 0 ? "text-red-600" : "text-emerald-600"}`}>
+                        <span className="text-[10px] text-text-muted block">
+                          {(selectedOrder.applicable_penalty_paise || 0) > 0 ? "Applied Penalty" : "Live At-Risk Penalty"}
+                        </span>
+                        <strong className={`text-[11px] block ${penaltyAmt > 0 ? "text-red-600" : "text-emerald-600"}`}>
                           {penaltyAmt > 0 ? `-₹${Math.round(penaltyAmt).toLocaleString("en-IN")}` : "₹0"}
                         </strong>
+                        <span className="text-[9px] text-text-muted">
+                          {remainingQty === 0
+                            ? "100% Fulfilled ✓"
+                            : `${remainingQty} unpurchased × ₹${perKitToken.toLocaleString("en-IN")}`}
+                        </span>
                       </div>
                     </div>
+
+                    {tokenPaid > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface border border-border text-[11px]">
+                        <span className="text-text-muted">
+                          Escrow Balance: <strong className="text-text-primary">₹{Math.round(escrowBal).toLocaleString("en-IN")}</strong>
+                          {fulfilledQty > 0 && remainingQty > 0 && (
+                            <span className="ml-2 text-emerald-600 font-semibold">
+                              (Penalty reduced by ₹{(fulfilledQty * perKitToken).toLocaleString("en-IN")} for {fulfilledQty} lifted kits)
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                          Est. Refundable Token: ₹{Math.round(refundableToken).toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="p-2.5 rounded-xl bg-surface border border-border/80 flex items-center justify-between text-[11px]">
                       <div>
@@ -2170,6 +3215,61 @@ export default function PoOrders({ moduleUniqueId }) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── INLINE WAREHOUSE / DELIVERY AMENDMENT REVIEW MODAL ─────────────────── */}
+      {inlineAmendPo && (() => {
+        const modalAmends = getPendingAmendmentsForOrder(inlineAmendPo);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <div className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-surface border border-border shadow-2xl overflow-hidden z-10">
+              <div className="p-5 border-b border-border flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-black text-text-primary flex items-center gap-2">
+                    <FaExclamationTriangle className="text-amber-500" />
+                    Warehouse / Delivery Change Request — {inlineAmendPo.po_number}
+                  </h2>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    Review requested warehouse/location change &amp; freight/tax impact before approving dispatch.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInlineAmendPo(null)}
+                  className="p-2 rounded-xl hover:bg-surface-hover text-text-muted hover:text-text-primary cursor-pointer"
+                >
+                  <FaTimes size={16} />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-5 space-y-3">
+                {modalAmends.length > 0 ? (
+                  modalAmends.map((a) => renderAmendmentCard(a, inlineAmendPo))
+                ) : (
+                  <p className="text-xs text-text-muted text-center py-6">
+                    No pending warehouse amendment requests remain for this PO.
+                  </p>
+                )}
+              </div>
+              <div className="p-4 border-t border-border flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setInlineAmendPo(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold border border-border hover:bg-surface-hover text-text-primary cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {amendmentMapModal && (
+        <AmendmentLocationMapModal
+          amendment={amendmentMapModal.amendment}
+          initialFocus={amendmentMapModal.initialFocus}
+          onClose={() => setAmendmentMapModal(null)}
+        />
       )}
     </div>
   );

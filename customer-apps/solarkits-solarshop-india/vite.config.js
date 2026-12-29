@@ -10,6 +10,20 @@ export default defineConfig({
   server: {
     port: 5177,
     open: true,
+    proxy: {
+      '/blog': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+      },
+      '/blog-sitemap.xml': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+      },
+      '/api': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+      },
+    },
   },
   resolve: {
     alias: {

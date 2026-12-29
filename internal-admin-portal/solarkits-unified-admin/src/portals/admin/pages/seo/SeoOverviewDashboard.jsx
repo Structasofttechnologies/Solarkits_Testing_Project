@@ -25,16 +25,31 @@ import {
   FileText,
   Globe,
   Sliders,
+  Gauge,
+  MapPin,
 } from "lucide-react";
 import {
   getSeoCountries,
   getSeoOverview,
+  getSeoPageSpeed,
   getSeoWebsites,
   updateSeoHealthWeights,
 } from "../../api/seoApi";
 import { GoalStatusBadge, SeoFilterBar, fmtNum, fmtPct } from "./SeoShared";
 
 const DEVICE_COLORS = ["#263880", "#0ea5e9", "#f59e0b"];
+
+function scoreBadgeClass(score) {
+  if (score === null || score === undefined) return "bg-slate-100 text-slate-500";
+  if (score >= 90) return "bg-emerald-100 text-emerald-800";
+  if (score >= 50) return "bg-amber-100 text-amber-800";
+  return "bg-rose-100 text-rose-800";
+}
+
+function fmtMs(ms) {
+  if (ms === null || ms === undefined) return "—";
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+}
 
 function KpiCard({ title, actual, target, achievementPct, deltaPct, subtitle, icon: Icon }) {
   const positive = Number(deltaPct || 0) >= 0;
@@ -86,10 +101,13 @@ export default function SeoOverviewDashboard() {
   const [countries, setCountries] = useState([]);
   const [websiteId, setWebsiteId] = useState("all");
   const [countryCode, setCountryCode] = useState("ALL");
+  const [stateName, setStateName] = useState("ALL");
   const [period, setPeriod] = useState("30d");
   const [granularity, setGranularity] = useState("daily");
 
   const [data, setData] = useState(null);
+  const [pageSpeed, setPageSpeed] = useState({ summary: {}, items: [] });
+  const [psStrategy, setPsStrategy] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [weightModalOpen, setWeightModalOpen] = useState(false);
@@ -112,21 +130,42 @@ export default function SeoOverviewDashboard() {
     }
   }, []);
 
+  const handleCountryChange = useCallback((nextCode) => {
+    setCountryCode(nextCode);
+    if (nextCode !== "ALL" && nextCode !== "IN") {
+      setStateName("ALL");
+    }
+  }, []);
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await getSeoOverview({ websiteId, countryCode, period, granularity });
-      setData(res.data);
-      if (res.data?.healthBreakdown?.weights) {
-        setWeights(res.data.healthBreakdown.weights);
+      const psParams = { websiteId };
+      if (psStrategy !== "all") psParams.strategy = psStrategy;
+
+      const [ovRes, psRes] = await Promise.allSettled([
+        getSeoOverview({ websiteId, countryCode, stateName, period, granularity }),
+        getSeoPageSpeed(psParams),
+      ]);
+
+      if (ovRes.status === "fulfilled") {
+        setData(ovRes.value.data);
+        if (ovRes.value.data?.healthBreakdown?.weights) {
+          setWeights(ovRes.value.data.healthBreakdown.weights);
+        }
+      } else {
+        const err = ovRes.reason;
+        setError(err?.response?.data?.message || err?.message || "Failed to load SEO overview");
       }
-    } catch (err) {
-      setError(err?.response?.data?.message || err.message || "Failed to load SEO overview");
+
+      if (psRes.status === "fulfilled" && psRes.value?.data) {
+        setPageSpeed(psRes.value.data);
+      }
     } finally {
       setLoading(false);
     }
-  }, [websiteId, countryCode, period, granularity]);
+  }, [websiteId, countryCode, stateName, period, granularity, psStrategy]);
 
   useEffect(() => {
     loadMeta();
@@ -152,6 +191,10 @@ export default function SeoOverviewDashboard() {
   const kpis = data?.kpis || {};
   const searchMetrics = data?.searchMetrics || {};
   const connectedCount = (data?.integrations || []).filter((i) => i.status === "connected").length;
+  const byState = data?.byState || [];
+  const stateVisitorMap = Object.fromEntries(byState.map((s) => [s.stateName, s.visitors]));
+  const selectedStateEntry =
+    stateName !== "ALL" ? byState.find((s) => s.stateName === stateName) || { stateName, visitors: 0, sessions: 0, conversions: 0 } : null;
 
   return (
     <div className="p-4 md:p-6 space-y-5 bg-slate-50 min-h-screen">
@@ -190,10 +233,14 @@ export default function SeoOverviewDashboard() {
       <SeoFilterBar
         websites={websites}
         countries={countries}
+        states={data?.availableStates || []}
+        stateVisitorMap={stateVisitorMap}
         websiteId={websiteId}
         setWebsiteId={setWebsiteId}
         countryCode={countryCode}
-        setCountryCode={setCountryCode}
+        setCountryCode={handleCountryChange}
+        stateName={stateName}
+        setStateName={setStateName}
         period={period}
         setPeriod={setPeriod}
         granularity={granularity}
@@ -201,6 +248,30 @@ export default function SeoOverviewDashboard() {
         onRefresh={loadOverview}
         loading={loading}
       />
+
+      {selectedStateEntry && (
+        <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900">
+          <div className="flex flex-wrap items-center gap-2">
+            <MapPin className="w-4 h-4 text-[#263880] shrink-0" />
+            <span>
+              Filtering GA4 Organic Search metrics for <strong>{selectedStateEntry.stateName}</strong>:
+              {" "}<strong>{fmtNum(selectedStateEntry.visitors)}</strong> visitors,{" "}
+              <strong>{fmtNum(selectedStateEntry.sessions)}</strong> sessions,{" "}
+              <strong>{fmtNum(selectedStateEntry.conversions)}</strong> conversions.
+            </span>
+            <span className="text-blue-700">
+              (Search Console impressions &amp; clicks remain Country-level.)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStateName("ALL")}
+            className="px-2.5 py-1 rounded-md bg-white border border-blue-300 text-[#263880] font-semibold hover:bg-blue-100 cursor-pointer"
+          >
+            All States
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">{error}</div>
@@ -348,8 +419,94 @@ export default function SeoOverviewDashboard() {
         </div>
       </div>
 
-      {/* Country Breakdown & Page-wise Goal Achievement */}
+      {/* Country & India State Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-[#263880]" />
+              <h2 className="text-sm font-bold text-slate-800">Organic Visitors by India State (GA4)</h2>
+            </div>
+            {stateName !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setStateName("ALL")}
+                className="text-xs text-[#263880] font-medium hover:underline cursor-pointer"
+              >
+                Show All States
+              </button>
+            )}
+          </div>
+
+          {byState.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {byState.slice(0, 8).map((st) => {
+                const active = stateName === st.stateName;
+                return (
+                  <button
+                    key={st.stateName}
+                    type="button"
+                    onClick={() => setStateName(active ? "ALL" : st.stateName)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer transition-colors ${
+                      active
+                        ? "bg-[#263880] text-white border-[#263880]"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {st.stateName}: <strong>{fmtNum(st.visitors)}</strong>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="h-56">
+            {byState.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 px-4">
+                No India state analytics synced yet. Once GA4 records live visits on solarkits.in, click Sync on Google Analytics 4.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={byState.slice(0, 12)} margin={{ top: 8, right: 12, left: 0, bottom: 28 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis
+                    dataKey="stateName"
+                    tick={{ fontSize: 10 }}
+                    interval={0}
+                    angle={-25}
+                    textAnchor="end"
+                    height={55}
+                  />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    formatter={(val, name) => [fmtNum(val), name]}
+                    labelFormatter={(label) => `State: ${label}`}
+                  />
+                  <Bar
+                    dataKey="visitors"
+                    name="Visitors"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(barData) => {
+                      if (barData?.stateName) {
+                        setStateName((prev) => (prev === barData.stateName ? "ALL" : barData.stateName));
+                      }
+                    }}
+                  >
+                    {byState.slice(0, 12).map((entry) => (
+                      <Cell
+                        key={entry.stateName}
+                        fill={stateName === entry.stateName ? "#f59e0b" : "#263880"}
+                      />
+                    ))}
+                  </Bar>
+                  <Bar dataKey="sessions" name="Sessions" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <h2 className="text-sm font-bold text-slate-800 mb-3">Visitors by Country</h2>
           <div className="h-56">
@@ -370,47 +527,168 @@ export default function SeoOverviewDashboard() {
             )}
           </div>
         </div>
+      </div>
 
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 overflow-x-auto">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-bold text-slate-800">Page-wise Goal Achievement & Performance</h2>
-            <Link to="/seo-panel/goals" className="text-xs text-[#263880] font-medium hover:underline">
-              Manage Page Goals →
+      {/* Page-wise Goal Achievement & Performance */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 overflow-x-auto">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-sm font-bold text-slate-800">Page-wise Goal Achievement & Performance</h2>
+          <Link to="/seo-panel/goals" className="text-xs text-[#263880] font-medium hover:underline">
+            Manage Page Goals →
+          </Link>
+        </div>
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr className="border-b border-slate-200 text-slate-500 uppercase">
+              <th className="py-2 pr-3">Page URL</th>
+              <th className="py-2 px-2">Visitors / Goal</th>
+              <th className="py-2 px-2">CTR</th>
+              <th className="py-2 px-2">Avg Pos</th>
+              <th className="py-2 px-2">Achievement</th>
+              <th className="py-2 pl-2">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {(data?.pagePerformance || []).length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-8 text-center text-slate-400">
+                  No page analytics recorded yet. Import your sitemap and connect GSC/GA4.
+                </td>
+              </tr>
+            ) : (
+              data.pagePerformance.map((row, idx) => (
+                <tr key={row.pageId || idx} className="hover:bg-slate-50">
+                  <td className="py-2.5 pr-3 max-w-[240px] truncate font-medium text-slate-800" title={row.url}>
+                    {row.url}
+                  </td>
+                  <td className="py-2.5 px-2">
+                    {fmtNum(row.visitors)}
+                    {row.targetVisitors > 0 && <span className="text-slate-400"> / {fmtNum(row.targetVisitors)}</span>}
+                  </td>
+                  <td className="py-2.5 px-2">{fmtPct(row.ctr)}</td>
+                  <td className="py-2.5 px-2">{row.avgPosition || "—"}</td>
+                  <td className="py-2.5 px-2 font-semibold">{fmtPct(row.trafficAchievement)}</td>
+                  <td className="py-2.5 pl-2">
+                    <GoalStatusBadge status={row.status} />
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* PageSpeed Insights & Core Web Vitals */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#263880] flex items-center justify-center shrink-0">
+              <Gauge className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-800">PageSpeed Insights & Core Web Vitals</h2>
+              <p className="text-xs text-slate-500">Latest Lighthouse scores & field vitals per URL</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {["mobile", "desktop"].map((s) => {
+              const info = pageSpeed.summary?.[s];
+              if (!info || info.pagesTested === 0) return null;
+              return (
+                <div
+                  key={s}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                >
+                  <span className="capitalize font-semibold text-slate-700">{s}:</span>
+                  <span className={`px-1.5 py-0.5 rounded font-bold ${scoreBadgeClass(info.averageScore)}`}>
+                    {info.averageScore ?? "—"}/100
+                  </span>
+                  <span className="text-slate-400">({info.pagesTested} pages)</span>
+                </div>
+              );
+            })}
+
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+              {[
+                { value: "all", label: "All" },
+                { value: "mobile", label: "Mobile" },
+                { value: "desktop", label: "Desktop" },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setPsStrategy(opt.value)}
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                    psStrategy === opt.value ? "bg-[#263880] text-white" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <Link to="/seo-panel/integrations" className="text-xs text-[#263880] font-medium hover:underline ml-1">
+              Sync PageSpeed →
             </Link>
           </div>
+        </div>
+
+        <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500 uppercase">
                 <th className="py-2 pr-3">Page URL</th>
-                <th className="py-2 px-2">Visitors / Goal</th>
-                <th className="py-2 px-2">CTR</th>
-                <th className="py-2 px-2">Avg Pos</th>
-                <th className="py-2 px-2">Achievement</th>
-                <th className="py-2 pl-2">Status</th>
+                <th className="py-2 px-2">Device</th>
+                <th className="py-2 px-2">Performance</th>
+                <th className="py-2 px-2">SEO</th>
+                <th className="py-2 px-2">Accessibility</th>
+                <th className="py-2 px-2">LCP</th>
+                <th className="py-2 px-2">CLS</th>
+                <th className="py-2 px-2">TBT</th>
+                <th className="py-2 pl-2">Last Checked</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {(data?.pagePerformance || []).length === 0 ? (
+              {(pageSpeed.items || []).length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
-                    No page analytics recorded yet. Import your sitemap and connect GSC/GA4.
+                  <td colSpan={9} className="py-8 text-center text-slate-400">
+                    No PageSpeed results synced yet. Connect & sync Google PageSpeed Insights in{" "}
+                    <Link to="/seo-panel/integrations" className="text-[#263880] font-semibold hover:underline">
+                      Integrations
+                    </Link>
+                    .
                   </td>
                 </tr>
               ) : (
-                data.pagePerformance.map((row, idx) => (
-                  <tr key={row.pageId || idx} className="hover:bg-slate-50">
-                    <td className="py-2.5 pr-3 max-w-[240px] truncate font-medium text-slate-800" title={row.url}>
-                      {row.url}
+                pageSpeed.items.map((row, idx) => (
+                  <tr key={row._id || `${row.pageUrl}-${row.strategy}-${idx}`} className="hover:bg-slate-50">
+                    <td className="py-2.5 pr-3 max-w-[260px] truncate font-medium text-slate-800" title={row.pageUrl}>
+                      {row.pageUrl}
+                    </td>
+                    <td className="py-2.5 px-2 capitalize text-slate-600">{row.strategy}</td>
+                    <td className="py-2.5 px-2">
+                      <span className={`px-2 py-0.5 rounded-full font-semibold ${scoreBadgeClass(row.performanceScore)}`}>
+                        {row.performanceScore ?? "—"}
+                      </span>
                     </td>
                     <td className="py-2.5 px-2">
-                      {fmtNum(row.visitors)}
-                      {row.targetVisitors > 0 && <span className="text-slate-400"> / {fmtNum(row.targetVisitors)}</span>}
+                      <span className={`px-2 py-0.5 rounded-full font-semibold ${scoreBadgeClass(row.seoScore)}`}>
+                        {row.seoScore ?? "—"}
+                      </span>
                     </td>
-                    <td className="py-2.5 px-2">{fmtPct(row.ctr)}</td>
-                    <td className="py-2.5 px-2">{row.avgPosition || "—"}</td>
-                    <td className="py-2.5 px-2 font-semibold">{fmtPct(row.trafficAchievement)}</td>
-                    <td className="py-2.5 pl-2">
-                      <GoalStatusBadge status={row.status} />
+                    <td className="py-2.5 px-2">
+                      <span className={`px-2 py-0.5 rounded-full font-semibold ${scoreBadgeClass(row.accessibilityScore)}`}>
+                        {row.accessibilityScore ?? "—"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 font-medium text-slate-700">{fmtMs(row.lcpMs)}</td>
+                    <td className="py-2.5 px-2 font-medium text-slate-700">
+                      {row.cls !== null && row.cls !== undefined ? row.cls : "—"}
+                    </td>
+                    <td className="py-2.5 px-2 font-medium text-slate-700">{fmtMs(row.tbtMs)}</td>
+                    <td className="py-2.5 pl-2 text-slate-500 whitespace-nowrap">
+                      {row.fetchedAt ? new Date(row.fetchedAt).toLocaleString() : "—"}
                     </td>
                   </tr>
                 ))

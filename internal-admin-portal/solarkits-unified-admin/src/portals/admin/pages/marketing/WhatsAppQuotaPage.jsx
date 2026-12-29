@@ -5,6 +5,7 @@ import {
 } from 'react-icons/fa';
 import { authHeaderObj } from '../../app/authHeader';
 import { extractApiError } from './services/marketingApi';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
 const ADMIN_API_BASE = (
   import.meta.env.VITE_ADMIN_API_URL ||
@@ -41,24 +42,29 @@ export default function WhatsAppQuotaPage({ panelLabel = 'EPC Marketing' }) {
     }
   };
 
-  const loadQuota = async () => {
-    setLoading(true);
+  const loadQuota = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axios.get(quotaEndpoint, { headers: authHeaderObj() });
       if (res.data?.success && res.data?.data) {
         setQuota(res.data.data);
       }
     } catch (err) {
-      setBanner({ type: 'error', text: extractApiError(err, 'Failed to load WhatsApp quota') });
+      if (!silent) setBanner({ type: 'error', text: extractApiError(err, 'Failed to load WhatsApp quota') });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadQuota();
+    loadQuota(false);
     loadRequests();
   }, [panelLabel]);
+
+  useSmartAutoRefresh(['campaigns', 'accounts', 'notifications'], () => {
+    loadQuota(true);
+    loadRequests();
+  });
 
   const handleRequestCredits = async (e) => {
     e.preventDefault();

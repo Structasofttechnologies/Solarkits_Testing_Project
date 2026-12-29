@@ -28,6 +28,7 @@ import { setAlert } from "@/features/alert.slice";
 import Button from "@/components/Button";
 import Dropdown from "@/components/Dropdown";
 import Dialog from "@/components/Dialog";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 import CustomFilePicker from "@/components/CustomFilePicker";
 import { authHeaderObj } from "@/app/authHeader";
 import PageHeader from "@/components/PageHeader";
@@ -109,6 +110,7 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [fileError, setFileError] = useState("");
+  const [deliveryAlert, setDeliveryAlert] = useState(null);
 
   // 2-Step Verification & Credential Setup state
   const [approvalStep, setApprovalStep] = useState(1);
@@ -462,8 +464,18 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
         setUploadingImage(false);
 
         if (response.data.status === "success") {
+          const delivery = response.data.delivery || null;
+          if (delivery && (!delivery.email_sent || !delivery.whatsapp_sent)) {
+            setDeliveryAlert({
+              companyName: confirmDialog.companyName || "EPC Partner",
+              ...delivery,
+            });
+          } else {
+            setDeliveryAlert(null);
+          }
+
           dispatch(setAlert({
-            type: "success",
+            type: delivery && (!delivery.email_sent || !delivery.whatsapp_sent) ? "warning" : "success",
             message: response.data.message || "Request approved successfully"
           }));
 
@@ -636,17 +648,18 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
     }
   };
 
-  // Get relative time
+  // Get relative time (local calendar-day diff so today always reads "Today")
   const getRelativeTime = (dateString) => {
     if (!dateString) return "N/A";
     try {
       const date = new Date(dateString);
       if (isNaN(date.getTime())) return "N/A";
       const now = new Date();
-      const diffTime = Math.abs(now - date);
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const dateStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+      const diffDays = Math.floor((todayStart - dateStart) / (1000 * 60 * 60 * 24));
 
-      if (diffDays === 0) return "Today";
+      if (diffDays <= 0) return "Today";
       if (diffDays === 1) return "Yesterday";
       if (diffDays < 7) return `${diffDays} days ago`;
       if (diffDays < 30) return `${Math.floor(diffDays / 7)} wk${Math.floor(diffDays / 7) > 1 ? 's' : ''} ago`;
@@ -709,21 +722,25 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
     }
   }, [currentPage, itemsPerPage, debouncedSearchQuery, selectedState, selectedStatus, selectedEpcType]);
 
+  useSmartAutoRefresh(["epcs", "kyc", "accounts"], () => {
+    fetchRequests();
+  });
+
   // Calculate displayed record range
   const startIndex = totalRecords === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
   const endIndex = Math.min(currentPage * itemsPerPage, totalRecords);
   const displayedRequests = requests.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
-  // Table Headers
+  // Table Headers (widths sum to exactly 100% so Actions column never clips)
   const tableHeaders = [
-    { key: 'company_name', label: 'Company Entity & GST', width: '22%' },
-    { key: 'contact_info', label: 'Contact Metadata', width: '18%' },
-    { key: 'location', label: 'Geography', width: '13%' },
-    { key: 'attribution', label: 'BDE & Franchise Assignment', width: '18%' },
-    { key: 'status', label: 'Status', align: 'center', width: '10%' },
-    { key: 'reference', label: 'Asset Reference', align: 'center', width: '7%' },
-    { key: 'timeline', label: 'Timeline', width: '12%' },
-    { key: 'actions', label: 'Actions', align: 'right', width: '10%' }
+    { key: 'company_name', label: 'Company Entity & GST', width: '20%' },
+    { key: 'contact_info', label: 'Contact Metadata', width: '17%' },
+    { key: 'location', label: 'Geography', width: '11%' },
+    { key: 'attribution', label: 'BDE & Franchise', width: '14%' },
+    { key: 'status', label: 'Status', align: 'center', width: '9%' },
+    { key: 'reference', label: 'Asset', align: 'center', width: '6%' },
+    { key: 'timeline', label: 'Timeline', width: '10%' },
+    { key: 'actions', label: 'Actions', align: 'right', width: '13%' }
   ];
 
   return (
@@ -738,6 +755,44 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
           { label: "Weekly Capacity", value: stats.thisWeek, description: "System volume" }
         ]}
       />
+
+      {deliveryAlert && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="space-y-1 text-xs">
+            <div className="font-black text-amber-900 dark:text-amber-200 flex items-center gap-2">
+              <FaExclamationTriangle className="text-amber-600" />
+              <span>Credential Delivery Status — {deliveryAlert.companyName}</span>
+            </div>
+            <p className="text-amber-800 dark:text-amber-300">
+              <strong>Email ({deliveryAlert.email || "N/A"}):</strong>{" "}
+              {deliveryAlert.email_sent ? "Sent ✓" : `Failed (${deliveryAlert.email_error || "Error"})`}
+              {"  •  "}
+              <strong>WhatsApp ({deliveryAlert.phone || "N/A"}):</strong>{" "}
+              {deliveryAlert.whatsapp_sent ? "Sent ✓" : `Not sent (${deliveryAlert.whatsapp_error || "Error"})`}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {deliveryAlert.whatsapp_url && !deliveryAlert.whatsapp_sent && (
+              <a
+                href={deliveryAlert.whatsapp_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-xs transition-colors"
+              >
+                <FaWhatsapp size={14} />
+                <span>Send via WhatsApp →</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setDeliveryAlert(null)}
+              className="px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 text-xs font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Control Bar */}
       <div className="bg-surface rounded-2xl border-2 border-border/60 p-5 shadow-sm space-y-4">
@@ -918,14 +973,14 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
           </div>
         </div>
 
-        <div className="flex-1">
+        <div className="flex-1 overflow-x-auto">
           <CustomTable
             headers={tableHeaders}
             data={displayedRequests}
             loading={loading}
             emptyMessage={searchQuery || selectedState !== "all" || selectedStatus !== "all" ? "No matching records identified for current filters." : "No incoming EPC requests detected."}
             containerClassName="border-none shadow-none rounded-none bg-transparent"
-            className="min-w-[1100px]"
+            className="min-w-[960px]"
             renderRow={(request, index) => (
               <tr
                 key={request.id || index}

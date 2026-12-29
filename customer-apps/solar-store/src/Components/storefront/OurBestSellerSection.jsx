@@ -1,12 +1,15 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { FaAward } from "react-icons/fa";
 import Dialog from "../Dialog";
 import SelectedKitCard from "../../Pages/dashboard/components/SelectedKitCard";
 import KitCard from "../../Pages/dashboard/components/KitCard";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function OurBestSellerSection() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const selectedState = useSelector((state) => state.slice?.selectedState);
   const selectedDistrict = useSelector((state) => state.slice?.selectedDistrict);
@@ -28,36 +31,41 @@ export default function OurBestSellerSection() {
   }, [selected, bestSellers]);
 
   // Fetch Best Sellers whenever district or state changes
-  useEffect(() => {
-    let isMounted = true;
-    const fetchBestSellers = async () => {
-      setLoading(true);
-      try {
-        const districtId = selectedDistrict?.id || selectedDistrict?._id || "";
-        const stateId = selectedState?.id || selectedState?._id || "";
-        const params = {};
-        if (districtId) params.district_id = districtId;
-        if (stateId) params.state_id = stateId;
+  const fetchBestSellers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const districtId = selectedDistrict?.id || selectedDistrict?._id || "";
+      const stateId = selectedState?.id || selectedState?._id || "";
+      const params = {};
+      if (districtId) params.district_id = districtId;
+      if (stateId) params.state_id = stateId;
 
-        const res = await axiosInstance.get("/india/v1/shop/best-sellers", { params });
-        const json = res.data;
+      const res = await axiosInstance.get("/india/v1/shop/best-sellers", { params });
+      const json = res.data;
 
-        if (isMounted && json?.success) {
-          setBestSellers(json.data || []);
-          if (json.location) {
-            setLocationInfo(json.location);
-          }
+      if (json?.success) {
+        setBestSellers(json.data || []);
+        if (json.location) {
+          setLocationInfo(json.location);
         }
-      } catch (err) {
-        console.error("Failed to fetch best seller combo kits:", err);
-      } finally {
-        if (isMounted) setLoading(false);
       }
-    };
-
-    fetchBestSellers();
-    return () => { isMounted = false; };
+    } catch (err) {
+      console.error("Failed to fetch best seller combo kits:", err);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, [selectedDistrict?.id, selectedDistrict?._id, selectedState?.id, selectedState?._id]);
+
+  useEffect(() => {
+    fetchBestSellers(false);
+  }, [fetchBestSellers]);
+
+  useSmartAutoRefresh(
+    ["kits", "variants", "cluster_pricing", "warehouses", "feature_flags"],
+    () => {
+      fetchBestSellers(true);
+    }
+  );
 
   // Current display location string
   const currentRegionText = useMemo(() => {
@@ -83,20 +91,20 @@ export default function OurBestSellerSection() {
             {/* Top pill badge */}
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-500/15 via-amber-400/10 to-transparent border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-black uppercase tracking-wider shadow-xs">
               <FaAward className="text-amber-500 text-sm animate-pulse" />
-              <span>Our Best Seller • Region Top Picks</span>
+              <span>{t("bs_badge")}</span>
             </div>
 
             {/* Title with Location Highlight */}
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-text-primary tracking-tight">
-              Our Best Seller Combo Kits{" "}
+              {t("bs_title_prefix")}{" "}
               <span className="bg-gradient-to-r from-amber-500 via-amber-600 to-primary bg-clip-text text-transparent">
-                for {currentRegionText}
+                {t("bs_title_for_region", { region: currentRegionText })}
               </span>
             </h2>
 
             {/* Subtitle */}
             <p className="text-text-secondary text-sm sm:text-base leading-relaxed">
-              Highest-performing, pre-engineered turnkey solar kits most favored and actively ordered by verified EPC contractors in your district.
+              {t("bs_subtitle")}
             </p>
           </div>
         </div>
@@ -107,7 +115,7 @@ export default function OurBestSellerSection() {
             <div className="py-20 text-center flex flex-col items-center justify-center gap-3">
               <div className="w-10 h-10 border-3 border-amber-500 border-t-transparent rounded-full animate-spin" />
               <p className="text-sm font-bold text-text-secondary">
-                Fetching best seller kits for {currentRegionText}...
+                {t("bs_loading", { region: currentRegionText })}
               </p>
             </div>
           ) : bestSellers.length > 0 ? (
@@ -129,10 +137,10 @@ export default function OurBestSellerSection() {
             <div className="p-6 sm:p-12 text-center bg-surface-hover/40 rounded-2xl border border-dashed border-border">
               <FaAward size={36} className="mx-auto text-amber-500/50 mb-3" />
               <h4 className="text-base font-bold text-text-primary">
-                No Best Sellers Tagged Yet for {currentRegionText}
+                {t("bs_empty_title", { region: currentRegionText })}
               </h4>
               <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">
-                Top-performing turnkey combo kits for your district will appear here soon. Explore our full catalogue below.
+                {t("bs_empty_desc")}
               </p>
             </div>
           )}

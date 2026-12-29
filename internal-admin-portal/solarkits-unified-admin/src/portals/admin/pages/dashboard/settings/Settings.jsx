@@ -9,6 +9,7 @@ const LocationSetting = lazy(() => import("./LocationSetting"));
 const EpcTypeSettings = lazy(() => import("./EpcTypeSettings"));
 const BusinessProfileSettings = lazy(() => import("./BusinessProfileSettings"));
 const MarketingPurposeSettingsPage = lazy(() => import("./MarketingPurposeSettingsPage"));
+const ProfileCompletionSettings = lazy(() => import("./ProfileCompletionSettings"));
 
 export default function Settings() {
     return (
@@ -26,6 +27,11 @@ export default function Settings() {
             <Route path='/marketing-purposes/*' element={
                 <Suspense fallback={<Loader text='Loading Campaign & Marketing Settings...' />}>
                     <MarketingPurposeSettingsPage />
+                </Suspense>
+            } />
+            <Route path='/profile-completion/*' element={
+                <Suspense fallback={<Loader text='Loading Profile Completion Settings...' />}>
+                    <ProfileCompletionSettings />
                 </Suspense>
             } />
             <Route path='/role-settings/*' element={

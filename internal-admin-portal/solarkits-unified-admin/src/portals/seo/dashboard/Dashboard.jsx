@@ -5,11 +5,12 @@ const MotionDiv = motion.div;
 import Header from "../../admin/components/Header";
 import Drawer from "../../admin/components/Drawer";
 import Loader from "../../admin/components/Loader";
-import { FaChartLine, FaClipboardCheck, FaGlobe, FaCog } from "react-icons/fa";
+import { FaChartLine, FaClipboardCheck, FaGlobe, FaCog, FaNewspaper } from "react-icons/fa";
 
 const SeoOverviewDashboard = lazy(() => import("../../admin/pages/seo/SeoOverviewDashboard"));
 const SeoGoalSettings = lazy(() => import("../../admin/pages/seo/SeoGoalSettings"));
 const SeoWebsitePageManager = lazy(() => import("../../admin/pages/seo/SeoWebsitePageManager"));
+const SeoBlogsManager = lazy(() => import("../../admin/pages/seo/SeoBlogsManager"));
 const SeoIntegrationsPage = lazy(() => import("../../admin/pages/seo/SeoIntegrationsPage"));
 
 const menus = [
@@ -30,6 +31,12 @@ const menus = [
       name: "3. Website & Page Management",
       icon: <FaGlobe />,
       path: "/seo-panel/websites",
+      unique_id: "00000000",
+    },
+    {
+      name: "4. SEO Blogs & Content",
+      icon: <FaNewspaper />,
+      path: "/seo-panel/blogs",
       unique_id: "00000000",
     },
   ],
@@ -105,6 +112,14 @@ export default function SeoDashboardPortal() {
                     element={
                       <Suspense fallback={<Loader text="Loading Website & Page Master..." />}>
                         <SeoWebsitePageManager />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/blogs"
+                    element={
+                      <Suspense fallback={<Loader text="Loading SEO Blogs Manager..." />}>
+                        <SeoBlogsManager />
                       </Suspense>
                     }
                   />

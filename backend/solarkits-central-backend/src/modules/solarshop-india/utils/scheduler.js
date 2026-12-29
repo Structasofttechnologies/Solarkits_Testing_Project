@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const { withSchedulerLock } = require('../../../utils/schedulerLock');
+const { bump: bumpSyncScope } = require('../../../utils/syncVersion.util');
 const InventoryReservation = require('../models/india_solarshop_db/inventory_reservations.schema');
 const EpcAccount = require('../models/india_solarshop_db/epc_accounts.schema');
 const Cart = require('../models/india_solarshop_db/cart.schema');
@@ -50,6 +51,7 @@ const runScheduler = async () => {
         { $set: { status: 'released' } }
       );
       console.log(`[Scheduler] Released ${releaseResult.modifiedCount} expired solar panel reservations`);
+      bumpSyncScope(['orders', 'kits', 'warehouses']);
     }
 
     // 3. Find reservations expiring in <= 5 minutes that haven't received a reminder
@@ -78,6 +80,7 @@ const runScheduler = async () => {
       const expiredPoSummary = await processDailyExpiredPos();
       if (expiredPoSummary.processed > 0) {
         console.log(`⏰ [Scheduler] Automatically processed ${expiredPoSummary.processed} expired POs with penalty calculation.`);
+        bumpSyncScope(['orders', 'accounts', 'quotes', 'notifications']);
       }
     } catch (poErr) {
       console.error("[Scheduler PO Expiry Error]:", poErr);

@@ -98,6 +98,7 @@ export default function BdeLayout() {
     ...(canOnboardEpc !== false
       ? [
         { name: 'EPC Leads', path: '/epc-leads', icon: Zap },
+        { name: 'Cart Leads', path: '/cart-leads', icon: ShoppingCart },
         { name: 'EPC Onboarding', path: '/epc-onboarding', icon: ShieldCheck },
         { name: 'Trial Kit Funnel', path: '/trial-kit-funnel', icon: Package },
         { name: 'EPC Quotes', path: '/epc-quotes', icon: FileText },

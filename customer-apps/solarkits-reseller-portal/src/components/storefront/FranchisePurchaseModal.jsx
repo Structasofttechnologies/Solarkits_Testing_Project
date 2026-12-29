@@ -37,6 +37,7 @@ import {
 import api from "../../services/api";
 import { INDIAN_STATES_DISTRICTS, getClustersForState } from "../../data/territoryData";
 import { getTelemetryContext, trackFormSubmission } from "../../utils/websiteTelemetry";
+import { trackEvent } from "../../utils/ga4";
 
 const SAMPLE_SHOP_PHOTOS = [
   {
@@ -466,6 +467,10 @@ export default function FranchisePurchaseModal({
     try {
       const res = await api.post("/india/v1/reseller/leads/submit", payload);
       trackFormSubmission("franchise_apply");
+      trackEvent("generate_lead", {
+        form_key: "franchise_apply",
+        item_category: territoryLevel || "district",
+      });
       const leadData = res.data?.data || { id: `LEAD-${Date.now()}` };
       setSubmissionSuccessData(leadData);
       setStep(5);

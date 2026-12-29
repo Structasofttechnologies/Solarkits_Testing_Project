@@ -16,6 +16,7 @@ import {
   removeFromBulkCart,
   updateBulkCartVariant,
 } from "@/features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const DEFAULT_KIT_IMAGE = null;
 
@@ -86,6 +87,7 @@ const ImageWithPlaceholder = ({ src, alt }) => {
 };
 
 const SelectedBulkKitCard = memo(({ kit }) => {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const bulkCart = useSelector((state) => state.slice.bulkCart);
   const initialVariantIndex = useMemo(() => {
@@ -152,13 +154,13 @@ const SelectedBulkKitCard = memo(({ kit }) => {
 
   // Memoize tier styling and icon
   const getTierConfig = useCallback((tier, color, benefits = []) => {
-    const tierLabel = tier || "Standard Upgrade";
+    const tierLabel = tier || t("bkc_std_upgrade");
     const hasCustomColor = !!color;
     const iconColor = hasCustomColor ? color : undefined;
 
     // Create a dynamic description from the first benefit or a default placeholder
     const firstBenefit = benefits && benefits.length > 0 ? benefits[0] : "";
-    const description = firstBenefit || "Custom configured upgrade variant with premium components";
+    const description = firstBenefit || t("sbk_custom_desc");
 
     return {
       bg: hasCustomColor ? "" : "bg-primary/5 dark:bg-primary/10",
@@ -170,7 +172,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
       customColor: color || null,
       description: description
     };
-  }, []);
+  }, [t]);
 
   const usageTypeClass = useMemo(() => getUsageTypeClass(kit?.usageType), [getUsageTypeClass, kit?.usageType]);
   const tierConfig = useMemo(() => getTierConfig(currentVariant?.productTier, currentVariant?.tierColor, currentVariant?.tierBenefits), [getTierConfig, currentVariant?.productTier, currentVariant?.tierColor, currentVariant?.tierBenefits]);
@@ -413,12 +415,12 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                 <div>
                   {/* Price */}
                   <div>
-                    <div className="text-xs text-text-secondary">Our Price</div>
-                    <div className="text-2xl font-bold text-primary">₹{variant.ourPrice?.toLocaleString("en-IN")}/kit</div>
+                    <div className="text-xs text-text-secondary">{t("sbk_our_price")}</div>
+                    <div className="text-2xl font-bold text-primary">₹{variant.ourPrice?.toLocaleString("en-IN")}{t("bkc_per_kit")}</div>
                     <div className="flex items-center gap-2 text-sm">
                       <span className="text-text-secondary line-through">₹{variant.marketPrice?.toLocaleString("en-IN")}</span>
                       <span className="bg-success/10 text-success text-xs font-semibold px-2 py-0.5 rounded-full">
-                        {variantDiscount}% off
+                        {t("bkc_pct_off", { pct: variantDiscount })}
                       </span>
                     </div>
                   </div>
@@ -428,10 +430,10 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                     <div className={`mt-2 ${variantTierConfig.gradient} rounded-lg p-2`}>
                       <p className={`text-xs font-semibold ${variantTierConfig.text} flex items-center gap-1`}>
                         <FaBoxOpen className="text-xs" />
-                        <span>{variant.bulkPack.kitsPerPack} Kits/pack • {variant.bulkPack.packDiscountPercent}% Extra</span>
+                        <span>{t("sbk_kits_pack_extra", { kits: variant.bulkPack.kitsPerPack, pct: variant.bulkPack.packDiscountPercent })}</span>
                       </p>
                       <p className={`text-xs ${variantTierConfig.text} mt-1`}>
-                        Pay ₹{variant.bulkPack.pricePerKitAfterDiscount?.toLocaleString("en-IN")}/kit
+                        {t("sbk_pay_kit", { price: variant.bulkPack.pricePerKitAfterDiscount?.toLocaleString("en-IN") })}
                       </p>
                     </div>
                   )}
@@ -439,7 +441,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                   {/* Benefits */}
                   {variant.tierBenefits && variant.tierBenefits.length > 0 && (
                     <div className="mt-2">
-                      <div className="text-xs font-semibold text-text-primary mb-2">Benefits:</div>
+                      <div className="text-xs font-semibold text-text-primary mb-2">{t("sbk_benefits_colon")}</div>
                       <ul className="space-y-1">
                         {variant.tierBenefits.map((benefit, i) => (
                           <li key={i} className="text-xs flex items-start gap-1">
@@ -455,7 +457,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                   {variant.includedDeliveryCharge > 0 && (
                     <div className="text-xs flex items-center gap-1 text-success mt-2">
                       <FaTruck />
-                      Free Delivery (₹{variant.includedDeliveryCharge.toLocaleString("en-IN")} saved/pack)
+                      {t("sbk_free_del_saved", { amt: variant.includedDeliveryCharge.toLocaleString("en-IN") })}
                     </div>
                   )}
 
@@ -463,16 +465,16 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                   <div className="text-sm mt-2">
                     {variant.inStock ? (
                       <span className="text-success flex items-center gap-1">
-                        <FaCheck className="text-xs" /> In Stock
+                        <FaCheck className="text-xs" /> {t("sbk_in_stock")}
                       </span>
                     ) : (
-                      <span className="text-red-500">Out of Stock</span>
+                      <span className="text-red-500">{t("bkc_out_of_stock")}</span>
                     )}
                   </div>
 
                   {isInCart && index !== selectedVariant && (
                     <div className="text-xs text-primary mt-1">
-                      Currently in cart
+                      {t("sbk_curr_in_cart")}
                     </div>
                   )}
                 </div>
@@ -485,7 +487,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                     size="sm"
                     className="w-full mt-3"
                   >
-                    {isInCart ? 'Switch to This Variant' : 'Select This Variant'}
+                    {isInCart ? t("sbk_switch_variant") : t("sbk_select_variant")}
                   </Button>
                 )}
                 {index === selectedVariant && (
@@ -495,7 +497,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                     className="w-full mt-3"
                     onClick={() => setShowVariantComparison(false)}
                   >
-                    Currently Selected
+                    {t("sbk_curr_selected")}
                   </Button>
                 )}
               </div>
@@ -504,21 +506,21 @@ const SelectedBulkKitCard = memo(({ kit }) => {
         })}
       </div>
     </div>
-  ), [kit, selectedVariant, getTierConfig, handleCompareVariantSelect, bulkCart]);
+  ), [kit, selectedVariant, getTierConfig, handleCompareVariantSelect, bulkCart, t]);
 
   // Component sections
   const componentSections = useMemo(() =>
     [
       {
         icon: <FaSolarPanel className="text-amber-500" />,
-        title: "Panel",
+        title: t("sbk_comp_panel"),
         data: kit.panel,
         fields: ["brandName", "technologyType", "wattPerPanel", "quantity", "efficiencyPercent", "warrantyYears"],
         imageField: "panelImage"
       },
       {
         icon: <FaBolt className="text-blue-600" />,
-        title: "Inverter",
+        title: t("sbk_comp_inverter"),
         data: kit.inverter,
         fields: ["brandName", "type", "category", "capacityKW", "efficiencyPercent", "warrantyYears", "quantity"],
         imageField: "inverterImage"
@@ -526,41 +528,41 @@ const SelectedBulkKitCard = memo(({ kit }) => {
       kit.battery?.brandName ?
         {
           icon: <FaBatteryFull className="text-green-600" />,
-          title: "Battery",
+          title: t("sbk_comp_battery"),
           data: kit.battery,
           fields: ["brandName", "type", "capacityKWh", "cycles", "warrantyYears"],
           imageField: "batteryImage"
         } : null,
       {
         icon: <FaCogs className="text-purple-600" />,
-        title: "BOS Kit",
+        title: t("sbk_comp_bos"),
         data: kit.BOSKit,
         fields: ["brandName"],
         imageField: "BOSKitImage"
       }
     ].filter(Boolean),
-    [kit]
+    [kit, t]
   );
 
   // Field label configuration
   const getFieldConfig = useCallback((field) => {
     const configs = {
-      wattPerPanel: { label: "Watt per Panel", unit: "W" },
-      capacityKW: { label: "Capacity", unit: "kW" },
-      capacityKWh: { label: "Battery Capacity", unit: "kWh" },
-      efficiencyPercent: { label: "Efficiency", unit: "%" },
-      installationAngle: { label: "Angle", unit: "" },
-      windResistanceKmph: { label: "Wind Resistance", unit: "km/h" },
-      warrantyYears: { label: "Warranty", unit: "yrs" },
-      cycles: { label: "Cycles", unit: "" },
-      brandName: { label: "Brand", unit: "" },
-      type: { label: "Type", unit: "" },
-      technologyType: { label: "Technology", unit: "" },
-      category: { label: "Category", unit: "" },
-      quantity: { label: "Quantity", unit: "" }
+      wattPerPanel: { label: t("sbk_fld_watt"), unit: "W" },
+      capacityKW: { label: t("sbk_fld_cap"), unit: "kW" },
+      capacityKWh: { label: t("sbk_fld_bat_cap"), unit: "kWh" },
+      efficiencyPercent: { label: t("sbk_fld_eff"), unit: "%" },
+      installationAngle: { label: t("sbk_fld_angle"), unit: "" },
+      windResistanceKmph: { label: t("sbk_fld_wind"), unit: "km/h" },
+      warrantyYears: { label: t("sbk_fld_war"), unit: t("sbk_unit_yrs") },
+      cycles: { label: t("sbk_fld_cycles"), unit: "" },
+      brandName: { label: t("sbk_fld_brand"), unit: "" },
+      type: { label: t("sbk_fld_type"), unit: "" },
+      technologyType: { label: t("sbk_fld_tech"), unit: "" },
+      category: { label: t("sbk_fld_cat"), unit: "" },
+      quantity: { label: t("sbk_fld_qty"), unit: "" }
     };
     return configs[field] || { label: field, unit: "" };
-  }, []);
+  }, [t]);
 
   if (!kit) return null;
 
@@ -623,7 +625,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
           </span>
           {!currentVariant?.inStock && (
             <span className="px-3.5 py-1 text-xs font-bold rounded-full bg-red-50 text-red-600 border border-red-200 shadow-xs">
-              Out of Stock
+              {t("bkc_out_of_stock")}
             </span>
           )}
         </div>
@@ -639,9 +641,9 @@ const SelectedBulkKitCard = memo(({ kit }) => {
             >
               <span className="flex items-center gap-2">
                 {tierConfig.icon}
-                <span className="font-semibold text-text-primary text-sm">Select Variant: </span>
+                <span className="font-semibold text-text-primary text-sm">{t("sbk_sel_variant_colon")}</span>
                 <span className="font-bold text-sm" style={currentVariant?.tierColor ? { color: currentVariant.tierColor } : undefined}>{currentVariant?.productTier}</span>
-                <span className="text-primary font-extrabold text-sm ml-2" style={currentVariant?.tierColor ? { color: currentVariant.tierColor } : { color: 'var(--color-primary)' }}>₹{formattedPrices.ourPrice}/kit</span>
+                <span className="text-primary font-extrabold text-sm ml-2" style={currentVariant?.tierColor ? { color: currentVariant.tierColor } : { color: 'var(--color-primary)' }}>₹{formattedPrices.ourPrice}{t("bkc_per_kit")}</span>
               </span>
               {showVariants ? <FaChevronUp size={12} className="text-text-muted" /> : <FaChevronDown size={12} className="text-text-muted" />}
             </button>
@@ -671,22 +673,22 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                           <span className="font-bold text-sm text-text-primary block" style={variant.tierColor ? { color: variant.tierColor } : undefined}>{variant.productTier}</span>
                           {variant.marketPrice > variant.ourPrice && (
                             <span className="text-[10px] text-text-muted font-semibold">
-                              Save {Math.round(((variant.marketPrice - variant.ourPrice) / variant.marketPrice) * 100)}%
+                              {t("bkc_save_pct", { pct: Math.round(((variant.marketPrice - variant.ourPrice) / variant.marketPrice) * 100) })}
                             </span>
                           )}
                           {hasBulkPack && (
                             <span className="text-[9px] bg-primary/10 text-primary px-2 py-0.5 rounded-full mt-1 inline-block font-semibold">
-                              {variant.bulkPack.kitsPerPack}/pack
-                              {variant.bulkPack.packDiscountPercent > 0 && ` • ${variant.bulkPack.packDiscountPercent}% extra`}
+                              {t("bkc_per_pack", { count: variant.bulkPack.kitsPerPack })}
+                              {variant.bulkPack.packDiscountPercent > 0 && t("sbk_extra_pct", { pct: variant.bulkPack.packDiscountPercent })}
                             </span>
                           )}
                         </div>
                       </div>
                       <div className="text-right">
-                        <span className="font-extrabold text-sm text-primary block">₹{(variant.bulkPack?.pricePerKitAfterDiscount ? variant.bulkPack.pricePerKitAfterDiscount : variant.ourPrice)?.toLocaleString("en-IN")}/kit</span>
+                        <span className="font-extrabold text-sm text-primary block">₹{(variant.bulkPack?.pricePerKitAfterDiscount ? variant.bulkPack.pricePerKitAfterDiscount : variant.ourPrice)?.toLocaleString("en-IN")}{t("bkc_per_kit")}</span>
                         <span className="text-[10px] text-text-muted line-through font-medium">₹{variant.marketPrice?.toLocaleString("en-IN")}</span>
                         {isInCart && (
-                          <span className="text-[10px] text-success block mt-1 font-bold">In Cart</span>
+                          <span className="text-[10px] text-success block mt-1 font-bold">{t("sbk_in_cart")}</span>
                         )}
                       </div>
                     </button>
@@ -703,7 +705,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
             className="sm:w-auto rounded-xl border-border text-text-primary dark:text-info font-bold hover:bg-surface-hover"
             leftIcon={<FaBalanceScale />}
           >
-            Compare Variants
+            {t("sbk_compare_variants")}
           </Button>
         </div>
       )}
@@ -712,7 +714,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
       <Dialog
         isOpen={showVariantComparison}
         onClose={() => setShowVariantComparison(false)}
-        title={`Compare Variants - ${kit.kitName}`}
+        title={t("sbk_compare_title", { name: kit.kitName })}
         size="lg"
       >
         <VariantComparisonContent />
@@ -744,7 +746,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
           <div className="flex items-center gap-3 p-3 bg-surface-hover/60 border border-border rounded-xl">
             <div className="p-2 rounded-lg bg-primary/10 text-primary"><FaBolt size={14} /></div>
             <div>
-              <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">Capacity</div>
+              <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">{t("sbk_fld_cap")}</div>
               <div className="text-sm font-black text-text-primary">{kit.capacityKW} kW</div>
             </div>
           </div>
@@ -752,8 +754,8 @@ const SelectedBulkKitCard = memo(({ kit }) => {
             <div className="flex items-center gap-3 p-3 bg-surface-hover/60 border border-border rounded-xl">
               <div className="p-2 rounded-lg bg-success/10 text-success font-semibold"><FaCheck size={14} /></div>
               <div>
-                <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">Warranty</div>
-                <div className="text-sm font-black text-text-primary">{kit.warrantyYears} Years</div>
+                <div className="text-[10px] text-text-muted font-bold uppercase tracking-wider">{t("sbk_fld_war")}</div>
+                <div className="text-sm font-black text-text-primary">{t("sbk_years_val", { years: kit.warrantyYears })}</div>
               </div>
             </div>
           )}
@@ -766,7 +768,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
           <div className="bg-primary/5 border border-primary/20 rounded-2xl py-3 px-5 shadow-xs flex items-center gap-2">
             <FaBoxOpen className="text-primary text-base" />
             <span className="text-sm font-bold text-primary">
-              {currentVariant.bulkPack.kitsPerPack} Kits per pack • {bulkPackDiscountPercentage}% Additional Pack Savings
+              {t("sbk_pack_add_save", { kits: currentVariant.bulkPack.kitsPerPack, pct: bulkPackDiscountPercentage })}
             </span>
           </div>
         </div>
@@ -789,7 +791,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
             <h4
               className="text-base font-black text-text-primary"
               style={currentVariant?.tierColor ? { color: currentVariant.tierColor } : undefined}
-            >{tierConfig.label} Tier Perks & Benefits</h4>
+            >{t("sbk_tier_perks_title", { tier: tierConfig.label })}</h4>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {currentVariant.tierBenefits.map((benefit, index) => (
@@ -821,18 +823,18 @@ const SelectedBulkKitCard = memo(({ kit }) => {
             <div className="space-y-3">
               {individualDiscountPercentage > 0 && (
                 <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">Market Price</span>
+                  <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">{t("sbk_market_price")}</span>
                   <span className="text-sm text-text-muted line-through font-medium">
                     ₹{formattedPrices.marketPrice}
                   </span>
                   <span className="bg-success/10 text-success font-semibold border border-success/20 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                    {individualDiscountPercentage}% Off
+                    {t("bkc_pct_off", { pct: individualDiscountPercentage })}
                   </span>
                 </div>
               )}
 
               <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">Bulk Price</span>
+                <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">{t("sbk_bulk_price")}</span>
                 <div className="flex items-center text-primary">
                   <FaRupeeSign className="text-xl mr-0.5" />
                   <span className="text-3xl font-black tracking-tight">
@@ -841,7 +843,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                 </div>
                 {totalDiscountPercentage > 0 && (
                   <span className="bg-emerald-500 text-white text-[11px] font-black px-2.5 py-1 rounded-full shadow-xs">
-                    Save {totalDiscountPercentage}%
+                    {t("bkc_save_pct", { pct: totalDiscountPercentage })}
                   </span>
                 )}
               </div>
@@ -850,7 +852,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                 <div className="flex items-center gap-1.5 text-xs text-text-secondary font-medium">
                   <FaTag className="text-primary text-[10px]" />
                   <span>
-                    Regular Price: <span className="font-extrabold text-text-primary">₹{formattedPrices.regularPrice}/kit</span>
+                    {t("sbk_reg_price_colon")}<span className="font-extrabold text-text-primary">₹{formattedPrices.regularPrice}{t("bkc_per_kit")}</span>
                   </span>
                 </div>
               )}
@@ -861,23 +863,23 @@ const SelectedBulkKitCard = memo(({ kit }) => {
           <div className="bg-surface rounded-xl p-4 border border-border shadow-xs flex flex-col justify-between">
             <h4 className="font-bold text-text-primary mb-2.5 flex items-center gap-1.5 text-xs uppercase tracking-wider">
               <FaBoxOpen className="text-primary text-[10px]" />
-              Per Pack Detail
+              {t("sbk_per_pack_detail")}
             </h4>
             <div className="space-y-2 text-xs">
               <div className="flex justify-between items-center pb-1.5 border-b border-border">
-                <span className="text-text-muted font-medium">Solar Kits:</span>
+                <span className="text-text-muted font-medium">{t("sbk_solar_kits_colon")}</span>
                 <span className="font-black text-text-primary">{currentVariant?.bulkPack?.kitsPerPack || 1}</span>
               </div>
               <div className="flex justify-between items-center pb-1.5 border-b border-border">
-                <span className="text-text-muted font-medium">Price:</span>
+                <span className="text-text-muted font-medium">{t("sbk_price_colon")}</span>
                 <span className="font-black text-primary">₹{formattedPrices.totalPackPrice || formattedPrices.ourPrice}</span>
               </div>
               <div className="flex justify-between items-center text-success font-semibold">
                 <span className="flex items-center gap-1">
                   <FaPiggyBank size={10} />
-                  Pack Savings:
+                  {t("sbk_pack_sav_colon")}
                 </span>
-                <span className="font-extrabold">Saved ₹{(effectivePrices.bulkPack?.totalSavingsPerPack || 0).toLocaleString("en-IN")}</span>
+                <span className="font-extrabold">{t("sbk_saved_amt", { amt: (effectivePrices.bulkPack?.totalSavingsPerPack || 0).toLocaleString("en-IN") })}</span>
               </div>
             </div>
           </div>
@@ -885,18 +887,18 @@ const SelectedBulkKitCard = memo(({ kit }) => {
 
         {/* Savings Breakdown */}
         <div className="mt-5 pt-4 border-t border-border">
-          <h4 className="font-bold text-text-primary mb-3 text-xs uppercase tracking-wider">Savings Breakdown</h4>
+          <h4 className="font-bold text-text-primary mb-3 text-xs uppercase tracking-wider">{t("sbk_sav_breakdown")}</h4>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="bg-surface border border-success/20 rounded-xl p-3 text-center shadow-xs">
               <FaTag className="text-emerald-500 mx-auto mb-1" size={14} />
-              <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Kit Saving</span>
+              <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">{t("sbk_kit_saving")}</span>
               <div className="font-black text-success text-sm mt-0.5">{individualDiscountPercentage}%</div>
             </div>
 
             {currentVariant?.bulkPack && (
               <div className="bg-surface border border-primary/10 rounded-xl p-3 text-center shadow-xs">
                 <FaBoxOpen className="text-primary mx-auto mb-1" size={14} />
-                <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Bulk Extra</span>
+                <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">{t("sbk_bulk_extra")}</span>
                 <div className="font-black text-primary text-sm mt-0.5">{bulkPackDiscountPercentage}%</div>
               </div>
             )}
@@ -904,7 +906,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
             {currentVariant?.includedDeliveryCharge > 0 && (
               <div className="bg-surface border border-primary/20 rounded-xl p-3 text-center shadow-xs">
                 <FaTruck className="text-blue-500 mx-auto mb-1" size={14} />
-                <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Free Delivery</span>
+                <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">{t("bkc_free_del")}</span>
                 <div className="font-black text-blue-600 text-sm mt-0.5">₹{currentVariant.includedDeliveryCharge.toLocaleString("en-IN")}</div>
               </div>
             )}
@@ -917,22 +919,22 @@ const SelectedBulkKitCard = memo(({ kit }) => {
         <div className="mb-6 bg-gradient-to-r from-primary/[0.02] via-emerald/[0.02] to-blue-50/10 rounded-2xl p-5 border border-primary/20 shadow-xs">
           <h3 className="text-base font-black text-text-primary mb-4 flex items-center gap-2">
             <FaShoppingCart className="text-primary dark:text-info text-sm" />
-            Cart Summary
+            {t("sbk_cart_summary")}
           </h3>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Amounts */}
             <div className="space-y-2.5">
               <div className="flex justify-between items-center p-3 bg-surface border border-border rounded-xl text-xs">
-                <span className="text-text-muted font-semibold">Market Total:</span>
+                <span className="text-text-muted font-semibold">{t("sbk_market_total")}</span>
                 <span className="font-black text-text-primary line-through">₹{formattedCalculations.totalMarketPrice}</span>
               </div>
               <div className="flex justify-between items-center p-3 bg-surface border border-border rounded-xl text-xs">
-                <span className="text-text-muted font-semibold">Regular Total:</span>
+                <span className="text-text-muted font-semibold">{t("sbk_reg_total")}</span>
                 <span className="font-black text-text-primary">₹{formattedCalculations.totalRegularPrice}</span>
               </div>
               <div className="flex justify-between items-center p-3 bg-primary/[0.03] border border-primary/20 rounded-xl text-xs">
-                <span className="font-bold text-primary dark:text-info">Bulk Total:</span>
+                <span className="font-bold text-primary dark:text-info">{t("sbk_bulk_total")}</span>
                 <span className="text-base font-black text-primary dark:text-info flex items-center">
                   <FaRupeeSign className="text-xs mr-0.5" />
                   {formattedCalculations.totalAmount}
@@ -945,29 +947,29 @@ const SelectedBulkKitCard = memo(({ kit }) => {
               <div className="bg-surface border border-border rounded-xl p-4 flex flex-col justify-between">
                 <div className="flex items-center gap-1.5 mb-3">
                   <FaPiggyBank className="text-emerald-500 text-sm" />
-                  <span className="font-bold text-emerald-500 text-xs uppercase tracking-wider">Total Savings</span>
+                  <span className="font-bold text-emerald-500 text-xs uppercase tracking-wider">{t("sbk_total_savings_up")}</span>
                 </div>
 
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-text-muted font-medium">Kit Discount:</span>
+                    <span className="text-text-muted font-medium">{t("sbk_kit_disc")}</span>
                     <span className="font-black text-success">₹{formattedCalculations.totalIndividualSavings}</span>
                   </div>
                   {cartCalculations.totalBulkSavings > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-text-muted font-medium">Bulk Extra:</span>
+                      <span className="text-text-muted font-medium">{t("sbk_bulk_extra")}:</span>
                       <span className="font-black text-primary">₹{formattedCalculations.totalBulkSavings}</span>
                     </div>
                   )}
                   {cartCalculations.totalDeliverySavings > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-text-muted font-medium">Free Delivery:</span>
+                      <span className="text-text-muted font-medium">{t("sbk_free_del_colon")}</span>
                       <span className="font-black text-blue-600">₹{formattedCalculations.totalDeliverySavings}</span>
                     </div>
                   )}
                   <div className="pt-2 mt-2 border-t border-border">
                     <div className="flex justify-between items-center">
-                      <span className="font-bold text-success">Total Saved:</span>
+                      <span className="font-bold text-success">{t("sbk_total_saved")}</span>
                       <span className="font-black text-success text-sm">₹{formattedCalculations.totalSavings}</span>
                     </div>
                   </div>
@@ -979,11 +981,16 @@ const SelectedBulkKitCard = memo(({ kit }) => {
           {/* Kit Calculation */}
           <div className="mt-4 bg-surface/80 rounded-xl p-3 text-center border border-border text-xs">
             <p className="font-bold text-text-primary">
-              {cartCalculations.packs} {cartCalculations.packs === 1 ? 'pack' : 'packs'} × {cartCalculations.kitsPerPack} kits = {cartCalculations.totalKits} kits in Cart
+              {t("sbk_pack_calc", {
+                packs: cartCalculations.packs,
+                packWord: cartCalculations.packs === 1 ? t("sbk_pack_s_lower") : t("sbk_pack_p_lower"),
+                kitsPerPack: cartCalculations.kitsPerPack,
+                totalKits: cartCalculations.totalKits,
+              })}
             </p>
             {cartCalculations.perPackSavings > 0 && (
               <p className="text-success font-bold mt-1">
-                Save ₹{formattedCalculations.perPackSavings}/pack
+                {t("sbk_save_per_pack", { amt: formattedCalculations.perPackSavings })}
               </p>
             )}
           </div>
@@ -998,11 +1005,11 @@ const SelectedBulkKitCard = memo(({ kit }) => {
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-text-secondary uppercase tracking-wider">
-                  Available Order Quantity (Kits)
+                  {t("sbk_avail_order_qty")}
                 </span>
                 {bulkCartItem && (
                   <span className="text-[11px] font-bold text-primary bg-primary/10 px-2.5 py-0.5 rounded-full border border-primary/20">
-                    Selected: {bulkCartItem.qty} Kits
+                    {t("sbk_selected_kits", { qty: bulkCartItem.qty })}
                   </span>
                 )}
               </div>
@@ -1021,7 +1028,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                             : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                           }`}
                       >
-                        {qty} Kits
+                        {t("bkc_qty_kits", { qty })}
                       </button>
                     ))}
                   </div>
@@ -1033,7 +1040,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                     className="w-full rounded-xl py-3 font-black bg-gradient-to-r from-primary to-primary-end shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98 mt-2"
                     leftIcon={<FaShoppingCart />}
                   >
-                    Order {selectedOrderQty || orderQuantities[0]} Kits
+                    {t("bkc_order_qty_kits", { qty: selectedOrderQty || orderQuantities[0] })}
                   </Button>
                 </>
               ) : (
@@ -1053,7 +1060,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                             : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                           }`}
                       >
-                        {qty} Kits
+                        {t("bkc_qty_kits", { qty })}
                       </button>
                     ))}
                   </div>
@@ -1064,7 +1071,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                     size="md"
                     className="w-full rounded-xl py-2.5 font-bold text-rose-600 border-rose-200 hover:bg-rose-50 transition-colors"
                   >
-                    Remove from Order
+                    {t("bkc_remove_order")}
                   </Button>
                 </div>
               )}
@@ -1077,7 +1084,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
               className="w-full rounded-xl py-3 font-black bg-gradient-to-r from-primary to-primary-end shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98"
               leftIcon={<FaShoppingCart />}
             >
-              Order Request
+              {t("bkc_order_req")}
             </Button>
           ) : (
             <div className="flex justify-between items-center bg-gradient-to-r from-primary to-primary-end rounded-xl py-1 px-1.5 shadow-md">
@@ -1091,7 +1098,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
               </IconButton>
 
               <span className="text-sm font-black text-white px-2">
-                {bulkCartItem.qty} {bulkCartItem.qty === 1 ? 'Pack' : 'Packs'} in Cart
+                {t("sbk_packs_in_cart", { qty: bulkCartItem.qty, packWord: bulkCartItem.qty === 1 ? t("bkc_pack_s") : t("bkc_pack_p") })}
               </span>
 
               <IconButton
@@ -1112,7 +1119,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
       <div>
         <h3 className="text-lg font-bold text-text-primary mb-3 flex items-center gap-2">
           <FaCogs className="text-primary text-sm" />
-          Components
+          {t("sbk_components")}
         </h3>
 
         <div
@@ -1134,11 +1141,11 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                   <span className="p-1.5 rounded-lg bg-surface-hover">{section.icon}</span>
                   {section.title}
                 </div>
-                {section.title === "BOS Kit" && section.data?.components && (
+                {section.title === t("sbk_comp_bos") && section.data?.components && (
                   <button
                     onClick={() => setShowBosPopup(true)}
                     className="text-primary dark:text-info hover:text-primary-dark dark:hover:text-info/80 transition-colors p-1 rounded-full hover:bg-surface-hover"
-                    title="View Components Details"
+                    title={t("sbk_view_comp_details")}
                   >
                     <FaInfoCircle size={16} />
                   </button>
@@ -1197,9 +1204,9 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                 })}
               </div>
 
-              {section.title === "BOS Kit" && section.data?.components && (
+              {section.title === t("sbk_comp_bos") && section.data?.components && (
                 <div className="mt-3 pt-2 border-t border-border">
-                  <p className="text-xs font-semibold text-text-primary mb-2">BOS Components:</p>
+                  <p className="text-xs font-semibold text-text-primary mb-2">{t("sbk_bos_components")}</p>
                   <ul className="space-y-1">
                     {section.data.components.map((comp, i) => (
                       <li
@@ -1232,7 +1239,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
           setShowBosPopup(false);
           setSelectedBosComp(null);
         }}
-        title={selectedBosComp ? "Component Product Details" : "BOS Kit Included Components"}
+        title={selectedBosComp ? t("sbk_comp_prod_details") : t("sbk_bos_incl_title")}
         size="md"
       >
         {selectedBosComp ? (
@@ -1242,7 +1249,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
               onClick={() => setSelectedBosComp(null)}
               className="flex items-center gap-1 text-xs text-primary dark:text-info font-semibold hover:underline mb-2"
             >
-              &larr; Back to Components List
+              &larr; {t("sbk_back_to_list")}
             </button>
 
             {/* Product Type Card */}
@@ -1256,7 +1263,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                 </div>
                 <div className="flex-1 min-w-0">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-primary dark:text-info bg-primary/10 px-2 py-0.5 rounded-full inline-block">
-                    BOS Component
+                    {t("sbk_bos_comp_badge")}
                   </span>
                   <h3 className="font-bold text-text-primary text-base mt-1 line-clamp-2">
                     {selectedBosComp.name}
@@ -1268,7 +1275,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                       </span>
                     )}
                     <span className="text-[10px] bg-success/10 text-success font-semibold px-2 py-0.5 rounded-md font-medium">
-                      Quantity: {selectedBosComp.quantity}
+                      {t("sbk_qty_colon", { qty: selectedBosComp.quantity })}
                     </span>
                   </div>
                 </div>
@@ -1276,12 +1283,12 @@ const SelectedBulkKitCard = memo(({ kit }) => {
 
               <div>
                 <h4 className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
-                  Technical Attributes
+                  {t("sbk_tech_attrs")}
                 </h4>
                 {selectedBosComp.attributes && selectedBosComp.attributes.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {selectedBosComp.attributes.map((attr, attrIdx) => {
-                      const attrName = attr.name || attr.attribute_name || "Attribute";
+                      const attrName = attr.name || attr.attribute_name || t("sbk_attr_fallback");
                       const attrVal = attr.value ?? attr.option_value ?? attr.value_text ?? attr.value_number ?? "";
                       if (!attrVal) return null;
                       return (
@@ -1294,7 +1301,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                   </div>
                 ) : (
                   <div className="text-xs text-text-secondary bg-surface-hover rounded-xl p-4 text-center border border-dashed border-border">
-                    No technical attributes configured for this component.
+                    {t("sbk_no_tech_attrs")}
                   </div>
                 )}
               </div>
@@ -1319,7 +1326,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
                   )}
                 </div>
                 <div className="text-right">
-                  <span className="text-xs text-text-secondary block">Qty</span>
+                  <span className="text-xs text-text-secondary block">{t("sbk_qty_short")}</span>
                   <span className="font-bold text-primary dark:text-info text-sm">x{comp.quantity}</span>
                 </div>
               </div>

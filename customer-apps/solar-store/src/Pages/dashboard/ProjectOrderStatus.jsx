@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useSelector } from "react-redux";
 import { useLocation, useNavigate } from "react-router-dom";
 import axiosInstance from "@/utils/axiosInstance";
@@ -15,9 +15,33 @@ import { BsArrowRepeat } from "react-icons/bs";
 import Button from "@/Components/Button";
 import CustomInput from "@/Components/CustomInput";
 import MapLocationPicker from "@/Components/MapLocationPicker";
+import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
+import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
+import GuidedSpotlightTour, { TourTriggerButton } from "@/Components/GuidedSpotlightTour";
+import { useLanguage } from "../../i18n/LanguageContext";
+
+const TRACK_STATUS_TOUR_STEPS = [
+  {
+    selector: '[data-tour="track-status-tabs"]',
+    badge: "Step 1 • Tracking Tabs",
+    titleKey: "tour_trk_1_title",
+    bodyKey: "tour_trk_1_body",
+    title: "Direct / Trial Kits vs PO Orders",
+    body: "Track Direct orders and Trial Kits in the first tab, and PO Orders / drawdowns live in the second tab.",
+  },
+  {
+    selector: '[data-tour="track-status-content"]',
+    badge: "Step 2 • Live Status",
+    titleKey: "tour_trk_2_title",
+    bodyKey: "tour_trk_2_body",
+    title: "Order Journey & Trial → PO Quote",
+    body: "Every stage from payment to dispatch and delivery updates live here. Once a Trial Kit is delivered, you can request a Bulk PO Quote right from here!",
+  },
+];
 
 export default function ProjectOrderStatus() {
+  const { t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth_slice || {});
@@ -36,6 +60,72 @@ export default function ProjectOrderStatus() {
 
   // Trial feedback modal state
   const [feedbackModalOrder, setFeedbackModalOrder] = useState(null);
+  const [poQuoteModalOrder, setPoQuoteModalOrder] = useState(null);
+
+  // Plan B v2: Loose Order Post-Confirmation Address Change Request Modal State
+  const [addrReqOrder, setAddrReqOrder] = useState(null);
+  const [addrReqList, setAddrReqList] = useState([]);
+  const [addrReqForm, setAddrReqForm] = useState({
+    line: "",
+    pincode: "",
+    district_name: "",
+    state_name: "",
+    contact_name: "",
+    contact_phone: "",
+    reason: "",
+  });
+  const [addrReqSubmitting, setAddrReqSubmitting] = useState(false);
+  const [addrReqMsg, setAddrReqMsg] = useState(null);
+
+  const handleOpenAddrReqModal = async (order) => {
+    setAddrReqOrder(order);
+    setAddrReqMsg(null);
+    const da = order.delivery_address || {};
+    setAddrReqForm({
+      line: da.line || "",
+      pincode: da.pincode || "",
+      district_name: da.district_name || "",
+      state_name: da.state_name || "",
+      contact_name: da.contact_name || "",
+      contact_phone: da.contact_phone || "",
+      reason: "",
+    });
+    setAddrReqList([]);
+    try {
+      const res = await axiosInstance.get(`/india/v1/shop/orders/${order._id}/address-change-requests`);
+      setAddrReqList(res.data?.data || []);
+    } catch (_) { }
+  };
+
+  const handleSubmitAddrReq = async (e) => {
+    e.preventDefault();
+    if (!addrReqOrder || !addrReqForm.reason.trim()) {
+      setAddrReqMsg({ type: "error", text: "Please enter a clear reason for changing delivery address." });
+      return;
+    }
+    setAddrReqSubmitting(true);
+    setAddrReqMsg(null);
+    try {
+      const res = await axiosInstance.post(`/india/v1/shop/orders/${addrReqOrder._id}/address-change-request`, {
+        proposed_address: {
+          line: addrReqForm.line.trim(),
+          pincode: addrReqForm.pincode.trim(),
+          district_name: addrReqForm.district_name.trim(),
+          state_name: addrReqForm.state_name.trim(),
+          contact_name: addrReqForm.contact_name.trim(),
+          contact_phone: addrReqForm.contact_phone.trim(),
+        },
+        reason: addrReqForm.reason.trim(),
+      });
+      setAddrReqMsg({ type: "success", text: res.data?.message || "Address change request submitted for Admin approval." });
+      const histRes = await axiosInstance.get(`/india/v1/shop/orders/${addrReqOrder._id}/address-change-requests`).catch(() => null);
+      if (histRes?.data?.data) setAddrReqList(histRes.data.data);
+    } catch (err) {
+      setAddrReqMsg({ type: "error", text: err.response?.data?.message || "Failed to submit address change request." });
+    } finally {
+      setAddrReqSubmitting(false);
+    }
+  };
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState("");
   const [feedbackSuccess, setFeedbackSuccess] = useState("");
@@ -79,7 +169,7 @@ export default function ProjectOrderStatus() {
         setFeedbackSuccess("Field quality feedback submitted successfully! Thank you.");
         setTimeout(() => {
           setFeedbackModalOrder(null);
-          fetchOrders();
+          fetchOrders(true);
         }, 1500);
       } else {
         setFeedbackError(res.data?.message || "Failed to submit feedback.");
@@ -143,22 +233,26 @@ export default function ProjectOrderStatus() {
   });
   const [iciciVanDetails, setIciciVanDetails] = useState(null);
 
-  useEffect(() => {
-    const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
-    const apiBase = rawApiUrl.replace(/\/api\/?$/, "");
-    fetch(`${apiBase}/api/payment-config/bank-account`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.status === "success" && d?.data?.account_number) {
-          setCompanyBankDetails({
-            account_name: d.data.account_holder_name || "SUNNOVATIVE SOLAR ENERGY SOLUTION PRIVATE LIMITED",
-            bank_name: d.data.bank_name || "ICICI Bank",
-            account_number: d.data.account_number,
-            ifsc_code: d.data.ifsc_code || "ICICI0006248",
-          });
-        }
-      })
-      .catch(() => {});
+  const bankDetailsLoadedRef = useRef(false);
+  const fetchCompanyBankDetails = useCallback(async () => {
+    if (bankDetailsLoadedRef.current) return;
+    bankDetailsLoadedRef.current = true;
+    try {
+      const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = rawApiUrl.replace(/\/api\/?$/, "");
+      const r = await fetch(`${apiBase}/api/payment-config/bank-account`);
+      const d = await r.json();
+      if (d?.status === "success" && d?.data?.account_number) {
+        setCompanyBankDetails({
+          account_name: d.data.account_holder_name || "SUNNOVATIVE SOLAR ENERGY SOLUTION PRIVATE LIMITED",
+          bank_name: d.data.bank_name || "ICICI Bank",
+          account_number: d.data.account_number,
+          ifsc_code: d.data.ifsc_code || "ICICI0006248",
+        });
+      }
+    } catch {
+      bankDetailsLoadedRef.current = false;
+    }
   }, []);
   const [vanLoading, setVanLoading] = useState(false);
   const [copiedModalField, setCopiedModalField] = useState(null);
@@ -280,7 +374,7 @@ export default function ProjectOrderStatus() {
         setBuyerPodFile(null);
         setBuyerPodNotes("");
         await handleOpenDeliveryDocs(docModalOrder);
-        fetchOrders();
+        fetchOrders(true);
       } else {
         setDocError(res.data?.message || "Failed to upload POD proof.");
       }
@@ -313,7 +407,7 @@ export default function ProjectOrderStatus() {
       if (res.data?.success) {
         setBuyerDamageFile(null);
         await handleOpenDeliveryDocs(docModalOrder);
-        fetchOrders();
+        fetchOrders(true);
       } else {
         setDocError(res.data?.message || "Failed to save inspection checklist.");
       }
@@ -378,52 +472,80 @@ export default function ProjectOrderStatus() {
 
   // PO Allocations state
   const [poAllocations, setPoAllocations] = useState([]);
-  const [poLoading, setPoLoading] = useState(false);
+  const [poLoading, setPoLoading] = useState(true);
+  const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
+  const [isRefreshingPos, setIsRefreshingPos] = useState(false);
+  const ordersReqSeqRef = useRef(0);
+  const poReqSeqRef = useRef(0);
+  const hasLoadedOrdersRef = useRef(false);
+  const hasLoadedPosRef = useRef(false);
   const [mainTab, setMainTab] = useState("direct"); // "direct" | "po_allocations"
+  const [trackTourOpen, setTrackTourOpen] = useState(false);
   const [selectedPoForUpload, setSelectedPoForUpload] = useState(null);
   const [poReceiptFile, setPoReceiptFile] = useState(null);
   const [poUploading, setPoUploading] = useState(false);
   const [poUploadMsg, setPoUploadMsg] = useState("");
 
-  // Fetch orders
-  const fetchOrders = async () => {
-    setLoading(true);
+  // Fetch orders (supports silent background refresh so UI never blanks out)
+  const fetchOrders = useCallback(async (silent = false) => {
+    const reqSeq = ++ordersReqSeqRef.current;
+    const isSilent = silent || hasLoadedOrdersRef.current;
+    if (isSilent) setIsRefreshingOrders(true);
+    else setLoading(true);
     try {
       const res = await axiosInstance.get("/india/v1/shop/orders");
+      if (reqSeq !== ordersReqSeqRef.current) return [];
       if (res.data?.success) {
         const fetched = res.data.data || [];
         setOrders(fetched);
+        setErrorMsg("");
+        hasLoadedOrdersRef.current = true;
         return fetched;
       } else {
-        setErrorMsg("Failed to load orders.");
+        if (!isSilent) setErrorMsg("Failed to load orders.");
         return [];
       }
     } catch (err) {
+      if (reqSeq !== ordersReqSeqRef.current) return [];
       console.error("Failed to load orders:", err);
-      setErrorMsg(err.response?.data?.message || "Error fetching order list. Please try again.");
+      if (!isSilent) {
+        setErrorMsg(err.response?.data?.message || "Error fetching order list. Please try again.");
+      }
       return [];
     } finally {
-      setLoading(false);
+      if (reqSeq === ordersReqSeqRef.current) {
+        setLoading(false);
+        setIsRefreshingOrders(false);
+      }
     }
-  };
+  }, []);
 
-  const fetchPoAllocations = async () => {
-    setPoLoading(true);
+  const fetchPoAllocations = useCallback(async (silent = false) => {
+    const reqSeq = ++poReqSeqRef.current;
+    const isSilent = silent || hasLoadedPosRef.current;
+    if (isSilent) setIsRefreshingPos(true);
+    else setPoLoading(true);
     try {
       const res = await axiosInstance.get("/india/v1/shop/po-allocations");
+      if (reqSeq !== poReqSeqRef.current) return [];
       if (res.data?.success || res.data?.status === "success") {
         const fetched = res.data.data || [];
         setPoAllocations(fetched);
+        hasLoadedPosRef.current = true;
         return fetched;
       }
       return [];
     } catch (err) {
+      if (reqSeq !== poReqSeqRef.current) return [];
       console.error("Failed to load PO allocations:", err);
       return [];
     } finally {
-      setPoLoading(false);
+      if (reqSeq === poReqSeqRef.current) {
+        setPoLoading(false);
+        setIsRefreshingPos(false);
+      }
     }
-  };
+  }, []);
 
   const handlePoReceiptUpload = async (poId) => {
     if (!poReceiptFile) {
@@ -441,7 +563,7 @@ export default function ProjectOrderStatus() {
       if (res.data?.success || res.data?.status === "success") {
         setSelectedPoForUpload(null);
         setPoReceiptFile(null);
-        fetchPoAllocations();
+        fetchPoAllocations(true);
       } else {
         setPoUploadMsg(res.data?.message || "Failed to upload receipt.");
       }
@@ -453,7 +575,7 @@ export default function ProjectOrderStatus() {
   };
 
   useEffect(() => {
-    Promise.all([fetchOrders(), fetchPoAllocations()]).then(([directList, poList]) => {
+    Promise.all([fetchOrders(false), fetchPoAllocations(false)]).then(([directList, poList]) => {
       const params = new URLSearchParams(location.search);
       if (!params.get("tab")) {
         if ((!directList || directList.length === 0) && (poList && poList.length > 0)) {
@@ -461,45 +583,52 @@ export default function ProjectOrderStatus() {
         }
       }
     });
-    fetchStates();
+  }, [fetchOrders, fetchPoAllocations]);
 
-    // Listen for ICICI real-time payment credits to auto-refresh order statuses
+  // Listen for ICICI real-time payment credits scoped to the logged-in EPC buyer
+  const currentEpcId = String(user?.id || user?._id || user?.account_id || "");
+  useEffect(() => {
+    if (!currentEpcId) return;
     const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
     const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-    const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc`;
+    const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc&epc_id=${encodeURIComponent(currentEpcId)}`;
     const es = new EventSource(streamUrl);
 
     es.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
         if (data.type === "ICICI_PAYMENT_CREDITED") {
-          console.log("⚡ Auto-refreshing orders due to ICICI payment credit:", data);
-          fetchOrders();
-          fetchPoAllocations();
+          fetchOrders(true);
+          fetchPoAllocations(true);
         }
-      } catch (err) {
-        console.error(err);
+      } catch {
+        // ignore malformed SSE packet
       }
     };
 
     return () => es.close();
-  }, []);
+  }, [currentEpcId, fetchOrders, fetchPoAllocations]);
 
-  useSmartAutoRefresh(["orders"], () => {
-    fetchOrders();
-    fetchPoAllocations();
-  }, 10000);
+  // Live silent auto-refresh whenever orders, POs, payments, delivery, warehouses, or account status change
+  useSmartAutoRefresh(["orders", "quotes", "epcs", "warehouses", "accounts", "notifications", "kits", "feature_flags"], () => {
+    fetchOrders(true);
+    fetchPoAllocations(true);
+  });
 
-  const fetchStates = async () => {
+  const statesLoadedRef = useRef(false);
+  const fetchStates = useCallback(async () => {
+    if (statesLoadedRef.current) return;
+    statesLoadedRef.current = true;
     try {
       const response = await axiosInstance.get(`/india/v1/geo/states`);
       if (response.data?.states) {
         setStatesList(response.data.states);
       }
     } catch (error) {
+      statesLoadedRef.current = false;
       console.error("Error fetching states:", error);
     }
-  };
+  }, []);
 
   // Open Re-submit Payment Modal
   const handleOpenResubmit = (order) => {
@@ -558,7 +687,7 @@ export default function ProjectOrderStatus() {
 
       if (res.data?.success) {
         setResubmittingOrder(null);
-        fetchOrders();
+        fetchOrders(true);
       } else {
         setResubmitError(res.data?.message || "Failed to re-submit payment proof.");
       }
@@ -606,6 +735,7 @@ export default function ProjectOrderStatus() {
     const remPct = order.payment_milestones?.remaining_percentage ?? (order.payment_milestones?.milestones?.find(m => m.milestone_number === 2)?.percentage || (100 - (order.payment_milestones?.advance_percentage || 30)));
     const remaining = order.payment_milestones?.remaining_amount || Math.round((totalOrderAmt || 0) * (remPct / 100));
     setMilestonePaymentModalOrder(order);
+    fetchCompanyBankDetails();
     setMilestoneUtr("");
     setMilestoneAmount(String(remaining));
     setMilestoneDate(new Date().toISOString().slice(0, 10));
@@ -752,8 +882,8 @@ export default function ProjectOrderStatus() {
 
       if (res.data?.success) {
         setMilestonePaymentModalOrder(null);
-        fetchOrders();
-        fetchPoAllocations();
+        fetchOrders(true);
+        fetchPoAllocations(true);
       } else {
         setMilestoneError(res.data?.message || "Failed to submit milestone payment.");
       }
@@ -836,19 +966,22 @@ export default function ProjectOrderStatus() {
           </p>
         </div>
 
-        <button
-          onClick={() => {
-            fetchOrders();
-            fetchPoAllocations();
-          }}
-          className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-bold text-text-primary transition-colors shadow-sm self-start cursor-pointer"
-        >
-          <BsArrowRepeat className={(loading || poLoading) ? "animate-spin text-primary" : ""} /> Refresh
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <TourTriggerButton onClick={() => setTrackTourOpen(true)} label="Guide" />
+          <button
+            onClick={() => {
+              fetchOrders(true);
+              fetchPoAllocations(true);
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-bold text-text-primary transition-colors shadow-sm cursor-pointer"
+          >
+            <BsArrowRepeat className={(loading || poLoading || isRefreshingOrders || isRefreshingPos) ? "animate-spin text-primary" : ""} /> Refresh
+          </button>
+        </div>
       </div>
 
       {/* ── Segment Switcher: Direct Orders vs Franchisee PO Allocations ──────── */}
-      <div className="flex items-center gap-2 p-1.5 bg-surface border border-border rounded-2xl w-fit shadow-xs">
+      <div data-tour="track-status-tabs" className="flex flex-wrap items-center gap-2 p-1.5 bg-surface border border-border rounded-2xl w-fit max-w-full shadow-xs">
         <button
           onClick={() => {
             setMainTab("direct");
@@ -884,6 +1017,7 @@ export default function ProjectOrderStatus() {
         </button>
       </div>
 
+      <div data-tour="track-status-content">
       {mainTab === "direct" ? (
         <>
           {/* Direct Order Sub-Filters: All vs Commercial vs Trial Kit Orders */}
@@ -891,8 +1025,8 @@ export default function ProjectOrderStatus() {
             <button
               onClick={() => setOrderTypeFilter("all")}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${orderTypeFilter === "all"
-                  ? "bg-primary text-white shadow-xs"
-                  : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
+                ? "bg-primary text-white shadow-xs"
+                : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
                 }`}
             >
               All Direct Orders ({orders.length})
@@ -900,8 +1034,8 @@ export default function ProjectOrderStatus() {
             <button
               onClick={() => setOrderTypeFilter("regular")}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${orderTypeFilter === "regular"
-                  ? "bg-primary text-white shadow-xs"
-                  : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
+                ? "bg-primary text-white shadow-xs"
+                : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
                 }`}
             >
               Commercial Orders ({regularOrdersCount})
@@ -909,8 +1043,8 @@ export default function ProjectOrderStatus() {
             <button
               onClick={() => setOrderTypeFilter("trial")}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${orderTypeFilter === "trial"
-                  ? "bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs"
-                  : "bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+                ? "bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs"
+                : "bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
                 }`}
             >
               <FaBoxes size={12} />
@@ -1071,9 +1205,43 @@ export default function ProjectOrderStatus() {
                           )}
 
                           {isTrialOrder(order) && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                              <FaBoxes size={10} /> Trial Kit Order
-                            </span>
+                            <>
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                <FaBoxes size={10} /> Trial Kit Order
+                              </span>
+                              {(() => {
+                                const srcType = order.trial_source_order_type || order.items?.find(it => it.is_trial_kit && it.trial_source_order_type)?.trial_source_order_type;
+                                if (srcType === "po_order") {
+                                  return (
+                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500 text-white whitespace-nowrap shrink-0">
+                                      For PO Order
+                                    </span>
+                                  );
+                                }
+                                if (srcType === "loose_order") {
+                                  return (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-600 text-white">
+                                      For Loose Order
+                                    </span>
+                                  );
+                                }
+                                return null;
+                              })()}
+                              {(() => {
+                                const linkedReqId = order.linked_po_quote_request_id || order.items?.find(it => it.linked_po_quote_request_id)?.linked_po_quote_request_id || null;
+                                if (!linkedReqId) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate("/my-quotes?tab=po_quotes")}
+                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/25 transition cursor-pointer whitespace-nowrap shrink-0"
+                                    title="Open Linked Bulk PO Quote"
+                                  >
+                                    <FaLock size={9} /> Linked Quote: <span className="font-mono">{linkedReqId}</span> →
+                                  </button>
+                                );
+                              })()}
+                            </>
                           )}
 
                           {order.reseller?.business_name ? (
@@ -1151,10 +1319,30 @@ export default function ProjectOrderStatus() {
                             </span>
                             {isTrialOrder(order) && (
                               (order.trial_feedback?.feedback_status === "submitted" || order.feedback?.feedback_status === "submitted") ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 shadow-2xs">
-                                  <FaStar className="text-amber-500" size={10} />
-                                  <span>Feedback Submitted ({order.trial_feedback?.product_quality_rating || order.feedback?.product_quality_rating || 5}★)</span>
-                                </span>
+                                <>
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 shadow-2xs">
+                                    <FaStar className="text-amber-500" size={10} />
+                                    <span>Feedback Submitted ({order.trial_feedback?.product_quality_rating || order.feedback?.product_quality_rating || 5}★)</span>
+                                  </span>
+                                  {(() => {
+                                    const trialItem = order.items?.find((it) => it.is_trial_kit) || order.items?.[0];
+                                    const srcType = order.trial_source_order_type || trialItem?.trial_source_order_type || null;
+                                    const linkedReqId = order.linked_po_quote_request_id || trialItem?.linked_po_quote_request_id || null;
+                                    if (srcType === "po_order" && !linkedReqId) {
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() => setPoQuoteModalOrder(order)}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-amber-500 hover:bg-amber-600 text-white shadow-xs transition-all cursor-pointer"
+                                        >
+                                          <FaLock size={10} />
+                                          <span>Request Bulk PO Quote Now →</span>
+                                        </button>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                </>
                               ) : (
                                 <button
                                   type="button"
@@ -1187,11 +1375,28 @@ export default function ProjectOrderStatus() {
                       <div className="p-6 border-b border-border bg-surface">
                         <div className="relative max-w-5xl mx-auto">
                           {(() => {
+                            const tlMilestones = order.payment_milestones?.milestones || [];
+                            const tlM2 = tlMilestones.find(m => m.milestone_number === 2);
+                            const tlHasMilestones = Boolean(tlMilestones.length > 1 || (order.payment_milestones?.remaining_amount > 0 && order.payment_milestones?.advance_amount > 0));
+                            const tlM2Cleared = tlHasMilestones
+                              ? Boolean((tlM2?.payment_status === "verified" || tlM2?.payment_status === "approved") || (order.payment_milestones?.milestone_verification_status === "fully_paid" && tlM2?.payment_status !== "unpaid" && tlM2?.payment_status !== "pending_verification"))
+                              : (order.payment_status === "captured" || order.payment_status === "paid");
+
                             const STAGE_ORDER = [
                               { key: "confirmed", label: "1. Confirmed", sub: "Payment verified" },
-                              { key: "processing", label: "2. Processing", sub: "Warehouse picking" },
-                              { key: "vehicle_assigned", label: "3. Fleet Assigned", sub: "Vehicle & Driver" },
-                              { key: "ready_for_dispatch", label: "4. Ready", sub: "Staged at gate" },
+                              { key: "in_production", label: "2. In Production", sub: "In production" },
+                              { key: "ready_for_dispatch", label: "3. Ready", sub: "Staged at gate" },
+                              {
+                                key: "second_payment",
+                                label: "4. 2nd Payment",
+                                sub: !tlHasMilestones
+                                  ? "Full payment"
+                                  : tlM2Cleared
+                                    ? "Balance verified"
+                                    : tlM2?.payment_status === "pending_verification"
+                                      ? "Verifying payment"
+                                      : "Balance payment",
+                              },
                               { key: "dispatched", label: "5. Dispatched", sub: "Out for delivery" },
                               { key: "in_transit", label: "6. In Transit", sub: "En route" },
                               { key: "reached_destination", label: "7. Arrived", sub: "At site / hub" },
@@ -1204,9 +1409,8 @@ export default function ProjectOrderStatus() {
                             else if (rawStatus === "reached_destination") stageIndex = 6;
                             else if (rawStatus === "in_transit") stageIndex = 5;
                             else if (rawStatus === "dispatched" || Boolean(order.dispatch_tracking?.tracking_number)) stageIndex = 4;
-                            else if (rawStatus === "ready_for_dispatch") stageIndex = 3;
-                            else if (rawStatus === "vehicle_assigned" || Boolean(order.assigned_vehicle?.vehicle_id || order.assigned_vehicle?.vehicle_name)) stageIndex = 2;
-                            else if (rawStatus === "processing") stageIndex = 1;
+                            else if (rawStatus === "ready_for_dispatch") stageIndex = (tlHasMilestones && !tlM2Cleared) ? 3 : 4;
+                            else if (rawStatus === "in_production" || rawStatus === "processing" || rawStatus === "vehicle_assigned" || Boolean(order.assigned_vehicle?.vehicle_id || order.assigned_vehicle?.vehicle_name)) stageIndex = 1;
                             else if (rawStatus === "confirmed" || order.payment_status === "captured" || order.payment_status === "paid") stageIndex = 0;
                             else stageIndex = 0;
 
@@ -1220,16 +1424,22 @@ export default function ProjectOrderStatus() {
                             let runningDays = 0;
                             const enrichedStages = STAGE_ORDER.map((st, sIdx) => {
                               const matchConfig = stagesConfig.find(
-                                (cfg) => (cfg.stage_key || "").toUpperCase() === st.key.toUpperCase()
+                                (cfg) => {
+                                  const cfgKey = (cfg.stage_key || "").toUpperCase();
+                                  return cfgKey === st.key.toUpperCase() || (st.key === "in_production" && cfgKey === "PROCESSING");
+                                }
                               );
 
-                              const fallbackDays = [1, 2, 1, 2, 1, 3, 1, 1][sIdx];
+                              const fallbackDays = [1, 2, 2, 1, 1, 3, 1, 1][sIdx];
                               const stepDays = matchConfig?.tat_days !== undefined && matchConfig?.tat_days !== null && matchConfig?.tat_days !== ""
                                 ? Number(matchConfig.tat_days)
                                 : (matchConfig?.tat_hours ? Math.max(1, Math.round(Number(matchConfig.tat_hours) / 24)) : fallbackDays);
 
                               runningDays += stepDays;
                               const targetDate = new Date(orderStartTime + runningDays * 86400000);
+                              const rawDisplayName = matchConfig?.stage_name
+                                ? (st.key === "in_production" ? matchConfig.stage_name.replace(/^Processing\b/i, "In Production") : matchConfig.stage_name)
+                                : st.sub;
 
                               return {
                                 ...st,
@@ -1237,7 +1447,7 @@ export default function ProjectOrderStatus() {
                                 stepDays,
                                 targetDate,
                                 runningDays,
-                                displayName: matchConfig?.stage_name || st.sub,
+                                displayName: rawDisplayName,
                               };
                             });
 
@@ -1247,7 +1457,7 @@ export default function ProjectOrderStatus() {
                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-border/60 text-xs">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-extrabold text-text-primary dark:text-white flex items-center gap-1.5">
-                                      <FaRegClock className="text-primary" /> Live 8-Stage Fulfillment Timeline
+                                      <FaRegClock className="text-primary" /> {t("track_timeline_title")}
                                     </span>
                                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
                                       Total SLA: {totalSlaDays} Days
@@ -1269,12 +1479,6 @@ export default function ProjectOrderStatus() {
 
                                 {/* Connecting Progress Track & Steps */}
                                 {(() => {
-                                  const tlMilestones = order.payment_milestones?.milestones || [];
-                                  const tlM2 = tlMilestones.find(m => m.milestone_number === 2);
-                                  const tlHasMilestones = Boolean(tlMilestones.length > 1 || (order.payment_milestones?.remaining_amount > 0 && order.payment_milestones?.advance_amount > 0));
-                                  const tlM2Cleared = tlHasMilestones
-                                    ? Boolean((tlM2?.payment_status === "verified" || tlM2?.payment_status === "approved") || (order.payment_milestones?.milestone_verification_status === "fully_paid" && tlM2?.payment_status !== "unpaid" && tlM2?.payment_status !== "pending_verification"))
-                                    : (order.payment_status === "captured" || order.payment_status === "paid");
                                   const tlRawStatus = String(order.order_status || order.status || "").toLowerCase();
                                   const tlDispatchReady = ["ready_for_dispatch", "dispatched", "in_transit", "reached_destination", "delivered", "completed"].includes(tlRawStatus) || order.follow_up?.status === "details_sent";
                                   const lockFutureStages = tlHasMilestones && !tlM2Cleared;
@@ -1291,8 +1495,9 @@ export default function ProjectOrderStatus() {
 
                                           <div className="grid grid-cols-8 gap-2 relative z-10">
                                             {enrichedStages.map((st, sIdx) => {
-                                              const isCompleted = sIdx < stageIndex;
-                                              const isCurrent = sIdx === stageIndex;
+                                              const isFinalDelivered = isDelivered || rawStatus === "delivered" || rawStatus === "completed";
+                                              const isCompleted = sIdx < stageIndex || (sIdx === stageIndex && sIdx === STAGE_ORDER.length - 1 && isFinalDelivered);
+                                              const isCurrent = sIdx === stageIndex && !isCompleted;
                                               const isBlurredStage = lockFutureStages && sIdx >= 4;
 
                                               return (
@@ -1355,7 +1560,7 @@ export default function ProjectOrderStatus() {
                                         const bannerRemPct = order.payment_milestones?.remaining_percentage ?? (m2Banner?.percentage || (100 - (order.payment_milestones?.advance_percentage || 30)));
                                         return (
                                           <div className={`mt-2 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${tlDispatchReady ? "bg-primary/5 border-primary/30" : "bg-surface-hover border-border"}`}>
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
                                               <FaLock size={12} className={tlDispatchReady ? "text-primary shrink-0" : "text-text-muted shrink-0"} />
                                               <span className="font-bold text-text-primary">
                                                 {tlDispatchReady
@@ -1387,7 +1592,7 @@ export default function ProjectOrderStatus() {
                                         <FaTruck size={18} />
                                       </div>
                                       <div>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex flex-wrap items-center gap-2">
                                           <span className="font-black text-text-primary">
                                             🚚 {order.assigned_vehicle.vehicle_name}
                                           </span>
@@ -1685,7 +1890,7 @@ export default function ProjectOrderStatus() {
                                             Scope: {scope}
                                           </span>
                                           <span className="text-xs text-text-secondary">
-                                            Qty: <strong className="text-text-primary font-bold">{itemQty} {scope === "kit" ? "Kit(s)" : "Unit(s)"}</strong>
+                                            Qty: <strong className="text-text-primary font-bold">{itemQty} {scope === "kit" ? (Number(itemQty) === 1 ? "Kit" : "Kits") : (Number(itemQty) === 1 ? "Unit" : "Units")}</strong>
                                           </span>
                                         </div>
 
@@ -1752,7 +1957,7 @@ export default function ProjectOrderStatus() {
                                       order.payment_status === "paid" ||
                                       order.payment_milestones?.milestone_verification_status === "fully_paid" ||
                                       order.offline_payment?.verification_status === "approved" ||
-                                      ["processing", "vehicle_assigned", "ready_for_dispatch", "dispatched", "in_transit", "reached_destination", "delivered"].includes(order.order_status || order.status) ? (
+                                      ["in_production", "processing", "vehicle_assigned", "ready_for_dispatch", "dispatched", "in_transit", "reached_destination", "delivered"].includes(order.order_status || order.status) ? (
                                       <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                                         <FaCheckCircle size={10} /> 100% Full Payment Verified
                                       </span>
@@ -1928,7 +2133,7 @@ export default function ProjectOrderStatus() {
                           <div className="space-y-0.5 flex-1 min-w-0">
                             <div className="flex items-center justify-between flex-wrap gap-1">
                               <span className="font-extrabold text-xs text-text-primary dark:text-white">
-                                Delivery Destination
+                                {t("track_delivery_dest")}
                               </span>
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
@@ -1993,6 +2198,16 @@ export default function ProjectOrderStatus() {
                             >
                               <FaEye /> View Uploaded Receipt
                             </a>
+                          )}
+                          {!isDelivered && !isRejected && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAddrReqModal(order)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-bold text-text-primary transition-colors cursor-pointer"
+                              title="Request Formal Address Change (Requires Admin Approval)"
+                            >
+                              <FaMapMarkerAlt size={11} className="text-primary" /> Request Address Change
+                            </button>
                           )}
                         </div>
 
@@ -2071,7 +2286,7 @@ export default function ProjectOrderStatus() {
             </div>
           ) : (
             <div className="space-y-8">
-              {filteredPoAllocations.map((order) => {
+              {filteredPoAllocations.map((order, orderIdx) => {
                 const item = order.items?.[0] || {};
                 const epcAlloc = item.epc_allocations?.[0] || {};
                 const allocQty = order.total_booked_quantity || epcAlloc.allocated_quantity || item.quantity || 1;
@@ -2100,7 +2315,7 @@ export default function ProjectOrderStatus() {
 
                 return (
                   <div
-                    key={order._id}
+                    key={order._id || order.id || order.po_number || `po-${orderIdx}`}
                     className="bg-surface rounded-3xl border border-border shadow-sm overflow-hidden transition-all hover:border-primary/40 space-y-0"
                   >
                     {/* ── Parent PO Top Header ── */}
@@ -2133,10 +2348,10 @@ export default function ProjectOrderStatus() {
                         </div>
                         <div className="text-xs text-text-secondary">
                           {!order.franchisee_id ? (
-                        <>PO Channel: <strong className="text-text-primary">Direct EPC PO (SOLARKITS)</strong></>
-                      ) : (
-                        <>Franchise Partner: <strong className="text-text-primary">{order.franchisee_id?.business_name || order.franchisee_id?.company_name || "Franchise Partner"}</strong></>
-                      )}
+                            <>PO Channel: <strong className="text-text-primary">Direct EPC PO (SOLARKITS)</strong></>
+                          ) : (
+                            <>Franchise Partner: <strong className="text-text-primary">{order.franchisee_id?.business_name || order.franchisee_id?.company_name || "Franchise Partner"}</strong></>
+                          )}
                           {order.franchisee_id?.mobile && ` (${order.franchisee_id.mobile})`}
                         </div>
                       </div>
@@ -2164,7 +2379,7 @@ export default function ProjectOrderStatus() {
                             <span className="text-primary font-bold font-mono text-sm">{remainingQty} Kits</span>
                           </div>
                         </div>
-                        <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-xs">
                           <span className="text-emerald-800 dark:text-emerald-300 font-bold flex items-center gap-1.5">
                             🔒 Guaranteed Locked Price:
                           </span>
@@ -2172,7 +2387,7 @@ export default function ProjectOrderStatus() {
                             ₹{unitRate > 0 ? unitRate.toLocaleString("en-IN") : "78,399"}/kit
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-xs pt-1 text-text-secondary">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs pt-1 text-text-secondary">
                           <span>Total Landed Amount: <strong className="text-text-primary font-mono font-bold">₹{totalLanded > 0 ? totalLanded.toLocaleString("en-IN") : "1,64,63,790"}</strong></span>
                           <span>One-Time Token: <strong className="text-emerald-600 font-mono font-bold">₹{tokenDeposit > 0 ? tokenDeposit.toLocaleString("en-IN") : "80,000"} ({isTokenVerified ? "Paid ✓" : "Pending"})</strong></span>
                         </div>
@@ -2180,7 +2395,7 @@ export default function ProjectOrderStatus() {
 
                       <div className="lg:col-span-6 flex flex-col justify-between p-4 rounded-2xl bg-surface-hover/50 border border-border space-y-3">
                         <div>
-                          <div className="flex items-center justify-between mb-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
                             <span className="text-xs font-black text-text-primary dark:text-white flex items-center gap-1.5">
                               <FaBolt className="text-amber-500" /> Rate Lock & Quota Active
                             </span>
@@ -2208,8 +2423,8 @@ export default function ProjectOrderStatus() {
                     </div>
 
                     {/* ── Parent PO Journey Stepper ── */}
-                    <div className="p-5 sm:p-6 border-b border-border bg-surface-hover/10">
-                      <div className="relative flex justify-between items-center max-w-3xl mx-auto">
+                    <div className="p-4 sm:p-6 border-b border-border bg-surface-hover/10 overflow-x-auto">
+                      <div className="relative flex justify-between items-center max-w-3xl min-w-[440px] mx-auto pb-1">
                         <div className="absolute top-1/2 left-0 right-0 -translate-y-1/2 h-1 bg-border -z-0" />
                         <div
                           className="absolute top-1/2 left-0 -translate-y-1/2 h-1 bg-primary transition-all duration-500 -z-0"
@@ -2251,9 +2466,9 @@ export default function ProjectOrderStatus() {
                     {!isTokenVerified && payStatus === "PENDING" && (
                       <div className="p-5 border-b border-border bg-amber-500/5">
                         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-black text-xs">
-                              <FaExclamationTriangle size={15} />
+                              <FaExclamationTriangle size={15} className="shrink-0" />
                               <span>Token Deposit Payment Required to Activate Rate Lock</span>
                             </div>
                             <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-800 dark:text-amber-200">
@@ -2289,7 +2504,7 @@ export default function ProjectOrderStatus() {
                               </div>
                             </div>
                           ) : (
-                            <div className="flex items-center justify-between pt-1">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
                               <p className="text-xs text-text-secondary">
                                 Deposit ₹{tokenDeposit.toLocaleString("en-IN")} token payment into the Franchisee bank account and upload proof.
                               </p>
@@ -2399,6 +2614,7 @@ export default function ProjectOrderStatus() {
                             );
 
                             const isM2Due = isM1Verified && !isM2Verified && !isM2Pending && !isChildDelivered;
+                            const isChildPaid = isM2Verified || isM1Verified;
 
                             let childStep = 1;
                             if (isChildDelivered) childStep = 5;
@@ -2457,7 +2673,7 @@ export default function ProjectOrderStatus() {
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <span
                                       className={`px-3 py-1 rounded-full text-xs font-black border ${isChildDelivered
                                         ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
@@ -2486,7 +2702,7 @@ export default function ProjectOrderStatus() {
 
                                     {[
                                       { title: "Order Placed", desc: `${childQty} Kits Drawn` },
-                                      { title: "Payment", desc: isM2Verified ? "Fully Paid ✓" : isM1Verified ? "Advance 30% ✓" : isM1Pending ? "In Review ⏳" : "Pending UTR" },
+                                      { title: "Payment", desc: isM2Verified ? "Fully Paid ✓" : isM1Verified ? `Advance ${childAdvPct}% ✓` : isM1Pending ? "In Review ⏳" : "Pending UTR" },
                                       { title: "Stock Allocation", desc: isChildStockAllocated ? "Kits Booked ✓" : "Queue" },
                                       { title: "In Transit", desc: isChildDispatched ? "On Route 🚚" : "Warehouse" },
                                       { title: "Delivered", desc: isChildDelivered ? "Delivered 🎉" : "Destination" },
@@ -2657,7 +2873,7 @@ export default function ProjectOrderStatus() {
                                           <div className="flex justify-between text-text-secondary text-[11px] pt-0.5">
                                             <span>Quantity Drawn:</span>
                                             <strong className="text-text-primary font-mono font-bold bg-primary/10 px-1.5 py-0.2 rounded text-primary">
-                                              {childQty} Kit(s)
+                                              {childQty} {Number(childQty) === 1 ? "Kit" : "Kits"}
                                             </strong>
                                           </div>
                                           <div className="flex justify-between text-text-secondary text-[11px]">
@@ -2853,7 +3069,7 @@ export default function ProjectOrderStatus() {
                                       )}
                                     </div>
 
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                       {(child.payment_receipt_url || child.offline_payment?.receipt_url) && (
                                         <a
                                           href={
@@ -2911,8 +3127,8 @@ export default function ProjectOrderStatus() {
 
       {/* ── Re-submit Payment Proof Modal ────────────────────────────────────── */}
       {resubmittingOrder && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl border border-border shadow-2xl max-w-lg w-full p-6 space-y-5 animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-surface rounded-3xl border border-border shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-5 animate-in fade-in zoom-in-95 my-auto">
             <div className="flex justify-between items-center border-b border-border pb-3">
               <div>
                 <h3 className="text-lg font-black text-text-primary dark:text-white">
@@ -2941,9 +3157,9 @@ export default function ProjectOrderStatus() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                     <label className="block text-xs font-bold text-text-primary dark:text-white">
                       Amount Paid (₹) <span className="text-red-500">*</span>
                     </label>
@@ -3036,7 +3252,7 @@ export default function ProjectOrderStatus() {
             ) : (
               <div className="space-y-4 text-xs">
                 {/* Seller & Buyer Header */}
-                <div className="grid grid-cols-2 gap-4 p-4 bg-surface-hover rounded-2xl border border-border">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-surface-hover rounded-2xl border border-border">
                   <div>
                     <span className="text-[10px] font-bold text-text-muted uppercase">Seller</span>
                     <p className="font-extrabold text-text-primary dark:text-white mt-0.5">SolarKits Technologies Pvt Ltd</p>
@@ -3146,36 +3362,36 @@ export default function ProjectOrderStatus() {
                 {(docData.delivery_verification?.otp_code ||
                   docData.delivery_verification?.otp_verified ||
                   docData.delivery_verification?.verification_mode) && (
-                  <div className="p-3.5 rounded-2xl border border-blue-500/30 bg-blue-500/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <FaKey className="text-blue-500 text-base shrink-0" />
-                      <div>
-                        <p className="font-bold text-text-primary dark:text-white">
-                          {docData.delivery_verification?.otp_verified
-                            ? "Delivery Confirmed via Customer OTP"
-                            : docData.delivery_verification?.verification_mode === "manual_photo_fallback" ||
+                    <div className="p-3.5 rounded-2xl border border-blue-500/30 bg-blue-500/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <FaKey className="text-blue-500 text-base shrink-0" />
+                        <div>
+                          <p className="font-bold text-text-primary dark:text-white">
+                            {docData.delivery_verification?.otp_verified
+                              ? "Delivery Confirmed via Customer OTP"
+                              : docData.delivery_verification?.verification_mode === "manual_photo_fallback" ||
                                 docData.delivery_verification?.verification_mode === "manual_photo"
-                              ? "Delivery Confirmed via Photo Proof"
-                              : "Customer Delivery Handover OTP Generated"}
-                        </p>
-                        {docData.delivery_verification?.otp_bypass_reason && (
-                          <p className="text-[11px] text-amber-500 font-semibold">
-                            Bypass Reason: {docData.delivery_verification.otp_bypass_reason}
+                                ? "Delivery Confirmed via Photo Proof"
+                                : "Customer Delivery Handover OTP Generated"}
                           </p>
-                        )}
+                          {docData.delivery_verification?.otp_bypass_reason && (
+                            <p className="text-[11px] text-amber-500 font-semibold">
+                              Bypass Reason: {docData.delivery_verification.otp_bypass_reason}
+                            </p>
+                          )}
+                        </div>
                       </div>
+                      {docData.delivery_verification?.otp_code && !docData.delivery_verification?.otp_verified && (
+                        <div className="px-3 py-1.5 rounded-xl bg-surface border border-blue-500/40 font-mono font-black text-base tracking-widest text-blue-500">
+                          OTP: {docData.delivery_verification.otp_code}
+                        </div>
+                      )}
                     </div>
-                    {docData.delivery_verification?.otp_code && !docData.delivery_verification?.otp_verified && (
-                      <div className="px-3 py-1.5 rounded-xl bg-surface border border-blue-500/40 font-mono font-black text-base tracking-widest text-blue-500">
-                        OTP: {docData.delivery_verification.otp_code}
-                      </div>
-                    )}
-                  </div>
-                )}
+                  )}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {(docData.documents || []).map((doc) => (
-                    <div key={doc.document_code} className="p-4 rounded-2xl border border-border bg-surface-hover/40 space-y-3">
+                  {(docData.documents || []).map((doc, dIdx) => (
+                    <div key={doc.document_code || `doc-${dIdx}`} className="p-4 rounded-2xl border border-border bg-surface-hover/40 space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <span className="text-[10px] font-mono font-bold uppercase text-text-muted">
@@ -3186,11 +3402,10 @@ export default function ProjectOrderStatus() {
                           </h4>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            doc.status === "verified" || doc.status === "uploaded" || doc.status === "generated"
-                              ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30"
-                              : "bg-slate-500/15 text-text-muted border border-border"
-                          }`}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${doc.status === "verified" || doc.status === "uploaded" || doc.status === "generated"
+                            ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30"
+                            : "bg-slate-500/15 text-text-muted border border-border"
+                            }`}
                         >
                           {doc.status}
                         </span>
@@ -3475,7 +3690,7 @@ export default function ProjectOrderStatus() {
               </div>
             ) : isRegionOnlineEnabled ? (
               <div className="flex items-center justify-between p-3 rounded-xl bg-[#264baa]/10 border border-[#264baa]/30 text-xs">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#264baa] animate-pulse" />
                   <span className="font-black text-[#264baa] dark:text-blue-300">
                     Payment Gateway: ICICI Bank eCollection (Virtual Account)
@@ -3487,7 +3702,7 @@ export default function ProjectOrderStatus() {
               </div>
             ) : (
               <div className="flex items-center justify-between p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
                   <span className="font-black text-amber-900 dark:text-amber-200">
                     Payment Gateway: SolarKits Company Escrow Bank Transfer
@@ -3503,7 +3718,7 @@ export default function ProjectOrderStatus() {
             {milestonePaymentGateway === "icici" ? (
               <div className="bg-gradient-to-br from-[#264baa]/10 via-surface to-[#264baa]/5 p-4 sm:p-5 rounded-2xl border-2 border-[#264baa]/40 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#264baa]/20 pb-2.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
                     <span className="text-xs font-black text-[#264baa] dark:text-blue-300">
                       Official ICICI Bank eCollection Virtual Account (VAN)
@@ -3665,9 +3880,9 @@ export default function ProjectOrderStatus() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                     <label className="block text-xs font-bold text-text-primary dark:text-white">
                       Amount Paid (₹) <span className="text-red-500">*</span>
                     </label>
@@ -3749,8 +3964,8 @@ export default function ProjectOrderStatus() {
 
       {/* ── Trial Kit Quality & Testing Feedback Modal ──────────────── */}
       {feedbackModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-surface rounded-3xl max-w-lg w-full p-6 border border-border shadow-2xl text-text-primary animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto bg-black/60 backdrop-blur-xs">
+          <div className="bg-surface rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 border border-border shadow-2xl text-text-primary animate-in fade-in zoom-in-95 duration-200 my-auto">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 flex items-center justify-center">
@@ -3793,15 +4008,15 @@ export default function ProjectOrderStatus() {
                 <label className="block text-text-primary font-black mb-1.5">
                   Overall Hardware & Packaging Quality
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {[1, 2, 3, 4, 5].map((star) => (
                     <button
                       key={star}
                       type="button"
                       onClick={() => setFeedbackForm({ ...feedbackForm, product_quality_rating: star })}
                       className={`p-2 rounded-xl border text-sm transition-all cursor-pointer flex items-center gap-1 font-bold ${feedbackForm.product_quality_rating >= star
-                          ? "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-400"
-                          : "bg-surface-hover border-border text-text-muted"
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-400"
+                        : "bg-surface-hover border-border text-text-muted"
                         }`}
                     >
                       <FaStar size={13} />
@@ -3895,6 +4110,163 @@ export default function ProjectOrderStatus() {
                 >
                   {submittingFeedback ? "Submitting Feedback..." : "Submit Quality Feedback"}
                 </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Post-Feedback Bulk PO Quote Modal (for PO-linked Trial Kits without an existing PO Quote Request) */}
+      {(() => {
+        if (!poQuoteModalOrder) return null;
+        const trialItem = poQuoteModalOrder.items?.find((it) => it.is_trial_kit) || poQuoteModalOrder.items?.[0];
+        const rawKitId = trialItem?.kit_id || trialItem?.combo_kit_id || poQuoteModalOrder.combo_kit_id?._id;
+        const kitId = rawKitId && typeof rawKitId === "object" ? (rawKitId._id || rawKitId.id) : rawKitId;
+        if (!kitId) return null;
+        const kitLabel = trialItem?.item_name || poQuoteModalOrder.combo_kit_id?.kitName || poQuoteModalOrder.combo_kit_id?.name || "Solar Combo Kit";
+        const rawCap = trialItem?.capacity || poQuoteModalOrder.combo_kit_id?.capacity || "";
+        const kitKw = parseFloat(String(rawCap).replace(/[^\d.]/g, "")) || 0;
+        const prefillQty = Number(
+          poQuoteModalOrder.future_intent?.expected_quantity ||
+          poQuoteModalOrder.future_intent?.po_quantity ||
+          poQuoteModalOrder.trial_feedback?.expected_monthly_kit_purchase_quantity ||
+          poQuoteModalOrder.feedback?.expected_monthly_kit_purchase_quantity ||
+          100
+        );
+        return (
+          <PoQuoteRequestModal
+            isOpen={true}
+            onClose={() => setPoQuoteModalOrder(null)}
+            kit={{ id: kitId, _id: kitId, kitName: kitLabel, name: kitLabel, capacity_kw: kitKw }}
+            initialQuantity={prefillQty > 0 ? prefillQty : 100}
+          />
+        );
+      })()}
+      </div>
+
+      <GuidedSpotlightTour
+        tourId="track_status"
+        steps={TRACK_STATUS_TOUR_STEPS}
+        open={trackTourOpen}
+        onOpenChange={setTrackTourOpen}
+        ready={!loading && !poLoading}
+        delayMs={900}
+      />
+
+      {/* Plan B v2: Loose Order Post-Confirmation Address Change Request Modal */}
+      {addrReqOrder && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
+          <div className="bg-surface w-full max-w-lg rounded-2xl border border-border shadow-2xl overflow-hidden my-6">
+            <div className="p-4 sm:p-5 border-b border-border flex items-center justify-between bg-primary/5">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-text-primary flex items-center gap-2">
+                  <FaMapMarkerAlt className="text-primary" /> Request Address Change — {addrReqOrder.order_number}
+                </h3>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Warehouse stays locked to your GST state. Proposed PIN must be serviceable by the locked warehouse.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddrReqOrder(null)}
+                className="p-1.5 rounded-lg hover:bg-surface-hover text-text-muted cursor-pointer"
+              >
+                <FaTimes />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitAddrReq} className="p-4 sm:p-5 space-y-3 text-xs">
+              {addrReqMsg && (
+                <div className={`p-3 rounded-xl font-bold ${addrReqMsg.type === "error" ? "bg-rose-500/10 text-rose-600 border border-rose-500/30" : "bg-emerald-500/10 text-emerald-700 border border-emerald-500/30"}`}>
+                  {addrReqMsg.text}
+                </div>
+              )}
+              <div>
+                <label className="font-bold text-text-primary block mb-1">Proposed Street Address *</label>
+                <input
+                  required
+                  value={addrReqForm.line}
+                  onChange={(e) => setAddrReqForm((p) => ({ ...p, line: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">Delivery PIN Code *</label>
+                  <DistrictPincodeSelect
+                    compact
+                    required
+                    value={addrReqForm.pincode}
+                    onChange={(pin) => setAddrReqForm((p) => ({ ...p, pincode: pin }))}
+                    warehouseId={addrReqOrder.locked_warehouse_id || addrReqOrder.warehouse_id || addrReqOrder.warehouse?._id || null}
+                    orderType="loose"
+                    stateName={addrReqForm.state_name}
+                    districtName={addrReqForm.district_name}
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">District</label>
+                  <input
+                    value={addrReqForm.district_name}
+                    onChange={(e) => setAddrReqForm((p) => ({ ...p, district_name: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">State (GST Locked) 🔒</label>
+                  <input
+                    readOnly
+                    value={addrReqForm.state_name}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface-hover text-text-primary font-bold cursor-not-allowed"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">Contact Name</label>
+                  <input
+                    value={addrReqForm.contact_name}
+                    onChange={(e) => setAddrReqForm((p) => ({ ...p, contact_name: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-primary block mb-1">Contact Phone</label>
+                  <input
+                    value={addrReqForm.contact_phone}
+                    onChange={(e) => setAddrReqForm((p) => ({ ...p, contact_phone: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="font-bold text-text-primary block mb-1">Reason for Change *</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={addrReqForm.reason}
+                  onChange={(e) => setAddrReqForm((p) => ({ ...p, reason: e.target.value }))}
+                  placeholder="Explain why address change is needed..."
+                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary"
+                />
+              </div>
+              {addrReqList.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-surface-hover border border-border space-y-1 max-h-32 overflow-y-auto">
+                  <div className="font-black text-[11px] text-text-secondary">Submitted Requests ({addrReqList.length})</div>
+                  {addrReqList.map((r) => (
+                    <div key={r._id} className="flex items-center justify-between text-[11px] border-t border-border/50 pt-1">
+                      <span><strong>{r.request_number}</strong> • PIN {r.proposed_address?.pincode || "—"}</span>
+                      <span className="px-2 py-0.5 rounded-full font-bold uppercase text-[10px] bg-amber-500/15 text-amber-700">{r.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setAddrReqOrder(null)} className="px-4 py-2 rounded-xl border border-border font-bold cursor-pointer">
+                  Close
+                </button>
+                <button type="submit" disabled={addrReqSubmitting} className="px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white font-black cursor-pointer disabled:opacity-50">
+                  {addrReqSubmitting ? "Submitting..." : "Submit for Admin Approval"}
+                </button>
               </div>
             </form>
           </div>

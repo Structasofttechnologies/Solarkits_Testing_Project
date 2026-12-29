@@ -66,7 +66,9 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
     loose_order_quantities: [], // e.g. [5, 10, 15, 20, 25, 30, 50] — allowed loose order kit quantities
     allow_trial_kit: false,
     trial_kit_quantity: 10,
-    trial_kit_max_orders_per_buyer: 1
+    trial_kit_max_orders_per_buyer: 1,
+    trial_kit_for_po: true,
+    trial_kit_for_loose: false
   });
 
   const [kitImageFile, setKitImageFile] = useState(null);
@@ -1355,7 +1357,9 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
           loose_order_quantities: [],
           allow_trial_kit: false,
           trial_kit_quantity: 10,
-          trial_kit_max_orders_per_buyer: 1
+          trial_kit_max_orders_per_buyer: 1,
+          trial_kit_for_po: true,
+          trial_kit_for_loose: false
         });
       } finally {
         setLoadingDrawerData(false);
@@ -1380,7 +1384,9 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
         loose_order_quantities: [],
         allow_trial_kit: false,
         trial_kit_quantity: 10,
-        trial_kit_max_orders_per_buyer: 1
+        trial_kit_max_orders_per_buyer: 1,
+        trial_kit_for_po: true,
+        trial_kit_for_loose: false
       });
       setLoadingDrawerData(false);
     }
@@ -1529,6 +1535,8 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
         allow_trial_kit: Boolean(row.allow_trial_kit),
         trial_kit_quantity: Number(row.trial_kit_quantity) || 10,
         trial_kit_max_orders_per_buyer: row.trial_kit_max_orders_per_buyer !== undefined ? Number(row.trial_kit_max_orders_per_buyer) : 1,
+        trial_kit_for_po: row.trial_kit_for_po !== undefined ? Boolean(row.trial_kit_for_po) : true,
+        trial_kit_for_loose: Boolean(row.trial_kit_for_loose),
         capacity: row.capacity || 0,
         inverter_tolerance: row.inverter_tolerance || 10,
         inverter_mode: row.inverter_mode || (hasMultiInverter ? "multi" : "single"),
@@ -1596,6 +1604,8 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
       payload.append("allow_trial_kit", formData.allow_trial_kit ? "true" : "false");
       payload.append("trial_kit_quantity", formData.trial_kit_quantity || 10);
       payload.append("trial_kit_max_orders_per_buyer", formData.trial_kit_max_orders_per_buyer !== undefined ? formData.trial_kit_max_orders_per_buyer : 1);
+      payload.append("trial_kit_for_po", formData.trial_kit_for_po !== false ? "true" : "false");
+      payload.append("trial_kit_for_loose", formData.trial_kit_for_loose ? "true" : "false");
 
       const cleanBaseComponents = (formData.base_components || []).map(bc => ({
         template_id: bc.template_id?._id || bc.template_id?.id || bc.template_id,

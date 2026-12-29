@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   FaCreditCard, FaSearch, FaSpinner,
   FaCheckCircle, FaHistory,
@@ -1812,6 +1813,10 @@ export default function Payments() {
     fetchProcurementPIs();
   }, []);
 
+  useSmartAutoRefresh(["orders", "accounts", "warehouses", "quotes", "notifications"], () => {
+    fetchProcurementPIs({ silent: true });
+  });
+
   const [selectedState, setSelectedState] = useState("all");
   const [selectedDistrict, setSelectedDistrict] = useState("all");
   const [statesList, setStatesList] = useState([]);
@@ -1975,9 +1980,7 @@ export default function Payments() {
     }
   };
 
-  useEffect(() => {
-    fetchProcurementGroups();
-  }, []);
+  // Initial procurement groups load is handled in the main mount/scope useEffect below to avoid duplicate calls.
 
   useEffect(() => {
     const tabParam = searchParams.get("tab");
@@ -2192,35 +2195,25 @@ export default function Payments() {
 
   const fetchWarehouses = async () => {
     try {
-      // 1. Fetch all company warehouses without restrictions for modal selection
-      const allRes = await getWarehouses("", "", "");
+      const hasScope = Boolean(activeClusterId || activeStateId || activeCountryId);
+      const [allRes, scopedRes] = await Promise.all([
+        getWarehouses("", "", ""),
+        hasScope
+          ? getWarehouses(activeClusterId || "", activeStateId || "", activeCountryId || "").catch(() => null)
+          : Promise.resolve(null),
+      ]);
       const allList = (allRes?.status === "success" && Array.isArray(allRes.data)) ? allRes.data : [];
       setAllWarehouses(allList);
 
-      // 2. Fetch scoped warehouses if scope is active
-      if (activeClusterId || activeStateId || activeCountryId) {
-        const res = await getWarehouses(activeClusterId || "", activeStateId || "", activeCountryId || "");
-        const scopedList = (res?.status === "success" && Array.isArray(res.data) && res.data.length > 0) ? res.data : allList;
-        setWarehouses(scopedList);
-        return allList.length > 0 ? allList : scopedList;
-      } else {
-        setWarehouses(allList);
-        return allList;
-      }
+      const scopedList = (hasScope && scopedRes?.status === "success" && Array.isArray(scopedRes.data) && scopedRes.data.length > 0)
+        ? scopedRes.data
+        : allList;
+      setWarehouses(scopedList);
+      return allList.length > 0 ? allList : scopedList;
     } catch (err) {
       console.error("Failed to load warehouses:", err);
-      try {
-        const allRes = await getWarehouses("", "", "");
-        if (allRes?.status === "success" && Array.isArray(allRes.data)) {
-          setAllWarehouses(allRes.data);
-          setWarehouses(allRes.data);
-          return allRes.data;
-        }
-      } catch (e) {
-        console.error("Fallback warehouse fetch failed:", e);
-      }
+      return [];
     }
-    return [];
   };
 
   const fetchAllSuppliers = async () => {
@@ -5430,6 +5423,12 @@ export default function Payments() {
                                 const isBalApproved = balApproval.status === "approved";
                                 const isBalRequested = balApproval.status === "pending" || payStatus === "Balance Requested";
                                 const isBalRejected = balApproval.status === "rejected";
+                                const isSupplierReadyToDispatch = Boolean(
+                                  pi.ready_to_dispatch ||
+                                  pi.ready_to_dispatch_at ||
+                                  ["Ready for Pickup", "Picked Up", "Dispatched", "In Transit", "Inward Completed"].includes(pi.fulfilment?.supply_status) ||
+                                  ["Ready for Inward", "Completed"].includes(pi.pi_status)
+                                );
 
                                 const isBusyThisPi = requestingPaymentPiId === (pi._id || pi.pi_number);
                                 const isPoPendingApproval = (Boolean(pi.is_above_benchmark) || Boolean(pi.requires_admin_approval)) &&
@@ -5553,9 +5552,13 @@ export default function Payments() {
                                             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-800 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded">
                                               ⏳ Bal Approval Pending
                                             </span>
+                                          ) : isSupplierReadyToDispatch ? (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded">
+                                              ✅ Ready (Dispatch Due)
+                                            </span>
                                           ) : (
-                                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                                              ⏳ Due (Ready)
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-300 px-1.5 py-0.5 rounded">
+                                              🔒 In Production
                                             </span>
                                           )
                                         ) : (
@@ -5591,7 +5594,8 @@ export default function Payments() {
                                          isBalanceDue ? (
                                            isBalApproved ? "70% Balance Approved" :
                                            isBalRequested ? "70% Bal Awaiting Approval" :
-                                           "70% Balance Due"
+                                           isSupplierReadyToDispatch ? "70% Balance Due (Ready)" :
+                                           "Awaiting Production Ready"
                                          ) : isPoPendingApproval ? (
                                            <>
                                              <FaShieldAlt className="text-amber-700 text-[9px]" />
@@ -5648,6 +5652,16 @@ export default function Payments() {
                                             >
                                               <FaClock size={10} className="text-amber-600 animate-pulse" />
                                               <span>Bal Awaiting Approval</span>
+                                            </button>
+                                          ) : !isSupplierReadyToDispatch ? (
+                                            <button
+                                              type="button"
+                                              disabled
+                                              className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-300 flex items-center gap-1.5 cursor-not-allowed opacity-90"
+                                              title="Locked until supplier completes production and clicks 'Mark Ready to Dispatch' in Supplier Portal."
+                                            >
+                                              <FaLock size={10} className="text-slate-500" />
+                                              <span>Awaiting Supplier Ready</span>
                                             </button>
                                           ) : (
                                             <button
@@ -6648,6 +6662,7 @@ export default function Payments() {
         targetMilestone={piPaymentMilestone}
         onPaymentUpdated={() => {
           fetchProcurementPIs({ silent: true });
+          fetchProcurementGroups();
           fetchOrders({ silent: true });
           window.dispatchEvent(new CustomEvent("accounts:badge-refresh"));
         }}

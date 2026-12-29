@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { 
   FaPlay, 
   FaTimes, 
@@ -16,10 +17,12 @@ import {
 import { MdVideoLibrary, MdFilterList } from "react-icons/md";
 import { motion, AnimatePresence } from "framer-motion";
 import axios from "axios";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 export default function KnowledgeCenter() {
+  const { t } = useLanguage();
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -29,8 +32,8 @@ export default function KnowledgeCenter() {
 
   const kitTypes = ["All", "Residential", "Commercial", "Industrial", "Agricultural"];
 
-  const fetchVideos = async () => {
-    setLoading(true);
+  const fetchVideos = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axios.get(`${API_URL}/knowledge-center/list`, {
         params: { audience: "epc" },
@@ -42,15 +45,19 @@ export default function KnowledgeCenter() {
         setVideos([]);
       }
     } catch {
-      setVideos([]);
+      if (!silent) setVideos([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchVideos();
-  }, []);
+  }, [fetchVideos]);
+
+  useSmartAutoRefresh(["feature_flags", "kits", "notifications"], () => {
+    fetchVideos(true);
+  });
 
   // Dynamically extract module/category pills from loaded videos
   const categories = useMemo(() => {
@@ -94,6 +101,27 @@ export default function KnowledgeCenter() {
     });
   }, [videos, selectedCategory, selectedKitType, search]);
 
+  const getThumbnailUrl = (video) => {
+    const explicit = String(video?.thumbnail_url || "").trim();
+    if (explicit) return explicit;
+    const url = String(video?.video_url || "").trim();
+    if (!url) return "";
+
+    const ytMatch = url.match(
+      /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/
+    );
+    if (ytMatch && ytMatch[1]) {
+      return `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+    }
+
+    const gdriveMatch = url.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/);
+    if (gdriveMatch && gdriveMatch[1]) {
+      return `https://drive.google.com/thumbnail?id=${gdriveMatch[1]}&sz=w800`;
+    }
+
+    return "";
+  };
+
   const getVideoMedia = (rawUrl) => {
     const url = String(rawUrl || "").trim();
     if (!url) return { type: "iframe", src: "", isPortrait: false };
@@ -134,13 +162,13 @@ export default function KnowledgeCenter() {
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 text-xs font-bold uppercase tracking-wider">
-              <FaGraduationCap className="text-sm" /> EPC Video Tutorials & Guides
+              <FaGraduationCap className="text-sm" /> {t("know_badge")}
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              Knowledge Center: <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 to-yellow-200">How to Use</span>
+              {t("know_title_prefix")} <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 to-yellow-200">{t("know_title_highlight")}</span>
             </h1>
             <p className="text-blue-200/80 text-sm max-w-2xl leading-relaxed">
-              Step-by-step video tutorials created to help you order solar combo kits, calculate EPC margins, track PO deliveries, and set up your quick 4-digit PIN access.
+              {t("know_subtitle")}
             </p>
           </div>
 
@@ -148,7 +176,7 @@ export default function KnowledgeCenter() {
             <MdVideoLibrary className="text-3xl text-amber-400" />
             <div>
               <div className="text-xl font-black text-white">{filteredVideos.length}</div>
-              <div className="text-[11px] text-blue-200 uppercase font-semibold">Available Guides</div>
+              <div className="text-[11px] text-blue-200 uppercase font-semibold">{t("know_available_guides")}</div>
             </div>
           </div>
         </div>
@@ -162,7 +190,7 @@ export default function KnowledgeCenter() {
             <FaSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
             <input
               type="text"
-              placeholder="Search tutorial videos by topic, tag, or kit..."
+              placeholder={t("know_search_placeholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all placeholder:text-slate-400"
@@ -179,17 +207,29 @@ export default function KnowledgeCenter() {
 
           {/* Kit Type Dropdown */}
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 whitespace-nowrap">Kit Type:</span>
+            <span className="text-xs font-bold text-slate-500 whitespace-nowrap">{t("know_kit_type_label")}</span>
             <select
               value={selectedKitType}
               onChange={(e) => setSelectedKitType(e.target.value)}
               className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              {kitTypes.map((k) => (
-                <option key={k} value={k}>
-                  {k === "All" ? "All Kit Types" : `${k} Kits`}
-                </option>
-              ))}
+              {kitTypes.map((k) => {
+                const typeLabel =
+                  k === "Residential"
+                    ? t("know_kit_residential")
+                    : k === "Commercial"
+                      ? t("know_kit_commercial")
+                      : k === "Industrial"
+                        ? t("know_kit_industrial")
+                        : k === "Agricultural"
+                          ? t("know_kit_agricultural")
+                          : k;
+                return (
+                  <option key={k} value={k}>
+                    {k === "All" ? t("know_all_kit_types") : t("know_kit_suffix", { type: typeLabel })}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>
@@ -208,7 +248,7 @@ export default function KnowledgeCenter() {
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                 }`}
               >
-                {cat}
+                {cat === "All" ? t("know_all") : cat}
               </button>
             );
           })}
@@ -221,9 +261,9 @@ export default function KnowledgeCenter() {
           <div className="w-14 h-14 rounded-full bg-blue-50 text-blue-500 flex items-center justify-center mx-auto text-2xl">
             <MdVideoLibrary />
           </div>
-          <h3 className="font-bold text-slate-800 text-base">No video tutorials found</h3>
+          <h3 className="font-bold text-slate-800 text-base">{t("know_empty_title")}</h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Try adjusting your search terms or filters to find guides for ordering, margins, or PO allocations.
+            {t("know_empty_desc")}
           </p>
           <button
             onClick={() => {
@@ -233,7 +273,7 @@ export default function KnowledgeCenter() {
             }}
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors inline-block"
           >
-            Reset Filters
+            {t("know_reset_filters")}
           </button>
         </div>
       ) : (
@@ -244,15 +284,18 @@ export default function KnowledgeCenter() {
               className="bg-white rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col group"
             >
               {/* Video Thumbnail / Preview Area */}
+              {(() => {
+                const thumbSrc = getThumbnailUrl(video);
+                return (
               <div 
                 onClick={() => setActiveVideo(video)}
                 className="relative aspect-video bg-gradient-to-tr from-slate-900 via-blue-950 to-slate-800 cursor-pointer overflow-hidden flex items-center justify-center"
               >
-                {video.thumbnail_url && (
+                {thumbSrc && (
                   <img
-                    src={video.thumbnail_url}
+                    src={thumbSrc}
                     alt={video.title || video.headline || "Tutorial"}
-                    className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-300"
+                    className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-300"
                     onError={(e) => {
                       e.currentTarget.style.display = "none";
                     }}
@@ -264,13 +307,15 @@ export default function KnowledgeCenter() {
                 </div>
                 {/* Duration Badge */}
                 <div className="absolute bottom-2.5 right-2.5 z-10 px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm text-white text-[11px] font-bold">
-                  {video.duration_label || video.duration || "3 mins"}
+                  {video.duration_label || video.duration || t("know_default_duration")}
                 </div>
                 {/* Category Badge */}
                 <div className="absolute top-2.5 left-2.5 z-10 max-w-[70%] truncate px-2.5 py-0.5 rounded-full bg-blue-600/90 backdrop-blur-sm text-white text-[10px] font-bold uppercase tracking-wider">
-                  {video.category_name || video.category || "Tutorial"}
+                  {video.category_name || video.category || t("know_default_cat")}
                 </div>
               </div>
+                );
+              })()}
 
               {/* Card Body */}
               <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
@@ -307,7 +352,7 @@ export default function KnowledgeCenter() {
                     onClick={() => setActiveVideo(video)}
                     className="w-full py-2 px-3 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5"
                   >
-                    <FaPlay className="text-[10px]" /> Watch Tutorial
+                    <FaPlay className="text-[10px]" /> {t("know_watch_btn")}
                   </button>
                 </div>
               </div>
@@ -332,7 +377,7 @@ export default function KnowledgeCenter() {
                 <div className="px-3.5 sm:px-5 py-3 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     <span className="shrink-0 whitespace-nowrap px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase">
-                      {activeVideo.category_name || activeVideo.category || "Tutorial"}
+                      {activeVideo.category_name || activeVideo.category || t("know_default_cat")}
                     </span>
                     <h4 className="text-xs sm:text-sm font-bold text-white truncate">
                       {activeVideo.title || activeVideo.headline}
@@ -340,7 +385,7 @@ export default function KnowledgeCenter() {
                   </div>
                   <button
                     onClick={() => setActiveVideo(null)}
-                    aria-label="Close video"
+                    aria-label={t("know_close_video")}
                     className="shrink-0 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
                   >
                     <FaTimes className="text-base" />

@@ -14,6 +14,7 @@ import {
 } from "react-icons/fi";
 import { MdAgriculture, MdOutlineFactory } from "react-icons/md";
 import axios from "axios";
+import { useLanguage } from "../../i18n/LanguageContext";
 
 const getBaseUrl = () => {
   if (import.meta.env.VITE_API_URL) {
@@ -25,6 +26,7 @@ const getBaseUrl = () => {
 const API_BASE = getBaseUrl();
 
 export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) {
+  const { t } = useLanguage();
   const [hierarchyData, setHierarchyData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [selectedCatIdx, setSelectedCatIdx] = useState(0);
@@ -127,7 +129,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                     {industry.name}
                   </h3>
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                    Live Industry Ecosystem
+                    {t("lp_exp_live_badge")}
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 mt-0.5 line-clamp-1 max-w-xl">
@@ -154,10 +156,10 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
               <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center space-y-2">
                 <FiPackage size={36} className="mx-auto text-slate-300" />
                 <h4 className="font-heading text-sm font-extrabold text-navy">
-                  No Categories Configured Yet
+                  {t("lp_exp_empty_title")}
                 </h4>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Project categories, system types, and kits configured in the Admin Portal will dynamically appear here.
+                  {t("lp_exp_empty_desc")}
                 </p>
               </div>
             ) : (
@@ -166,10 +168,10 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                 <div>
                   <div className="flex items-center justify-between mb-3">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Select Project Category / Application
+                      {t("lp_exp_select_cat")}
                     </span>
                     <span className="text-xs text-amber-600 font-semibold">
-                      {data.categories.length} Categories Configured
+                      {t("lp_exp_cats_count", { count: data.categories.length })}
                     </span>
                   </div>
 
@@ -202,10 +204,10 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                     <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                       <div>
                         <h4 className="font-heading text-sm font-extrabold text-navy">
-                          Sub-Categories & Operational System Types
+                          {t("lp_exp_subcats_heading")}
                         </h4>
                         <p className="text-[11px] text-slate-500">
-                          Configured in Product Configuration &gt; Project Types
+                          {t("lp_exp_configured_in")}
                         </p>
                       </div>
                       <span className="px-3 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-600 border border-blue-100">
@@ -242,7 +244,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                           {sub.capacity && (
                             <div className="text-[10px] text-slate-500 font-medium flex items-center gap-1">
                               <FiSliders className="text-amber-500" />
-                              <span>Capacity: {sub.capacity}</span>
+                              <span>{t("lp_exp_capacity", { capacity: sub.capacity })}</span>
                             </div>
                           )}
                         </div>
@@ -256,14 +258,14 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Pre-Configured Combo Kits Available for {activeCategory.name}
+                        {t("lp_exp_combos_for", { name: activeCategory.name })}
                       </h4>
                       <a
                         href="#products"
                         onClick={onClose}
                         className="text-xs font-bold text-primary-600 hover:text-primary-700 flex items-center gap-1"
                       >
-                        <span>View All in Store</span>
+                        <span>{t("lp_exp_view_all_store")}</span>
                         <FiChevronRight />
                       </a>
                     </div>
@@ -277,7 +279,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                           <div>
                             <div className="flex items-center justify-between gap-2 mb-2">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 border border-amber-200">
-                                {kit.badge || "Certified Kit"}
+                                {kit.badge || t("lp_exp_certified_kit")}
                               </span>
                               <span className="text-[11px] font-bold text-slate-500">
                                 {kit.watt}
@@ -289,7 +291,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                             </h5>
 
                             <span className="inline-block mt-1 text-[10px] text-slate-500 font-semibold">
-                              System: {kit.type || "On-Grid Solar"}
+                              {t("lp_exp_system", { type: kit.type || t("lp_exp_default_sys") })}
                             </span>
                           </div>
 
@@ -310,7 +312,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                               onClick={onClose}
                               className="px-3 py-1.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white font-bold text-[11px] transition-colors shadow-xs"
                             >
-                              View Kit
+                              {t("lp_exp_view_kit")}
                             </a>
                           </div>
                         </div>
@@ -325,7 +327,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
           {/* Footer Actions */}
           <div className="bg-white px-6 py-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
             <div className="text-xs text-slate-500">
-              <span className="font-bold text-navy">EPC Note:</span> All kits include pre-wired BOS, SLD drawings & DISCOM net-metering paperwork.
+              <span className="font-bold text-navy">{t("lp_exp_epc_note")}</span> {t("lp_exp_epc_note_desc")}
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -333,7 +335,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                 href={`/browse/industry?slug=${industry.industry_slug || industry.id}`}
                 className="w-full sm:w-auto px-4 py-2 rounded-xl border border-slate-200 hover:border-slate-300 bg-white text-slate-700 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <span>Full Industry Brochure</span>
+                <span>{t("lp_exp_full_brochure")}</span>
                 <FiExternalLink />
               </a>
 
@@ -342,7 +344,7 @@ export default function IndustryKitExplorerModal({ isOpen, onClose, industry }) 
                 onClick={onClose}
                 className="w-full sm:w-auto px-5 py-2 rounded-xl bg-navy hover:bg-navy/90 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
               >
-                <span>Order Solar Kits</span>
+                <span>{t("lp_exp_order_kits")}</span>
                 <FiArrowRight />
               </a>
             </div>

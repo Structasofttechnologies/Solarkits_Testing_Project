@@ -147,7 +147,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
   useSmartAutoRefresh(['clusters', 'warehouses'], () => {
     fetchClusters();
     fetchWarehouses();
-  }, 10000);
+  });
 
   const fetchWarehouses = async () => {
     try {
@@ -1594,6 +1594,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
           remarks: false,
         }}
         allowCustomColumns={false}
+        allowGeoOverride={false}
         sampleFileName="india_franchisee_clusters_sample.csv"
         submitLabel="Import Clusters"
         onSubmitImport={async (validRows, { batchDefaults, requiredFields, onProgress }) => {

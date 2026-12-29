@@ -2,13 +2,14 @@ import React, { lazy, Suspense } from "react";
 import { Route, Routes, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { FaGlobe, FaStore, FaFileContract, FaUsersCog } from "react-icons/fa";
 import { HiCube } from "react-icons/hi";
-import { FiUsers } from "react-icons/fi";
+import { FiUsers, FiUserPlus } from "react-icons/fi";
 import Loader from "../../../components/Loader";
 
 const SolarKitsWebsite = lazy(() => import("./solar-kits/SolarKitsWebsite"));
 const FranchiseWebsite = lazy(() => import("./franchise/FranchiseWebsite"));
 const SolarStoreWebsite = lazy(() => import("./solar-store/SolarStoreWebsite"));
 const WebsiteEpcLeads = lazy(() => import("./WebsiteEpcLeads"));
+const SignupLeads = lazy(() => import("./SignupLeads"));
 
 const TABS = [
   {
@@ -38,6 +39,13 @@ const TABS = [
     subPath: "epc-leads",
     icon: <FiUsers className="text-lg" />,
     badge: "Bulk Inquiries",
+  },
+  {
+    name: "Sign Up Leads",
+    path: "/admin-panel/website-configurations/signup-leads",
+    subPath: "signup-leads",
+    icon: <FiUserPlus className="text-lg" />,
+    badge: "Incomplete",
   },
 ];
 
@@ -113,6 +121,7 @@ export default function WebsiteConfiguration() {
             <Route path="solar-store/*" element={<SolarStoreWebsite />} />
             <Route path="epc-leads/*" element={<WebsiteEpcLeads />} />
             <Route path="leads/*" element={<WebsiteEpcLeads />} />
+            <Route path="signup-leads/*" element={<SignupLeads />} />
             <Route path="/" element={<Navigate to="solar-kits" replace />} />
             <Route path="*" element={<Navigate to="solar-kits" replace />} />
           </Routes>

@@ -5,33 +5,11 @@ import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
 import Seo from "../../Components/Seo";
-
-
-const DEFAULT_SECTIONS = [
-  {
-    id: 1,
-    heading: "1. Dispatch Timelines",
-    content: "In-stock solar combo kits and components are dispatched from our nearest regional warehouse hub within 24 to 48 hours of order payment confirmation.",
-  },
-  {
-    id: 2,
-    heading: "2. Transit Duration Across India",
-    content: "Tier-1 Cities & Metro Hubs: 2 - 4 Business Days. Tier-2 / Tier-3 Districts: 4 - 7 Business Days. Remote Farmlands & North-East / Hilly Regions: 7 - 10 Business Days.",
-  },
-  {
-    id: 3,
-    heading: "3. Transit Insurance & Freight Inspection",
-    content: "Every single pallet and crate dispatched by Solarkits is 100% insured against loss, theft, and physical transit damage. Customers must inspect wooden crates and outer strapping before signing the delivery receipt.",
-  },
-  {
-    id: 4,
-    heading: "4. Heavy Freight Unloading & Direct Site Access",
-    content: "Commercial solar freight is transported via 14ft/19ft container vehicles. Delivery is made to ground level or accessible road frontage. On-site movement or rooftop lifting must be arranged locally.",
-  },
-];
+import { useLanguage } from "../../i18n/LanguageContext";
 
 export default function ShippingPolicy() {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const [policyData, setPolicyData] = useState(null);
 
   useEffect(() => {
@@ -46,10 +24,17 @@ export default function ShippingPolicy() {
       .catch((err) => console.warn("Could not load dynamic shipping policy:", err));
   }, []);
 
-  const title = policyData?.title || "Shipping & Delivery Policy";
-  const lastUpdated = policyData?.last_updated || "August 2026";
-  const noticeBox = policyData?.notice_box || "Pan-India Logistics: We deliver solar kits and heavy panels to over 18,000 pincodes across India using specialized heavy surface cargo with transit insurance coverage.";
-  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : DEFAULT_SECTIONS;
+  const defaultSections = [
+    { id: 1, heading: t("sp_s1_h"), content: t("sp_s1_c") },
+    { id: 2, heading: t("sp_s2_h"), content: t("sp_s2_c") },
+    { id: 3, heading: t("sp_s3_h"), content: t("sp_s3_c") },
+    { id: 4, heading: t("sp_s4_h"), content: t("sp_s4_c") },
+  ];
+
+  const title = policyData?.title || t("sp_title_def");
+  const lastUpdated = policyData?.last_updated || t("pol_def_date");
+  const noticeBox = policyData?.notice_box || t("sp_notice_def");
+  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : defaultSections;
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
@@ -81,16 +66,16 @@ export default function ShippingPolicy() {
             boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
           }}
         >
-          <FiArrowLeft /> Back to Home
+          <FiArrowLeft /> {t("pol_back_home")}
         </button>
 
         {/* Policy Quick Switch Tabs */}
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "28px" }}>
           {[
-            { label: "Privacy Policy", path: "/privacy-policy", icon: <FiShield /> },
-            { label: "Terms of Service & User Policy", path: "/terms-of-service", icon: <FiFileText /> },
-            { label: "Refund & Cancellation", path: "/refund-policy", icon: <FiDollarSign /> },
-            { label: "Shipping & Delivery", path: "/shipping-policy", icon: <FiTruck /> },
+            { label: t("pol_tab_privacy"), path: "/privacy-policy", icon: <FiShield /> },
+            { label: t("pol_tab_terms"), path: "/terms-of-service", icon: <FiFileText /> },
+            { label: t("pol_tab_refund"), path: "/refund-policy", icon: <FiDollarSign /> },
+            { label: t("pol_tab_shipping"), path: "/shipping-policy", icon: <FiTruck /> },
           ].map((item) => {
             const isActive = item.path === "/shipping-policy";
             return (
@@ -124,13 +109,13 @@ export default function ShippingPolicy() {
         {/* Header Title */}
         <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "20px", padding: "36px 40px", marginBottom: "32px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", color: "#2563eb", background: "#eff6ff", padding: "6px 14px", borderRadius: "50px", fontSize: "0.82rem", fontWeight: 700, marginBottom: "16px" }}>
-            <FiTruck /> PAN-INDIA LOGISTICS & DELIVERY
+            <FiTruck /> {t("sp_badge")}
           </div>
           <h1 style={{ fontSize: "2.4rem", fontWeight: 800, color: "#0f172a", marginBottom: "12px", fontFamily: "'Outfit', sans-serif" }}>
             {title}
           </h1>
           <p style={{ color: "#64748b", fontSize: "0.95rem" }}>
-            Last Updated: {lastUpdated} • Fast, insured freight shipping covering 28 Indian States & Union Territories.
+            {t("sp_sub", { date: lastUpdated })}
           </p>
         </div>
 

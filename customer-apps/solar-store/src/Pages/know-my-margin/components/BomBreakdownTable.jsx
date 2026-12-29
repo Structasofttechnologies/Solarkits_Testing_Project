@@ -1,5 +1,6 @@
 import React from "react";
 import { FiCheck, FiInfo, FiLayers } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function BomBreakdownTable({
   items = [],
@@ -10,6 +11,7 @@ export default function BomBreakdownTable({
   totalKw = 0,
   quantity = 1,
 }) {
+  const { t } = useLanguage();
   const isSelected = (item) => {
     const id = String(item._id || item.bom_id);
     return selectedItems.some((b) => String(b._id || b.bom_id) === id);
@@ -20,13 +22,13 @@ export default function BomBreakdownTable({
       case "per_kw":
         return `${totalKw} kW`;
       case "per_kit":
-        return `${quantity} Kit${quantity > 1 ? "s" : ""}`;
+        return `${quantity} ${quantity > 1 ? t("kmm_s5_kit_plural") : t("kmm_s5_kit_singular")}`;
       case "quantity_based":
-        return "Qty based";
+        return t("kmm_bom_qty_based");
       case "location_based":
-        return "Regional";
+        return t("kmm_bom_regional");
       default:
-        return "Flat";
+        return t("kmm_bom_flat");
     }
   };
 
@@ -38,30 +40,30 @@ export default function BomBreakdownTable({
             <FiLayers className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Project BOM Breakdown</h3>
-            <p className="text-xs text-slate-500">Admin-defined balance of system, structures, cables & services</p>
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">{t("kmm_bom_title")}</h3>
+            <p className="text-xs text-slate-500">{t("kmm_bom_sub")}</p>
           </div>
         </div>
         <span className="text-xs font-semibold px-2.5 py-1 bg-primary/10 dark:bg-blue-950/40 text-primary dark:text-blue-300 rounded-full border border-primary/20">
-          {items.length} BOM Items
+          {t("kmm_bom_count", { count: items.length })}
         </span>
       </div>
 
       {items.length === 0 ? (
         <div className="py-12 text-center text-slate-400 text-sm">
-          No additional BOM items configured for this project category.
+          {t("kmm_bom_empty")}
         </div>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs sm:text-sm">
             <thead className="bg-slate-50/50 dark:bg-slate-900/30 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-100 dark:border-slate-800">
               <tr>
-                {allowOptionalSelection && <th className="px-4 py-3 w-10 text-center">Inc</th>}
-                <th className="px-4 py-3">Item Details</th>
-                <th className="px-4 py-3">Rate Basis</th>
-                {showRates && <th className="px-4 py-3 text-right">Applied Rate</th>}
-                <th className="px-4 py-3 text-right">Qty / Multiplier</th>
-                <th className="px-4 py-3 text-right">Cost (₹)</th>
+                {allowOptionalSelection && <th className="px-4 py-3 w-10 text-center">{t("kmm_bom_th_inc")}</th>}
+                <th className="px-4 py-3">{t("kmm_bom_th_details")}</th>
+                <th className="px-4 py-3">{t("kmm_bom_th_basis")}</th>
+                {showRates && <th className="px-4 py-3 text-right">{t("kmm_bom_th_rate")}</th>}
+                <th className="px-4 py-3 text-right">{t("kmm_bom_th_qty")}</th>
+                <th className="px-4 py-3 text-right">{t("kmm_bom_th_cost")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-slate-700 dark:text-slate-300">
@@ -94,12 +96,12 @@ export default function BomBreakdownTable({
                         <span>{item.name}</span>
                         {isMandatory && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-medium">
-                            Mandatory
+                            {t("kmm_bom_mandatory")}
                           </span>
                         )}
                         {isIncluded && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300 font-medium">
-                            Kit Included
+                            {t("kmm_bom_kit_included")}
                           </span>
                         )}
                       </div>
@@ -129,7 +131,7 @@ export default function BomBreakdownTable({
                         ? "₹0"
                         : item.amount !== undefined
                         ? `₹${item.amount.toLocaleString("en-IN")}`
-                        : "Calculated"}
+                        : t("kmm_bom_calculated")}
                     </td>
                   </tr>
                 );

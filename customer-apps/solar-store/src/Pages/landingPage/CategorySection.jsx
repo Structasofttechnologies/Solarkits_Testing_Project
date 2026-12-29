@@ -11,6 +11,7 @@ import {
 } from "react-icons/fi";
 import { MdAgriculture, MdOutlineFactory } from "react-icons/md";
 import IndustryKitExplorerModal from "./IndustryKitExplorerModal";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const MASTER_INDUSTRY_CATEGORIES = [
   {
@@ -124,6 +125,7 @@ const cardVariants = {
 };
 
 function CategoryCard({ category, index, onExplore }) {
+  const { t } = useLanguage();
   let Icon = category.icon || FiSun;
   const nameLower = (category.name || "").toLowerCase();
   const typeLower = (category.icon_type || "").toLowerCase();
@@ -159,7 +161,7 @@ function CategoryCard({ category, index, onExplore }) {
           </div>
 
           <span className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-gray-500 transition-colors group-hover:border-primary-200 group-hover:bg-primary-50 group-hover:text-primary-600">
-            Industry {String(index + 1).padStart(2, "0")}
+            {t("lp_cat_industry_num", { num: String(index + 1).padStart(2, "0") })}
           </span>
         </div>
 
@@ -195,7 +197,7 @@ function CategoryCard({ category, index, onExplore }) {
           </div>
 
           <div className="flex items-center gap-2 rounded-full border border-primary-100 bg-primary-50 py-2 pl-4 pr-2 text-xs font-bold text-primary-600 transition-all duration-300 group-hover:border-primary-500 group-hover:bg-primary-500 group-hover:text-white">
-            <span>Explore Kits</span>
+            <span>{t("lp_cat_explore_kits")}</span>
             <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-primary-600 shadow-sm transition-all duration-300 group-hover:bg-white/20 group-hover:text-white group-hover:rotate-45">
               <FiArrowUpRight className="text-sm" />
             </span>
@@ -207,15 +209,16 @@ function CategoryCard({ category, index, onExplore }) {
 }
 
 export default function CategorySection({ categoriesConfig }) {
+  const { t } = useLanguage();
   const [selectedIndustry, setSelectedIndustry] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
 
   if (categoriesConfig && categoriesConfig.enabled === false) return null;
 
-  const badgeText = categoriesConfig?.badge_text || "Browse by Industry & Application";
-  const heading = categoriesConfig?.heading || "Find the Right Solar";
-  const highlightHeading = categoriesConfig?.highlight_heading || "Kit Solution";
-  const subtitle = categoriesConfig?.subtitle || "Explore our certified range of complete solar kits engineered for Residential, Commercial, Agriculture, EV and Industrial power needs.";
+  const badgeText = categoriesConfig?.badge_text || t("lp_cat_badge");
+  const heading = categoriesConfig?.heading || t("lp_cat_heading");
+  const highlightHeading = categoriesConfig?.highlight_heading || t("lp_cat_highlight");
+  const subtitle = categoriesConfig?.subtitle || t("lp_cat_sub");
 
   // Respect CMS-configured items directly when CMS config is loaded (including edits/deletions)
   const items =
@@ -223,8 +226,8 @@ export default function CategorySection({ categoriesConfig }) {
       ? categoriesConfig.items
       : MASTER_INDUSTRY_CATEGORIES;
 
-  const note1 = categoriesConfig?.quality_note_1 || "All products are quality verified & ALMM certified";
-  const note2 = categoriesConfig?.quality_note_2 || "Pan-India delivery, DISCOM approvals & installation support";
+  const note1 = categoriesConfig?.quality_note_1 || t("lp_cat_note1");
+  const note2 = categoriesConfig?.quality_note_2 || t("lp_cat_note2");
 
   const handleOpenExplore = (industry) => {
     setSelectedIndustry(industry);

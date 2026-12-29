@@ -1,0 +1,4 @@
+company_name,contact_person,mobile_number,email,state_name,district_name,cluster_name,pincode,remarks
+QA AutoGeo Solar One,Kiran Patel,9999000101,qa.autogeo1@solarkitsqa.in,Gujarat,Ahmedabad,Ahmadabad Region,380001,Test Case 1A - single state/district/cluster auto-select
+QA AutoGeo Solar Two,Meera Shah,9999000102,qa.autogeo2@solarkitsqa.in,Gujarat,Ahmadabad,,380009,Test Case 1A - Ahmadabad spelling alias with blank cluster
+QA AutoGeo Solar Three,Dev Joshi,9999000103,qa.autogeo3@solarkitsqa.in,Gujarat,Ahmedabad,Ahmadabad Region,380015,Test Case 1A - canonical Ahmedabad

@@ -1,5 +1,6 @@
 const { CompanyWarehouse } = require('../models/company_warehouse_db');
 const { withSchedulerLock } = require('../../../utils/schedulerLock');
+const { bump: bumpSyncScope } = require('../../../utils/syncVersion.util');
 
 const runWarehouseAutoSubmit = async () => {
   const now = new Date();
@@ -17,6 +18,7 @@ const runWarehouseAutoSubmit = async () => {
       await warehouse.save();
       console.log(`⏰ Warehouse ${warehouse.warehouse_code} has been auto-submitted.`);
     }
+    bumpSyncScope(['warehouses', 'notifications']);
   }
 };
 

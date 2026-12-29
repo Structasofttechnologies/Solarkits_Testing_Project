@@ -30,9 +30,12 @@ export default function WhatsAppStudio({
   subHeading = '',
   purposeConfigs: propPurposeConfigs = null,
   subHeadingCatalog: propSubHeadingCatalog = null,
-  platformProfile: propPlatformProfile = null
+  platformProfile: propPlatformProfile = null,
+  dbTemplates: propDbTemplates = null
 }) {
-  const [activeTab, setActiveTab] = useState('write'); // 'write' | 'template'
+  const [activeTab, setActiveTab] = useState(
+    formData?.selectedWhatsAppTemplateId || formData?.templateMode === 'preset' ? 'template' : 'write'
+  ); // 'write' | 'template'
   const [previewDevice, setPreviewDevice] = useState('mobile'); // 'mobile' | 'desktop'
   const [showVarDropdown, setShowVarDropdown] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -68,8 +71,21 @@ export default function WhatsAppStudio({
   const effectiveProfile = propPlatformProfile || localProfile;
 
   useEffect(() => {
+    if (formData?.selectedWhatsAppTemplateId || formData?.templateMode === 'preset') {
+      setActiveTab('template');
+    }
+  }, [formData?.selectedWhatsAppTemplateId, formData?.templateMode]);
+
+  useEffect(() => {
+    if (Array.isArray(propDbTemplates) && propDbTemplates.length > 0) {
+      const rows = propDbTemplates.filter(
+        (t) => t.channel === 'whatsapp' && t.wa_status === 'APPROVED' && t.meta_template_id
+      );
+      setSavedWaTemplates(rows);
+      return;
+    }
     let active = true;
-    cachedGet('/templates', { params: { channel: 'whatsapp', wa_status: 'APPROVED', summary: 'true' }, client: marketingHttp, ttlMs: 120000 })
+    cachedGet('/templates', { params: { channel: 'whatsapp', wa_status: 'APPROVED', summary: 'true' }, client: marketingHttp, ttlMs: 0, force: true })
       .then((data) => {
         if (!active) return;
         const rows = (data?.data || data?.templates || []).filter(
@@ -79,7 +95,7 @@ export default function WhatsAppStudio({
       })
       .catch(() => { });
     return () => { active = false; };
-  }, []);
+  }, [propDbTemplates]);
 
   const handleUploadWaMedia = async (file, mediaKind = 'image') => {
     if (!file) return;

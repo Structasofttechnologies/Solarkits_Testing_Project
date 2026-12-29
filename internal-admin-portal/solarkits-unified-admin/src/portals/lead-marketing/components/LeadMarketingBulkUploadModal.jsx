@@ -14,8 +14,10 @@ export default function LeadMarketingBulkUploadModal({
   meta: externalMeta = null,
   defaultSegmentKey = DEFAULT_SEGMENT_KEY,
   lockPrimarySegment = false,
+  panelScope = 'lead_marketing',
   onImportSuccess,
 }) {
+  const isEpcMarketing = panelScope === 'epc_marketing';
   const [fetchedMeta, setFetchedMeta] = useState(null);
   const [segmentDraft, setSegmentDraft] = useState('');
 
@@ -122,11 +124,15 @@ export default function LeadMarketingBulkUploadModal({
         country_code: row.country_code || '+91',
         mobile_number: row.mobile_number || '',
         country_name: row.country_name || defaultCountry,
-        state_name: row.state_name || defaults.default_state || '',
-        district_name: row.district_name || defaults.default_district || '',
-        cluster_id: row.cluster_id || null,
-        cluster_name: row.cluster_name || defaults.default_cluster || '',
-        cluster_code: row.cluster_code || '',
+        state_name: (defaults.override_geo && defaults.default_state) ? defaults.default_state : (row.state_name || defaults.default_state || ''),
+        district_name: (defaults.override_geo && defaults.default_district) ? defaults.default_district : (row.district_name || defaults.default_district || ''),
+        cluster_id: (defaults.override_geo && defaults.default_cluster_id)
+          ? defaults.default_cluster_id
+          : (row.cluster_id || (!row.cluster_name && defaults.default_cluster_id ? defaults.default_cluster_id : null)),
+        cluster_name: (defaults.override_geo && defaults.default_cluster) ? defaults.default_cluster : (row.cluster_name || defaults.default_cluster || ''),
+        cluster_code: (defaults.override_geo && defaults.default_cluster_code)
+          ? defaults.default_cluster_code
+          : (row.cluster_code || (!row.cluster_name && defaults.default_cluster_code ? defaults.default_cluster_code : '')),
         pincode: row.pincode || '',
         address_line: row.address_line || '',
         gst_number: row.gst_number || '',
@@ -147,28 +153,37 @@ export default function LeadMarketingBulkUploadModal({
       .replace(/\.(csv|xlsx|xls)$/i, '')
       .replace(/[_-]+/g, ' ')
       .trim();
-    const finalDefaultGroupNames =
-      rawDefaultGroups.length > 0
+    const finalDefaultGroupNames = isEpcMarketing
+      ? []
+      : rawDefaultGroups.length > 0
         ? rawDefaultGroups
         : !hasRowGroup && fileFallbackSegment
         ? [fileFallbackSegment]
         : [];
 
+    const effectiveLeadSource = isEpcMarketing
+      ? (!defaultSource || defaultSource === 'upload' ? 'epc_upload' : defaultSource)
+      : defaultSource;
+
     const res = await leadMarketingHttp.post('/imports/execute', {
       rows: rowsPayload,
       file_name: context?.fileName || 'bulk_upload.xlsx',
       sheet_names: ['Sheet1'],
-      primary_segment_key: targetSegment,
-      subgroup_ids: subgroupIds,
-      default_group_ids: defaults.default_group_ids || [],
+      primary_segment_key: isEpcMarketing ? 'epc_signup_leads' : targetSegment,
+      subgroup_ids: isEpcMarketing ? [] : subgroupIds,
+      default_group_ids: isEpcMarketing ? [] : (defaults.default_group_ids || []),
       default_group_names: finalDefaultGroupNames,
-      lead_source: defaultSource,
+      lead_source: effectiveLeadSource,
+      upload_scope: isEpcMarketing ? 'epc_marketing' : 'lead_marketing',
       duplicate_rule: duplicateRule,
       column_mapping: columnMappingObj,
       default_country: defaultCountry,
       default_state: defaults.default_state || '',
       default_district: defaults.default_district || '',
       default_cluster: defaults.default_cluster || '',
+      default_cluster_id: defaults.default_cluster_id || '',
+      default_cluster_code: defaults.default_cluster_code || '',
+      override_geo: Boolean(defaults.override_geo),
       default_bde_id: defaults.default_bde_id || '',
       default_status: defaultStatus,
       default_remarks: defaults.default_remarks || '',
@@ -195,9 +210,13 @@ export default function LeadMarketingBulkUploadModal({
     <DynamicBulkUploadModal
       isOpen={isOpen}
       onClose={onClose}
-      title="Bulk Upload Leads (Dynamic Field Engine)"
-      subtitle="Choose fields dynamically, auto-fetch & rename Excel/CSV columns to DB fields, resolve State/District/Cluster & BDE, and fix rows inline"
-      badgeText="Dynamic Fields + Auto Map + Dedupe"
+      title={isEpcMarketing ? 'Bulk Upload Registered EPCs (Dynamic Field Engine)' : 'Bulk Upload Leads (Dynamic Field Engine)'}
+      subtitle={
+        isEpcMarketing
+          ? 'Upload state-wise Registered EPCs — duplicates within the same state are skipped; same EPC in different states is auto-grouped under Multi-State EPCs.'
+          : 'Choose fields dynamically, auto-fetch & rename Excel/CSV columns to DB fields, resolve State/District/Cluster & BDE, and fix rows inline'
+      }
+      badgeText={isEpcMarketing ? 'State-Wise Unique EPC • Multi-State Auto-Group' : '1 DB Record per Lead • Auto-Merged Across Groups'}
       fieldOptions={fieldOptions}
       presets={presets}
       defaultSelectedKeys={[
@@ -214,16 +233,20 @@ export default function LeadMarketingBulkUploadModal({
         district: true,
         cluster: true,
         epcType: false,
-        leadSource: true,
+        leadSource: !isEpcMarketing,
         remarks: true,
         groups: false,
       }}
       allowCustomColumns={true}
       customColumnsDefaultOn={true}
-      sampleFileName="central_lead_database_template.csv"
-      submitLabel="Import Leads"
+      sampleFileName={isEpcMarketing ? 'registered_epc_statewise_template.csv' : 'central_lead_database_template.csv'}
+      submitLabel={isEpcMarketing ? 'Import EPCs' : 'Import Leads'}
       initialBatchDefaults={initialBatchDefaults}
       leadSourcesOptions={leadSourcesOptions}
+      allowGeoOverride={true}
+      fallbackStates={activeMeta.states || []}
+      fallbackDistricts={activeMeta.districts || []}
+      fallbackClusters={activeMeta.clusters || []}
       onSubmitImport={handleBulkSubmit}
       renderExtraBatchDefaults={({ batchDefaults, handleBatchDefaultChange }) => {
         const selectedSegment = lockPrimarySegment
@@ -240,6 +263,52 @@ export default function LeadMarketingBulkUploadModal({
 
         return (
           <div className="rounded-xl border border-teal-200 dark:border-teal-900/60 bg-teal-50/40 dark:bg-teal-950/20 p-3 space-y-3">
+            {isEpcMarketing ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Default Assigned BDE
+                  </label>
+                  <select
+                    value={batchDefaults.default_bde_id || ''}
+                    onChange={(e) => {
+                      const bdeId = e.target.value;
+                      const matchedBde = bdes.find((b) => String(b._id) === bdeId);
+                      handleBatchDefaultChange({
+                        default_bde_id: bdeId,
+                        default_bde_name: matchedBde?.full_name || '',
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
+                  >
+                    <option value="">-- From file / Unassigned --</option>
+                    {bdes.map((b) => (
+                      <option key={b._id} value={b._id}>
+                        {b.full_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Default EPC Status
+                  </label>
+                  <select
+                    value={batchDefaults.default_lead_status || 'New'}
+                    onChange={(e) => handleBatchDefaultChange({ default_lead_status: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
+                  >
+                    {leadStatuses.map((st) => (
+                      <option key={st.name} value={st.name}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : (
+            <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
@@ -416,6 +485,8 @@ export default function LeadMarketingBulkUploadModal({
                 );
               })()}
             </div>
+            </>
+            )}
           </div>
         );
       }}

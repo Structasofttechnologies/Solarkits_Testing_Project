@@ -64,7 +64,7 @@ export function deleteCrossSiteCookie(name) {
 }
 
 export function getCookieConsent() {
-  const defaultState = { necessary: true, analytics: true, marketing: true, status: 'pending', hasSaved: false, updated_at: null };
+  const defaultState = { necessary: true, analytics: false, marketing: false, status: 'pending', hasSaved: false, updated_at: null };
   if (typeof window === 'undefined') return defaultState;
   const rawCookie = getCookie(COOKIE_NAMES.consent);
   const rawStorage = (() => {
@@ -79,12 +79,14 @@ export function getCookieConsent() {
   try {
     const parsed = JSON.parse(source);
     if (!parsed || typeof parsed !== 'object') return defaultState;
+    const status = parsed.status || 'accepted_all';
+    const hasSaved = Boolean(status && status !== 'pending');
     return {
       necessary: true,
-      analytics: parsed.analytics !== false,
-      marketing: parsed.marketing !== false,
-      status: parsed.status || 'accepted_all',
-      hasSaved: Boolean(parsed.status && parsed.status !== 'pending'),
+      analytics: hasSaved ? parsed.analytics === true : false,
+      marketing: hasSaved ? parsed.marketing === true : false,
+      status,
+      hasSaved,
       updated_at: parsed.updated_at || null
     };
   } catch {
@@ -92,7 +94,7 @@ export function getCookieConsent() {
   }
 }
 
-export function saveCookieConsent({ analytics = true, marketing = true } = {}) {
+export function saveCookieConsent({ analytics = false, marketing = false } = {}) {
   const status = analytics && marketing ? 'accepted_all' : !analytics && !marketing ? 'essential_only' : 'custom';
   const payload = {
     necessary: true,
@@ -110,7 +112,23 @@ export function saveCookieConsent({ analytics = true, marketing = true } = {}) {
   if (status === 'essential_only') {
     deleteCrossSiteCookie(COOKIE_NAMES.utm);
   }
+  if (!payload.analytics && typeof document !== 'undefined') {
+    document.cookie.split(';').forEach((cookiePart) => {
+      const cookieName = cookiePart.split('=')[0].trim();
+      if (cookieName === '_ga' || cookieName.startsWith('_ga_')) {
+        deleteCrossSiteCookie(cookieName);
+      }
+    });
+  }
   if (typeof window !== 'undefined') {
+    if (typeof window.gtag === 'function') {
+      window.gtag('consent', 'update', {
+        analytics_storage: payload.analytics ? 'granted' : 'denied',
+        ad_storage: payload.marketing ? 'granted' : 'denied',
+        ad_user_data: payload.marketing ? 'granted' : 'denied',
+        ad_personalization: payload.marketing ? 'granted' : 'denied',
+      });
+    }
     window.dispatchEvent(new CustomEvent('sk-cookie-consent-updated', { detail: payload }));
   }
   return { ...payload, hasSaved: true };

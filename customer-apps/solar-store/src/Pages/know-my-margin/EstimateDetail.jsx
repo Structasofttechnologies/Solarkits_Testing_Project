@@ -9,8 +9,10 @@ import {
   FiLayers,
   FiTrendingUp,
 } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
+  const { t } = useLanguage();
   if (!estimate) return null;
 
   const isQuoteGenerated = estimate.status === "quote_generated";
@@ -32,11 +34,11 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
                     : "bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300"
                 }`}
               >
-                {isQuoteGenerated ? "Quote Generated" : "Saved Estimate"}
+                {isQuoteGenerated ? t("kmm_saved_tab_quote_generated") : t("kmm_det_saved_badge")}
               </span>
             </div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-1">
-              {estimate.title || "Solar Project Margin Estimate"}
+              {estimate.title || t("kmm_det_default_title")}
             </h2>
           </div>
 
@@ -54,19 +56,19 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
           {/* Solution & Hierarchy Banner */}
           <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             <div>
-              <span className="text-slate-400 font-semibold uppercase">Solution</span>
+              <span className="text-slate-400 font-semibold uppercase">{t("kmm_det_lbl_solution")}</span>
               <p className="font-bold text-slate-900 dark:text-slate-100 text-sm mt-0.5">
-                {estimate.solution_snapshot?.name || "Solar ComboKit"}
+                {estimate.solution_snapshot?.name || t("kmm_det_default_sol")}
               </p>
               <p className="text-slate-500 font-mono">
-                {estimate.kit_capacity_kw} kW System
+                {t("kmm_kw_system", { kw: estimate.kit_capacity_kw })}
               </p>
             </div>
 
             <div>
-              <span className="text-slate-400 font-semibold uppercase">Sector & Category</span>
+              <span className="text-slate-400 font-semibold uppercase">{t("kmm_det_lbl_sector")}</span>
               <p className="font-bold text-slate-900 dark:text-slate-100 text-sm mt-0.5">
-                {estimate.industry_type_snapshot?.name || "Standard Sector"}
+                {estimate.industry_type_snapshot?.name || t("kmm_det_default_sector")}
               </p>
               <p className="text-slate-500">
                 {estimate.project_type_snapshot?.name} › {estimate.project_sub_type_snapshot?.name}
@@ -74,12 +76,12 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
             </div>
 
             <div>
-              <span className="text-slate-400 font-semibold uppercase">Quantity & Date</span>
+              <span className="text-slate-400 font-semibold uppercase">{t("kmm_det_lbl_qty")}</span>
               <p className="font-bold text-slate-900 dark:text-slate-100 text-sm mt-0.5">
-                {estimate.quantity} {estimate.quantity > 1 ? "Kits" : "Kit"} ({estimate.total_kw} kW)
+                {estimate.quantity} {estimate.quantity > 1 ? t("kmm_s5_kit_plural") : t("kmm_s5_kit_singular")} ({estimate.total_kw} kW)
               </p>
               <p className="text-slate-500">
-                Created {new Date(estimate.created_at).toLocaleDateString("en-IN")}
+                {t("kmm_det_created", { date: new Date(estimate.created_at).toLocaleDateString("en-IN") })}
               </p>
             </div>
           </div>
@@ -87,17 +89,17 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
           {/* Frozen BOM Items Snapshot */}
           <div className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-              <FiLayers className="text-primary dark:text-blue-400" /> Frozen BOM Items Snapshot
+              <FiLayers className="text-primary dark:text-blue-400" /> {t("kmm_det_bom_heading")}
             </h3>
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
               <table className="w-full min-w-[540px] text-xs text-left">
                 <thead className="bg-slate-50 dark:bg-slate-800 text-slate-400 uppercase font-semibold">
                   <tr>
-                    <th className="px-3 py-2">Item Name</th>
-                    <th className="px-3 py-2">Basis</th>
-                    <th className="px-3 py-2 text-right">Applied Rate</th>
-                    <th className="px-3 py-2 text-right">Multiplier</th>
-                    <th className="px-3 py-2 text-right">Amount (₹)</th>
+                    <th className="px-3 py-2">{t("kmm_det_th_item")}</th>
+                    <th className="px-3 py-2">{t("kmm_det_th_basis")}</th>
+                    <th className="px-3 py-2 text-right">{t("kmm_det_th_rate")}</th>
+                    <th className="px-3 py-2 text-right">{t("kmm_det_th_mult")}</th>
+                    <th className="px-3 py-2 text-right">{t("kmm_det_th_amt")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300 font-mono">
@@ -122,7 +124,7 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <span className="text-xs uppercase font-bold text-blue-100 tracking-wider">
-                  Estimated Customer Selling Price
+                  {t("kmm_panel_est_price")}
                 </span>
                 <div className="text-2xl sm:text-3xl font-black font-mono mt-1">
                   ₹{estimate.estimated_customer_price?.toLocaleString("en-IN")}
@@ -130,7 +132,7 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
               </div>
               <div className="text-left sm:text-right">
                 <span className="text-xs uppercase font-bold text-blue-100 tracking-wider">
-                  EPC Profit
+                  {t("kmm_det_epc_profit")}
                 </span>
                 <div className="text-lg sm:text-xl font-bold font-mono text-emerald-200 mt-1">
                   +₹{estimate.profit_amount?.toLocaleString("en-IN")} ({estimate.margin_percentage}%)
@@ -139,9 +141,9 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-3 border-t border-white/20 text-xs text-blue-100 font-mono">
-              <div>Kit Cost: ₹{estimate.kit_total_price?.toLocaleString("en-IN")}</div>
-              <div>BOM Cost: ₹{estimate.bom_total_cost?.toLocaleString("en-IN")}</div>
-              <div>GST: ₹{estimate.gst_amount?.toLocaleString("en-IN")} ({estimate.gst_rate}%)</div>
+              <div>{t("kmm_det_kit_cost", { amt: estimate.kit_total_price?.toLocaleString("en-IN") })}</div>
+              <div>{t("kmm_det_bom_cost", { amt: estimate.bom_total_cost?.toLocaleString("en-IN") })}</div>
+              <div>{t("kmm_det_gst_cost", { amt: estimate.gst_amount?.toLocaleString("en-IN"), rate: estimate.gst_rate })}</div>
             </div>
           </div>
         </div>
@@ -149,7 +151,7 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
         {/* Footer */}
         <div className="px-4 sm:px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-400">
-            Valid until: {estimate.valid_until ? new Date(estimate.valid_until).toLocaleDateString("en-IN") : "30 days"}
+            {t("kmm_det_valid_until", { date: estimate.valid_until ? new Date(estimate.valid_until).toLocaleDateString("en-IN") : t("kmm_det_30_days") })}
           </div>
 
           <div className="flex items-center gap-3">
@@ -158,7 +160,7 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
               onClick={onClose}
               className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 rounded-xl cursor-pointer"
             >
-              Close
+              {t("kmm_det_close")}
             </button>
             {!isQuoteGenerated && (
               <button
@@ -166,7 +168,7 @@ export default function EstimateDetail({ estimate, onClose, onGenerateQuote }) {
                 onClick={() => onGenerateQuote && onGenerateQuote(estimate)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-primary hover:bg-primary-hover rounded-xl shadow-md shadow-primary/25 transition cursor-pointer"
               >
-                <FiFileText className="w-3.5 h-3.5" /> Convert to Quote
+                <FiFileText className="w-3.5 h-3.5" /> {t("kmm_det_convert_btn")}
               </button>
             )}
           </div>

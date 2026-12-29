@@ -5,8 +5,10 @@ import Dropdown from "@/Components/Dropdown";
 import Button from "@/Components/Button";
 import { FiRefreshCw, FiInfo, FiShoppingCart } from"react-icons/fi";
 import { FaCalculator } from"react-icons/fa";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function CustomComboKit() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const { isAuthenticated } = useSelector((state) => state.auth_slice);
   const shopHierarchy = useSelector((state) => state.slice?.shopHierarchy || []);
@@ -54,10 +56,10 @@ export default function CustomComboKit() {
       );
     }
     return [
-      { text:"All Industry Types", value: 'all' },
+      { text: t("ckit_ind_all"), value: 'all' },
       ...list
     ];
-  }, [shopHierarchy]);
+  }, [shopHierarchy, t]);
 
   const categoryOptions = useMemo(() => {
     const catMap = new Map();
@@ -78,10 +80,10 @@ export default function CustomComboKit() {
       });
     }
     return [
-      { text:"All Categories", value: 'all' },
+      { text: t("ckit_cat_all"), value: 'all' },
       ...Array.from(catMap.values())
     ];
-  }, [shopHierarchy, formData.industryType]);
+  }, [shopHierarchy, formData.industryType, t]);
 
   const subCategoryOptions = useMemo(() => {
     const subsMap = new Map();
@@ -106,10 +108,10 @@ export default function CustomComboKit() {
       });
     }
     return [
-      { text:"All Sub-Categories", value: 'all' },
+      { text: t("ckit_subcat_all"), value: 'all' },
       ...Array.from(subsMap.values())
     ];
-  }, [shopHierarchy, formData.industryType, formData.category]);
+  }, [shopHierarchy, formData.industryType, formData.category, t]);
 
   const projectTypeOptions = useMemo(() => {
     const typesMap = new Map();
@@ -143,10 +145,10 @@ export default function CustomComboKit() {
       typesMap.set('hybrid', { text: "Hybrid", value: 'hybrid' });
     }
     return [
-      { text:"All Project Types", value: 'all' },
+      { text: t("ckit_ptype_all"), value: 'all' },
       ...Array.from(typesMap.values())
     ];
-  }, [shopHierarchy, formData.industryType, formData.category, formData.subCategory]);
+  }, [shopHierarchy, formData.industryType, formData.category, formData.subCategory, t]);
 
   const handleCalculate = () => {
     // Simulate calculation based on input choices
@@ -156,11 +158,11 @@ export default function CustomComboKit() {
     const cost = capVal * 80000; // ₹80,000 per kW estimate
     
     setCalculated({
-      estimatedOutput:`${(capVal * 4.5).toFixed(1)} kWh/day`,
+      estimatedOutput: t("ckit_kwh_day", { val: (capVal * 4.5).toFixed(1) }),
       panelsRequired: panelsStr,
       totalCost:`₹${cost.toLocaleString('en-IN')}`,
-      savings:`₹${(capVal * 15000).toLocaleString('en-IN')}/year`,
-      roi: '5.5 years'
+      savings:`₹${(capVal * 15000).toLocaleString('en-IN')}${t("ckit_yr_suffix")}`,
+      roi: t("ckit_roi_val")
     });
   };
 
@@ -219,9 +221,9 @@ export default function CustomComboKit() {
       <div className="bg-surface shadow-sm rounded-xl border border-border overflow-hidden">
         {/* Header with Gradient */}
         <div className="gradient-primary px-6 py-4">
-          <h1 className="font-bold text-2xl text-text-inverse">Customize Your Solar Kit</h1>
+          <h1 className="font-bold text-2xl text-text-inverse">{t("ckit_title")}</h1>
           <p className="text-text-inverse/80 text-sm mt-1">
-            Build your perfect solar solution with our customization tool
+            {t("ckit_subtitle")}
           </p>
         </div>
 
@@ -234,39 +236,39 @@ export default function CustomComboKit() {
               <div className="bg-surface-hover p-5 rounded-xl border border-border">
                 <h3 className="font-semibold text-text-primary dark:text-info mb-4 flex items-center gap-2">
                   <span className="w-1 h-5 gradient-primary rounded-full"></span>
-                  Basic Configuration
+                  {t("ckit_basic_cfg")}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <Dropdown
-                    label="Industry Type"
+                    label={t("ckit_ind_lbl")}
                     className="w-full"
                     options={industryTypeOptions}
                     value={formData.industryType}
                     onChange={(val) => handleChange('industryType', val)}
                   />
                   <Dropdown
-                    label="Category"
+                    label={t("ckit_cat_lbl")}
                     className="w-full"
                     options={categoryOptions}
                     value={formData.category}
                     onChange={(val) => handleChange('category', val)}
                   />
                   <Dropdown
-                    label="Sub-Category"
+                    label={t("ckit_subcat_lbl")}
                     className="w-full"
                     options={subCategoryOptions}
                     value={formData.subCategory}
                     onChange={(val) => handleChange('subCategory', val)}
                   />
                   <Dropdown
-                    label="Project Type"
+                    label={t("ckit_ptype_lbl")}
                     className="w-full"
                     options={projectTypeOptions}
                     value={formData.projectType}
                     onChange={(val) => handleChange('projectType', val)}
                   />
                   <Dropdown
-                    label="Sub Project Type"
+                    label={t("ckit_subptype_lbl")}
                     className="w-full"
                     options={[
                       { text:"Residential Net Metering", value: 'residential net metering' },
@@ -283,11 +285,11 @@ export default function CustomComboKit() {
               <div className="bg-surface-hover p-5 rounded-xl border border-border">
                 <h3 className="font-semibold text-text-primary dark:text-info mb-4 flex items-center gap-2">
                   <span className="w-1 h-5 gradient-primary rounded-full"></span>
-                  Panel Configuration
+                  {t("ckit_panel_cfg")}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <Dropdown
-                    label="Technology"
+                    label={t("ckit_tech_lbl")}
                     className="w-full"
                     options={[
                       { text:"TopCon", value: 'topcon' },
@@ -299,7 +301,7 @@ export default function CustomComboKit() {
                     onChange={(val) => handleChange('technology', val)}
                   />
                   <Dropdown
-                    label="Panel Wattage"
+                    label={t("ckit_watt_lbl")}
                     className="w-full"
                     options={[
                       { text:"370 Watt", value: '370 watt' },
@@ -311,7 +313,7 @@ export default function CustomComboKit() {
                     onChange={(val) => handleChange('panelWattage', val)}
                   />
                   <Dropdown
-                    label="Number of Panels"
+                    label={t("ckit_npanels_lbl")}
                     className="w-full"
                     options={[
                       { text:"4 Panels", value: '4 panels' },
@@ -324,7 +326,7 @@ export default function CustomComboKit() {
                     onChange={(val) => handleChange('numberOfPanels', val)}
                   />
                   <Dropdown
-                    label="System Capacity"
+                    label={t("ckit_syscap_lbl")}
                     className="w-full"
                     options={[
                       { text:"1 kW", value: '1 kW' },
@@ -343,11 +345,11 @@ export default function CustomComboKit() {
               <div className="bg-surface-hover p-5 rounded-xl border border-border">
                 <h3 className="font-semibold text-text-primary dark:text-info mb-4 flex items-center gap-2">
                   <span className="w-1 h-5 gradient-primary rounded-full"></span>
-                  Component Selection
+                  {t("ckit_comp_sel")}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <Dropdown
-                    label="Panel Brand"
+                    label={t("ckit_pbrand_lbl")}
                     className="w-full"
                     options={[
                       { text:"Adani", value: 'adani' },
@@ -359,7 +361,7 @@ export default function CustomComboKit() {
                     onChange={(val) => handleChange('panelBrand', val)}
                   />
                   <Dropdown
-                    label="Inverter Type"
+                    label={t("ckit_inv_lbl")}
                     className="w-full"
                     options={[
                       { text:"On-grid", value: 'on-grid' },
@@ -370,7 +372,7 @@ export default function CustomComboKit() {
                     onChange={(val) => handleChange('inverter', val)}
                   />
                   <Dropdown
-                    label="BOS Kits"
+                    label={t("ckit_bos_lbl")}
                     className="w-full"
                     options={[
                       { text:"1 kW Kit", value: '1 kW' },
@@ -392,7 +394,7 @@ export default function CustomComboKit() {
                   size="md"
                   leftIcon={<FaCalculator size={18} />}
                 >
-                  Calculate Estimate
+                  {t("ckit_calc_btn")}
                 </Button>
                 <Button
                   onClick={handleReset}
@@ -400,7 +402,7 @@ export default function CustomComboKit() {
                   size="md"
                   leftIcon={<FiRefreshCw size={18} />}
                 >
-                  Reset All
+                  {t("ckit_reset_btn")}
                 </Button>
               </div>
             </div>
@@ -410,34 +412,34 @@ export default function CustomComboKit() {
               <div className="bg-gradient-bg-subtle rounded-xl border border-border p-5 sticky top-4">
                 <h3 className="font-semibold text-text-primary dark:text-info mb-4 flex items-center gap-2">
                   <FiInfo className="text-primary dark:text-info" size={18} />
-                  Estimated Results
+                  {t("ckit_est_res")}
                 </h3>
 
                 {calculated ? (
                   <div className="space-y-4">
                     <div className="bg-surface p-4 rounded-lg border border-border">
-                      <p className="text-sm text-text-secondary">Daily Output</p>
+                      <p className="text-sm text-text-secondary">{t("ckit_daily_out")}</p>
                       <p className="text-2xl font-bold text-primary dark:text-info">{calculated.estimatedOutput}</p>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div className="bg-surface p-3 rounded-lg border border-border">
-                        <p className="text-xs text-text-secondary">Panels</p>
+                        <p className="text-xs text-text-secondary">{t("ckit_panels")}</p>
                         <p className="text-lg font-semibold text-text-primary dark:text-info">{calculated.panelsRequired}</p>
                       </div>
                       <div className="bg-surface p-3 rounded-lg border border-border">
-                        <p className="text-xs text-text-secondary">Total Cost</p>
+                        <p className="text-xs text-text-secondary">{t("ckit_total_cost")}</p>
                         <p className="text-lg font-semibold text-primary dark:text-info">{calculated.totalCost}</p>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div className="bg-success-soft p-3 rounded-lg border border-success/20">
-                        <p className="text-xs text-success">Yearly Savings</p>
+                        <p className="text-xs text-success">{t("ckit_yearly_sav")}</p>
                         <p className="text-lg font-semibold text-success">{calculated.savings}</p>
                       </div>
                       <div className="bg-warning-soft p-3 rounded-lg border border-warning/20">
-                        <p className="text-xs text-warning">ROI Period</p>
+                        <p className="text-xs text-warning">{t("ckit_roi_period")}</p>
                         <p className="text-lg font-semibold text-warning">{calculated.roi}</p>
                       </div>
                     </div>
@@ -450,7 +452,7 @@ export default function CustomComboKit() {
                       leftIcon={<FiShoppingCart size={18} />}
                       className="mt-2"
                     >
-                      Add to Cart
+                      {t("ckit_add_cart")}
                     </Button>
                   </div>
                 ) : (
@@ -459,7 +461,7 @@ export default function CustomComboKit() {
                       <FaCalculator size={24} className="text-primary dark:text-info" />
                     </div>
                     <p className="text-text-secondary text-sm">
-                      Configure your kit and click"Calculate" to see estimated results
+                      {t("ckit_empty_hint")}
                     </p>
                   </div>
                 )}

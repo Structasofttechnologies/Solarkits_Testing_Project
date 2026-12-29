@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import Dialog from "../Dialog";
 import Button from "../Button";
+import { useLanguage } from "@/i18n/LanguageContext";
 import {
   FiFileText,
   FiDownload,
@@ -41,6 +42,7 @@ const getComponentIcon = (type = "") => {
 };
 
 export default function DatasheetModal({ isOpen, onClose, kit }) {
+  const { t } = useLanguage();
   const [expandedBosIds, setExpandedBosIds] = useState(new Set(["bos-kit-complete"]));
 
   const toggleExpand = (id) => {
@@ -208,7 +210,7 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="Technical Datasheets & Documentation"
+      title={t("dm_title")}
       size="lg"
     >
       <div className="space-y-6">
@@ -217,7 +219,7 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-primary-soft text-primary uppercase tracking-wider">
-                {kit.capacityKW || kit.capacity} kW ComboKit
+                {t("dm_kw_kit", { kw: kit.capacityKW || kit.capacity })}
               </span>
               {kit.brand && (
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-700 text-text-primary uppercase tracking-wider">
@@ -229,14 +231,14 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
               {kit.kitName || kit.name}
             </h3>
             <p className="text-xs text-text-secondary">
-              Official manufacturer technical specifications, performance curves, and compliance sheets for Inverter, Solar Panels, and Balance of System.
+              {t("dm_intro")}
             </p>
           </div>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 shrink-0">
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-3 py-1.5 rounded-xl border border-emerald-500/20">
               <FiCheckCircle size={15} />
-              <span>MNRE & BIS Compliant</span>
+              <span>{t("dm_mnre_bis")}</span>
             </div>
             {(kit.id || kit._id) && (
               <a
@@ -244,10 +246,10 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
-                title="Download consolidated PDF with all components and compliance sheets"
+                title={t("dm_dl_combined")}
               >
                 <FaFilePdf size={13} />
-                <span>Download Combined PDF</span>
+                <span>{t("dm_dl_combined")}</span>
               </a>
             )}
           </div>
@@ -259,19 +261,19 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
             <div className="w-16 h-16 mx-auto rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-text-muted">
               <FiFileText size={28} />
             </div>
-            <h4 className="text-sm font-bold text-text-primary">Datasheets on Request</h4>
+            <h4 className="text-sm font-bold text-text-primary">{t("dm_on_req_t")}</h4>
             <p className="text-xs text-text-secondary max-w-sm mx-auto">
-              Component datasheets for this custom configuration can be provided directly by our technical engineering team.
+              {t("dm_on_req_d")}
             </p>
           </div>
         ) : (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary flex items-center gap-2">
-                <FiLayers className="text-primary" /> Included Component Specifications ({datasheetList.length})
+                <FiLayers className="text-primary" /> {t("dm_incl_specs", { count: datasheetList.length })}
               </h4>
               <span className="text-[11px] text-text-muted">
-                Includes Inverter, PV Modules & Complete BOS
+                {t("dm_incl_sub")}
               </span>
             </div>
 
@@ -331,13 +333,13 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
                             <span>{item.productName}</span>
                             {isBos && subItems.length > 0 && (
                               <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                                {subItems.length} Verified Components
+                                {t("dm_verified_cnt", { count: subItems.length })}
                               </span>
                             )}
                           </h5>
                           {item.quantity > 0 && (
                             <p className="text-[11px] text-text-secondary">
-                              Standard Kit Quantity: <span className="font-semibold text-text-primary">{item.quantity} {item.unit || "Units"}</span>
+                              {t("dm_std_qty")} <span className="font-semibold text-text-primary">{item.quantity} {item.unit || "Units"}</span>
                             </p>
                           )}
                         </div>
@@ -352,7 +354,7 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 rounded-xl transition-all border border-purple-500/20 cursor-pointer"
                           >
                             <FiPackage size={13} />
-                            <span>{isExpanded ? "Hide Components" : `View ${subItems.length || includedNames.length} Items`}</span>
+                            <span>{isExpanded ? t("dm_hide_comp") : t("dm_view_items", { count: subItems.length || includedNames.length })}</span>
                             {isExpanded ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />}
                           </button>
                         )}
@@ -365,9 +367,9 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
                               onClick={() => window.open(item.datasheetUrl, "_blank")}
                               leftIcon={<FiExternalLink size={13} />}
                               className="rounded-xl text-xs font-bold"
-                              title="Preview PDF in browser tab"
+                              title={t("kpm_ds_view")}
                             >
-                              View
+                              {t("kpm_ds_view")}
                             </Button>
                             <Button
                               variant="primary"
@@ -375,14 +377,14 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
                               onClick={() => handleDownload(item.datasheetUrl, item.productName)}
                               leftIcon={<FiDownload size={13} />}
                               className="rounded-xl text-xs font-bold"
-                              title="Download official PDF"
+                              title={t("kpm_ds_download")}
                             >
-                              Download
+                              {t("kpm_ds_download")}
                             </Button>
                           </>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-text-muted text-[11px] font-medium border border-border">
-                            <FiInfo size={12} /> {isBos ? "Full Specs in Combined PDF" : "On Request"}
+                            <FiInfo size={12} /> {isBos ? t("dm_full_combined") : t("kpm_ds_on_req")}
                           </span>
                         )}
                       </div>
@@ -393,10 +395,10 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
                       <div className="p-4 bg-slate-50/70 dark:bg-slate-900/40 border-t border-border/80 space-y-3">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-bold text-text-primary flex items-center gap-1.5">
-                            <FaTools className="text-purple-500" /> Complete BOS Bill of Materials (Included in this Kit)
+                            <FaTools className="text-purple-500" /> {t("dm_bos_bom")}
                           </span>
                           <span className="text-[11px] text-text-muted">
-                            Total {subItems.length || includedNames.length} Parts Included
+                            {t("dm_total_parts", { count: subItems.length || includedNames.length })}
                           </span>
                         </div>
 
@@ -444,7 +446,7 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
                                         rel="noopener noreferrer"
                                         className="text-[10px] text-blue-600 hover:underline mt-1 inline-flex items-center gap-1 font-semibold"
                                       >
-                                        <FiExternalLink size={10} /> PDF
+                                        <FiExternalLink size={10} /> {t("dm_pdf_lbl")}
                                       </a>
                                     )}
                                   </div>
@@ -477,7 +479,7 @@ export default function DatasheetModal({ isOpen, onClose, kit }) {
         <div className="p-3 bg-primary-soft/40 border border-primary/10 rounded-xl flex items-start gap-2.5 text-xs text-text-secondary">
           <FiAlertCircle className="text-primary shrink-0 mt-0.5" size={15} />
           <p>
-            All listed datasheets are official manufacturer documents. Warranty terms, efficiency tolerances, and peak operating curves are strictly governed by manufacturer standards.
+            {t("dm_footer_note")}
           </p>
         </div>
       </div>

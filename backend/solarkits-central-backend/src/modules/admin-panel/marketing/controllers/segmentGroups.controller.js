@@ -35,7 +35,7 @@ const {
   cleanStateToken,
   buildGeoAndClusterResolver
 } = require('../services/segmentGeo.service');
-const { resolveGroupAssignments } = require('../services/groupCatalog.service');
+const { createGroupAssignmentResolver } = require('../services/groupCatalog.service');
 const {
   normalizeEmail,
   normalizePhone10,
@@ -279,7 +279,7 @@ const computeEpcLeadSources = (convertedEpcLeadMatch) => {
       : [],
     LeadMaster
       ? LeadMaster.find(convertedEpcLeadMatch)
-        .select('lead_source email mobile_number gst_number milestones')
+        .select('lead_source email mobile_number gst_number linked_epc_id milestones')
         .lean()
         .then((rows) => {
           const { isConvertedEpcLead } = require('../services/audience.service');
@@ -1309,8 +1309,8 @@ const getSegmentContacts = async (req, res) => {
 
 /**
  * POST /marketing/segments/:id/upload-csv — Import CSV rows strictly into marketing_segment_contacts.
- * Preserves all columns, checks Option B global DB deduplication per row (never blocking valid rows),
- * and returns skipped row details for popup notification.
+ * Cross-segment duplicates and platform EPCs are allowed; duplicate email/phone inside the SAME segment
+ * (existing or repeated within the uploaded file) are skipped.
  */
 const uploadSegmentCsv = async (req, res) => {
   try {
@@ -1346,147 +1346,27 @@ const uploadSegmentCsv = async (req, res) => {
       segment.field_definitions = normalizeFieldDefinitions(field_definitions);
     }
 
-    const [
-      allEpcs,
-      activeCompanyGsts,
-      allResellers,
-      websiteLeads,
-      bdeEpcLeads,
-      franchiseLeads,
-      bdeFranchiseLeads,
-      existingSegContacts,
-      allSegmentsList,
-      geoResolver
-    ] = await Promise.all([
-      EpcAccount.find({ deleted_at: null })
-        .select('name email whatsapp registered_whatsapp gstin is_gstin_active gst_verification_status')
-        .lean(),
-      EpcCompanyGst.find({ deleted_at: null }).select('company_id gst_number').lean(),
-      Reseller
-        ? Reseller.find({ deleted_at: null }).select('business_name email mobile').lean().catch(() => [])
-        : Promise.resolve([]),
-      WebsiteEpcLead
-        ? WebsiteEpcLead.find({ deleted_at: null }).select('name company_name email phone mobile_number').lean().catch(() => [])
-        : Promise.resolve([]),
-      EPCLead
-        ? EPCLead.find({ deleted_at: null }).select('company_name contact_person email mobile_number').lean().catch(() => [])
-        : Promise.resolve([]),
-      FranchiseLead
-        ? FranchiseLead.find({ deleted_at: null }).select('full_name business_name email mobile_number whatsapp_number').lean().catch(() => [])
-        : Promise.resolve([]),
-      BDELead
-        ? BDELead.find({ deleted_at: null }).select('prospect_name company_name email mobile_number').lean().catch(() => [])
-        : Promise.resolve([]),
+    // Scope duplicate check strictly to the current segment only (allow cross-segment & registered EPCs)
+    const [existingInSegment, geoResolver, resolveGroups] = await Promise.all([
       MarketingSegmentContact.find({
-        is_admin_deleted: { $ne: true },
-        $or: [{ deleted_at: null }, { promotion_status: 'promoted_to_verified_epc' }]
+        segment_id: segment._id,
+        deleted_at: null,
+        is_admin_deleted: { $ne: true }
       })
-        .select('segment_id name email phone_normalized promotion_status')
+        .select('name email phone_normalized')
         .lean(),
-      MarketingSegment.find({ deleted_at: null }).select('_id name').lean(),
-      buildGeoAndClusterResolver()
+      buildGeoAndClusterResolver(),
+      createGroupAssignmentResolver()
     ]);
 
-    const segmentNameById = new Map(allSegmentsList.map((s) => [String(s._id), s.name]));
-
-    // Global lookup maps (Priority: Verified EPC > Registered EPC > Franchisee > CRM Leads > Segment Leads)
-    const dbEmailMap = new Map();
-    const dbPhoneMap = new Map();
-
-    const registerDbIdentity = (emailVal, phoneVals, info) => {
-      const e = normalizeEmail(emailVal);
-      if (e && !dbEmailMap.has(e)) dbEmailMap.set(e, info);
-      const list = Array.isArray(phoneVals) ? phoneVals : [phoneVals];
-      for (const pv of list) {
-        const p = normalizePhone10(pv);
-        if (p && !dbPhoneMap.has(p)) dbPhoneMap.set(p, info);
-      }
-    };
-
-    for (const acc of allEpcs) {
-      const isVerified =
-        acc.is_gstin_active === true ||
-        ['verified_automatic', 'verified_admin'].includes(acc.gst_verification_status);
-      registerDbIdentity(acc.email, [acc.whatsapp, acc.registered_whatsapp], {
-        code: isVerified ? 'verified_epc' : 'registered_epc',
-        source: isVerified ? 'Verified EPC Account' : 'Registered EPC Account',
-        existingName: acc.name || '',
-        isVerifiedEpc: isVerified
-      });
+    const segEmailMap = new Map();
+    const segPhoneMap = new Map();
+    for (const ex of existingInSegment) {
+      const e = normalizeEmail(ex.email);
+      const p = normalizePhone10(ex.phone_normalized);
+      if (e && !segEmailMap.has(e)) segEmailMap.set(e, ex.name || '');
+      if (p && !segPhoneMap.has(p)) segPhoneMap.set(p, ex.name || '');
     }
-
-    if (activeCompanyGsts.length > 0) {
-      const companyIds = [...new Set(activeCompanyGsts.map((g) => g.company_id).filter(Boolean))];
-      const companies = await EpcCompany.find({ _id: { $in: companyIds }, deleted_at: null })
-        .select('email name')
-        .lean();
-      for (const comp of companies) {
-        registerDbIdentity(comp.email, [], {
-          code: 'verified_epc',
-          source: 'Verified EPC Company',
-          existingName: comp.name || '',
-          isVerifiedEpc: true
-        });
-      }
-    }
-
-    for (const r of allResellers) {
-      registerDbIdentity(r.email, [r.mobile], {
-        code: 'franchisee',
-        source: 'Registered Franchisee',
-        existingName: r.business_name || '',
-        isVerifiedEpc: false
-      });
-    }
-
-    for (const wl of websiteLeads) {
-      registerDbIdentity(wl.email, [wl.phone, wl.mobile_number], {
-        code: 'crm_lead',
-        source: 'Website EPC Lead',
-        existingName: wl.company_name || wl.name || '',
-        isVerifiedEpc: false
-      });
-    }
-
-    for (const bl of bdeEpcLeads) {
-      registerDbIdentity(bl.email, [bl.mobile_number], {
-        code: 'crm_lead',
-        source: 'BDE EPC Lead',
-        existingName: bl.company_name || bl.contact_person || '',
-        isVerifiedEpc: false
-      });
-    }
-
-    for (const fl of franchiseLeads) {
-      registerDbIdentity(fl.email, [fl.mobile_number, fl.whatsapp_number], {
-        code: 'crm_lead',
-        source: 'Franchisee Application Lead',
-        existingName: fl.business_name || fl.full_name || '',
-        isVerifiedEpc: false
-      });
-    }
-
-    for (const bfl of bdeFranchiseLeads) {
-      registerDbIdentity(bfl.email, [bfl.mobile_number], {
-        code: 'crm_lead',
-        source: 'BDE Franchisee Lead',
-        existingName: bfl.company_name || bfl.prospect_name || '',
-        isVerifiedEpc: false
-      });
-    }
-
-    const currentSegIdStr = String(segment._id);
-    for (const ex of existingSegContacts) {
-      const sameSeg = String(ex.segment_id) === currentSegIdStr;
-      const segLabel = segmentNameById.get(String(ex.segment_id)) || 'Another Segment Group';
-      registerDbIdentity(ex.email, [ex.phone_normalized], {
-        code: sameSeg ? 'existing_segment' : 'other_segment',
-        source: sameSeg ? `Already in this Segment (${segment.name})` : `Segment Group: ${segLabel}`,
-        existingName: ex.name || '',
-        isVerifiedEpc: ex.promotion_status === 'promoted_to_verified_epc'
-      });
-    }
-
     const inFileEmails = new Set();
     const inFilePhones = new Set();
 
@@ -1494,10 +1374,6 @@ const uploadSegmentCsv = async (req, res) => {
     const docsToInsert = [];
     const skippedDetails = [];
 
-    let skippedVerifiedEpcs = 0;
-    let skippedRegisteredEpcs = 0;
-    let skippedFranchisees = 0;
-    let skippedCrmLeads = 0;
     let skippedExistingSegmentLeads = 0;
     let skippedDuplicateInFile = 0;
     let skippedInvalid = 0;
@@ -1619,51 +1495,29 @@ const uploadSegmentCsv = async (req, res) => {
         continue;
       }
 
-      // Check strict global DB duplication first
-      let dbMatch = (email && dbEmailMap.get(email)) || null;
-      if (!dbMatch) {
-        for (const p10 of normalizedPhones) {
-          if (dbPhoneMap.has(p10)) {
-            dbMatch = dbPhoneMap.get(p10);
-            break;
-          }
-        }
-      }
-
-      if (dbMatch) {
-        if (dbMatch.code === 'verified_epc') {
-          skippedVerifiedEpcs++;
-          await promoteMatchingSegmentLeads({ email, phone: phone10 });
-        } else if (dbMatch.code === 'registered_epc') {
-          skippedRegisteredEpcs++;
-        } else if (dbMatch.code === 'franchisee') {
-          skippedFranchisees++;
-        } else if (dbMatch.code === 'crm_lead') {
-          skippedCrmLeads++;
-        } else {
-          skippedExistingSegmentLeads++;
-        }
-
+      // Enforce same-segment uniqueness only (allow duplicates across different segments & platform EPCs)
+      const existingSegName = (email && segEmailMap.get(email)) ||
+        normalizedPhones.map((p10) => segPhoneMap.get(p10)).find((n) => n !== undefined);
+      if (existingSegName !== undefined) {
+        skippedExistingSegmentLeads++;
         if (skippedDetails.length < 300) {
           skippedDetails.push({
             row_number: rowIdx + 1,
-            name: name || dbMatch.existingName || email || phone10,
+            name: name || existingSegName || email || phone10,
             email: email || '',
             phone: phone10 || rawPhoneDisplay,
-            reason_code: dbMatch.code,
-            reason: `Already registered in ${dbMatch.source}`,
-            reason_label: `Already registered in ${dbMatch.source}`,
-            existing_source: dbMatch.source
+            reason_code: 'existing_segment',
+            reason: `Duplicate email/phone already exists in this segment (${segment.name})`,
+            reason_label: `Already in this segment (${segment.name})`,
+            existing_source: segment.name
           });
         }
         continue;
       }
 
-      // Check within-file duplication
       const dupInFile =
         (email && inFileEmails.has(email)) ||
         normalizedPhones.some((p10) => inFilePhones.has(p10));
-
       if (dupInFile) {
         skippedDuplicateInFile++;
         if (skippedDetails.length < 300) {
@@ -1673,8 +1527,8 @@ const uploadSegmentCsv = async (req, res) => {
             email: email || '',
             phone: phone10 || rawPhoneDisplay,
             reason_code: 'duplicate_in_file',
-            reason: 'Duplicate phone/email inside the same CSV file',
-            reason_label: 'Duplicate phone/email inside the same CSV file',
+            reason: 'Duplicate email/phone inside the same CSV file for this segment',
+            reason_label: 'Duplicate email/phone in same file',
             existing_source: 'Duplicate in CSV'
           });
         }
@@ -1698,7 +1552,7 @@ const uploadSegmentCsv = async (req, res) => {
       if (finalClusterName) clusterSummary[finalClusterName] = (clusterSummary[finalClusterName] || 0) + 1;
 
       const rowGroupText = String(dynamicFields.group || dynamicFields.group_name || dynamicFields.kit_group || rawRow.group || '').trim();
-      const groupMeta = await resolveGroupAssignments({
+      const groupMeta = await resolveGroups({
         defaultGroupIds: default_group_ids,
         defaultGroupNames: default_group_names,
         rowGroupText
@@ -1738,21 +1592,16 @@ const uploadSegmentCsv = async (req, res) => {
     const refreshedSegment = await MarketingSegment.findById(segment._id).lean();
     notifyAudienceWrite();
 
-    const duplicatesSkipped =
-      skippedRegisteredEpcs +
-      skippedFranchisees +
-      skippedCrmLeads +
-      skippedExistingSegmentLeads +
-      skippedDuplicateInFile;
+    const duplicatesSkipped = skippedExistingSegmentLeads + skippedDuplicateInFile;
 
     res.status(201).json({
       success: true,
       total_rows: rows.length,
       imported: docsToInsert.length,
-      skipped_verified_epcs: skippedVerifiedEpcs,
-      skipped_registered_epcs: skippedRegisteredEpcs,
-      skipped_franchisees: skippedFranchisees,
-      skipped_crm_leads: skippedCrmLeads,
+      skipped_verified_epcs: 0,
+      skipped_registered_epcs: 0,
+      skipped_franchisees: 0,
+      skipped_crm_leads: 0,
       skipped_existing_segment_leads: skippedExistingSegmentLeads,
       skipped_duplicate_in_file: skippedDuplicateInFile,
       duplicates_skipped: duplicatesSkipped,

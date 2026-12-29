@@ -98,30 +98,7 @@ app.use((req, res, next) => {
 // req.body, req.params and req.query before reaching any controller.
 app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 
-// Event-driven smart auto-refresh: bump in-memory version counters on successful mutations (zero DB overhead)
-const syncVersionUtil = require('./utils/syncVersion.util');
-app.use((req, res, next) => {
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-    res.on('finish', () => {
-      if (res.statusCode >= 200 && res.statusCode < 400) {
-        const u = (req.originalUrl || '').toLowerCase();
-        if (u.includes('variant')) syncVersionUtil.bump('variants');
-        if (u.includes('bos')) syncVersionUtil.bump('bos');
-        if (u.includes('combo-kit') || u.includes('solar-kit') || u.includes('kit-cluster-auth')) syncVersionUtil.bump(['kits', 'cluster_pricing']);
-        if (u.includes('margin') || u.includes('pricing') || u.includes('moq') || u.includes('loose') || u.includes('bulk') || u.includes('po-settings') || u.includes('delivery-cost') || u.includes('pincode') || u.includes('reseller-plan') || u.includes('commission')) syncVersionUtil.bump(['kits', 'variants', 'bos', 'cluster_pricing']);
-        if (u.includes('inventory') || u.includes('stock') || u.includes('inward') || u.includes('warehouse-kit') || u.includes('trial-kit')) syncVersionUtil.bump(['kits', 'variants', 'bos', 'cluster_pricing', 'warehouses']);
-        if (u.includes('franchisee') || u.includes('cluster')) syncVersionUtil.bump(['clusters', 'cluster_pricing']);
-        if (u.includes('warehouse')) syncVersionUtil.bump(['warehouses', 'cluster_pricing']);
-        if (u.includes('offer') || u.includes('coupon')) syncVersionUtil.bump('coupons');
-        if (u.includes('order') || u.includes('checkout') || u.includes('quote') || u.includes('allocation')) syncVersionUtil.bump('orders');
-        if (u.includes('epc')) syncVersionUtil.bump('epcs');
-        if (u.includes('marketing') || u.includes('campaign')) syncVersionUtil.bump('campaigns');
-        if (u.includes('feature-flags')) syncVersionUtil.bump('feature_flags');
-      }
-    });
-  }
-  next();
-});
+// Event-driven smart auto-refresh: unified global SSE broadcaster (see single middleware below)
 
 // Static uploads folder
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
@@ -164,56 +141,207 @@ app.use((req, res, next) => {
   const url = String(req.originalUrl || req.url || '').toLowerCase();
   if (
     url.includes('/telemetry') ||
-    url.includes('/track') ||
+    url.includes('/analytics/track') ||
+    url.includes('/track-activity') ||
+    url.includes('/track/unsubscribe') ||
+    url.includes('/tracking-links') ||
     url.includes('/login') ||
     url.includes('/refresh') ||
-    url.includes('/logout')
+    url.includes('/logout') ||
+    url.includes('/offers/validate') ||
+    url.includes('/checkout/validate') ||
+    url.includes('/validate-eligibility') ||
+    url.includes('/validate-quantity') ||
+    url.includes('/validate-benchmark') ||
+    url.includes('/validate-coupon') ||
+    url.includes('/check-conflict') ||
+    url.includes('/calculate') ||
+    url.includes('/preview')
   ) {
     return next();
   }
   res.on('finish', () => {
     if (res.statusCode < 200 || res.statusCode >= 300) return;
     const scopes = new Set();
-    if (url.includes('/epc') || url.includes('/profile') || url.includes('/gst') || url.includes('/kyc')) {
+    const isMarketingRoute =
+      url.includes('/marketing/') ||
+      url.includes('/whatsapp') ||
+      url.includes('/senders') ||
+      url.includes('/purposes') ||
+      url.includes('/platform-config') ||
+      url.includes('/notifications-config');
+
+    if (url.includes('/epc') || url.includes('/profile') || url.includes('/gst') || url.includes('/kyc') || url.includes('/signup') || url.includes('/role')) {
       scopes.add('epcs');
       scopes.add('kyc');
+      scopes.add('accounts');
     }
-    if (url.includes('/order') || url.includes('/po-') || url.includes('/checkout') || url.includes('/cart') || url.includes('/dispatch')) {
+    if (
+      url.includes('/order') ||
+      url.includes('/po-') ||
+      url.includes('/po/') ||
+      url.includes('/checkout') ||
+      url.includes('/cart') ||
+      url.includes('/dispatch') ||
+      url.includes('/allocation') ||
+      url.includes('/allocate') ||
+      url.includes('/approval') ||
+      url.includes('/milestone') ||
+      url.includes('/payment-config')
+    ) {
       scopes.add('orders');
+      scopes.add('feature_flags');
     }
-    if (url.includes('/quote') || url.includes('/estimat')) {
+    if (
+      url.includes('/po-') ||
+      url.includes('/po/') ||
+      url.includes('/pay-token') ||
+      url.includes('/verify-epc-receipt') ||
+      url.includes('/contract-otp') ||
+      url.includes('/epc-po-payments') ||
+      url.includes('/approval')
+    ) {
+      scopes.add('orders');
+      scopes.add('quotes');
+      scopes.add('accounts');
+      scopes.add('notifications');
+    }
+    if (url.includes('/cart-lead') || url.includes('/cart/lead-event')) {
+      scopes.add('cart_leads');
+      scopes.add('leads');
+    }
+    if (url.includes('/quote') || url.includes('/po-quote') || url.includes('/estimat')) {
       scopes.add('quotes');
       scopes.add('orders');
+      scopes.add('notifications');
+      if (url.includes('/transactions/') || url.includes('/verify')) {
+        scopes.add('accounts');
+      }
     }
-    if (url.includes('/lead') || url.includes('/bde') || url.includes('/reseller')) {
+    if (url.includes('/lead') || url.includes('/bde') || url.includes('/reseller') || url.includes('/franchisee')) {
       scopes.add('leads');
       scopes.add('epcs');
+      scopes.add('clusters');
     }
-    if (url.includes('/warehouse') || url.includes('/inventory') || url.includes('/delivery') || url.includes('/boskit')) {
+    if (url.includes('/funnel/')) {
+      scopes.add('leads');
+      scopes.add('orders');
+      scopes.add('quotes');
+      scopes.add('notifications');
+    }
+    if (
+      url.includes('/warehouse') ||
+      url.includes('/inventory') ||
+      url.includes('/stock') ||
+      url.includes('/inward') ||
+      url.includes('/delivery') ||
+      url.includes('/tracking/') ||
+      url.includes('/stops/') ||
+      url.includes('/pincode') ||
+      url.includes('/geo') ||
+      url.includes('/setup-location') ||
+      url.includes('/route') ||
+      url.includes('/fleet') ||
+      url.includes('/3pl') ||
+      url.includes('/boskit')
+    ) {
       scopes.add('warehouses');
+      scopes.add('kits');
+      scopes.add('cluster_pricing');
       scopes.add('orders');
     }
-    if (url.includes('/account') || url.includes('/payment') || url.includes('/invoice') || url.includes('/ledger') || url.includes('/margin')) {
+    if (url.includes('/account') || url.includes('/payment') || url.includes('/invoice') || url.includes('/ledger')) {
       scopes.add('accounts');
       scopes.add('orders');
     }
-    if (url.includes('/offer') || url.includes('/coupon')) scopes.add('coupons');
-    if (url.includes('/campaign') || url.includes('/automation') || url.includes('/segment') || url.includes('/email')) scopes.add('campaigns');
-    if (url.includes('/kit') || url.includes('/combo')) {
+    if (url.includes('/followup') || url.includes('/record-payment') || url.includes('/franchise-plans') || url.includes('/franchise-commissions')) {
+      scopes.add('accounts');
+      scopes.add('notifications');
+      if (url.includes('/franchise-')) scopes.add('epcs');
+    }
+    if (
+      url.includes('/margin') ||
+      url.includes('/pric') ||
+      url.includes('/moq') ||
+      url.includes('/loose') ||
+      url.includes('/bulk') ||
+      url.includes('/commission') ||
+      url.includes('/reseller-plan')
+    ) {
       scopes.add('kits');
       scopes.add('variants');
+      scopes.add('bos');
+      scopes.add('cluster_pricing');
     }
+    if (url.includes('/offer') || url.includes('/coupon')) scopes.add('coupons');
+    if (isMarketingRoute || url.includes('/campaign') || url.includes('/automation') || url.includes('/segment') || url.includes('/email')) {
+      scopes.add('campaigns');
+      if (url.includes('/webhook')) {
+        scopes.add('leads');
+        scopes.add('notifications');
+      }
+    }
+    if (url.includes('/trial-kit')) {
+      scopes.add('kits');
+      scopes.add('variants');
+      scopes.add('cluster_pricing');
+      scopes.add('orders');
+      scopes.add('accounts');
+      scopes.add('warehouses');
+      scopes.add('quotes');
+      scopes.add('leads');
+      scopes.add('notifications');
+    }
+    if (
+      url.includes('/kit') ||
+      url.includes('/combo') ||
+      url.includes('/combokit') ||
+      url.includes('/best-seller') ||
+      url.includes('/govt-tender') ||
+      url.includes('/datasheet') ||
+      url.includes('/product') ||
+      (url.includes('/template') && !isMarketingRoute) ||
+      url.includes('/brand') ||
+      url.includes('/unit') ||
+      url.includes('/industry')
+    ) {
+      scopes.add('kits');
+      scopes.add('variants');
+      scopes.add('cluster_pricing');
+    }
+    if (url.includes('/variant')) scopes.add('variants');
     if (url.includes('/bos')) scopes.add('bos');
     if (url.includes('/cluster')) {
       scopes.add('clusters');
       scopes.add('cluster_pricing');
     }
-    if (url.includes('/feature-flag') || url.includes('/flag')) scopes.add('feature_flags');
-    if (url.includes('/notification')) scopes.add('notifications');
+    if (url.includes('/feature-flag') || url.includes('/flag') || url.includes('/setting') || url.includes('/config')) {
+      scopes.add('feature_flags');
+      if (!isMarketingRoute) {
+        scopes.add('kits');
+        scopes.add('orders');
+      }
+    }
+    if (url.includes('/notification') || url.includes('/knowledge')) {
+      scopes.add('notifications');
+      scopes.add('feature_flags');
+    }
     if (url.includes('/archive') || url.includes('/manage-users')) {
       scopes.add('epcs');
       scopes.add('leads');
       scopes.add('accounts');
+    }
+    if (url.includes('/supplier-api/')) {
+      scopes.add('suppliers');
+      scopes.add('orders');
+      scopes.add('warehouses');
+      scopes.add('feature_flags');
+    }
+    // Catch-all for any other Admin Panel / Solar Shop mutation so no new route is ever missed
+    if (scopes.size === 0 && (url.includes('/admin-api/') || url.includes('/api/admin/') || url.includes('/solarshop/'))) {
+      scopes.add('kits');
+      scopes.add('orders');
+      scopes.add('feature_flags');
     }
     if (scopes.size > 0) {
       bumpSyncScope([...scopes]);
@@ -421,12 +549,27 @@ adminRouter.use('/email-management', emailManagementRouter);
 app.use('/api/admin/email-management', emailManagementRouter);
 app.use('/api/email-management', emailManagementRouter);
 
-// ─── SOLARKITS: SEO Management Panel ───
+// ─── SOLARKITS: SEO Management Panel & SSR Blogs ───
 const seoRouter = require('./modules/admin-panel/seo/routes/seo.route');
+const blogPublicRouter = require('./modules/admin-panel/seo/routes/blog.public.route');
+const blogController = require('./modules/admin-panel/seo/controllers/seo.blog.controller');
 adminRouter.use('/seo', seoRouter);
 app.use('/api/admin/seo', seoRouter);
 app.use('/seo-api', seoRouter);
 app.use('/api/seo', seoRouter);
+app.use('/api/public/blogs', blogPublicRouter);
+app.use('/api/india/v1/blogs', blogPublicRouter);
+app.use('/api/blogs', blogPublicRouter);
+app.get('/blog-sitemap.xml', blogController.serveBlogSitemapXml);
+app.use('/blog/assets', express.static(path.join(__dirname, 'modules/admin-panel/seo/assets'), { maxAge: '7d' }));
+app.get('/blog', blogController.serveBlogIndexHtml);
+app.get('/blog/:slug', blogController.serveBlogDetailHtml);
+try {
+  const { initSeoSyncScheduler } = require('./modules/admin-panel/seo/services/seoSyncScheduler.service');
+  initSeoSyncScheduler();
+} catch (seoSchedErr) {
+  console.warn('⚠️ SEO sync scheduler notice:', seoSchedErr.message);
+}
 
 // ─── SOLARKITS: HR Settings (Temporary In-Charge) ───
 adminRouter.use('/hr-settings', require('./modules/admin-panel/routes/hr_settings.route'));
@@ -501,6 +644,27 @@ supplierRouter.use('/auth', require('./modules/supplier-panel/routes/auth.route'
 supplierRouter.use('/supplier', require('./modules/supplier-panel/routes/supplier.route'));
 supplierRouter.use('/plans', require('./modules/supplier-panel/routes/plans.route'));
 supplierRouter.use('/admin', require('./modules/supplier-panel/routes/admin.route'));
+supplierRouter.use('/admin/mgmt', require('./modules/supplier-panel/routes/supplier_mgmt.route'));
+supplierRouter.use('/admin/mgmt', require('./modules/supplier-panel/routes/plan_a_ext.route'));
+// Public QR Scan lookup & front-end service ticket submission (Plan A — Section 9C)
+const rateLimit = require('express-rate-limit');
+const qrLookupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many QR lookup requests. Please try again in a few minutes.' }
+});
+const qrTicketLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many service ticket submissions from this network. Please try again later.' }
+});
+const planAExtCtrl = require('./modules/supplier-panel/controller/plan_a_ext.handler');
+supplierRouter.get('/public/qr/:qrCode', qrLookupLimiter, planAExtCtrl.publicLookupQr);
+supplierRouter.post('/public/qr/:qrCode/ticket', qrTicketLimiter, planAExtCtrl.publicRaiseQrTicket);
 app.use('/supplier-api', supplierRouter);
 
 
@@ -521,6 +685,25 @@ try {
   initOfferNotificationScheduler();
 } catch (offerSchedErr) {
   console.warn('⚠️ Offer notification scheduler notice:', offerSchedErr.message);
+}
+
+// Automated Supplier / OEM TAT Check Cron (every 2 hours, dynamically gated by Overall Settings)
+try {
+  const cron = require('node-cron');
+  const { runTatChecks } = require('./modules/supplier-panel/services/tatAlertRunner.service');
+  const SupplierOverallSettings = require('./modules/supplier-panel/models/management/supplier_overall_settings.schema');
+  cron.schedule('0 */2 * * *', async () => {
+    try {
+      const cfg = await SupplierOverallSettings.findOne({ config_key: 'GLOBAL' }).lean();
+      if (cfg && cfg.tat_cron_enabled === false) return;
+      const result = await runTatChecks();
+      console.log(`[TAT Cron] checked_pos=${result.checked_pos} checked_tickets=${result.checked_tickets} alerts=${result.alerts_emitted}`);
+    } catch (e) {
+      console.warn('[TAT Cron] notice:', e?.message || e);
+    }
+  });
+} catch (tatCronErr) {
+  console.warn('⚠️ Supplier TAT cron notice:', tatCronErr.message);
 }
 
 // Global Error Handler (catches JSON parse errors, CORS, and unhandled exceptions)
@@ -553,7 +736,7 @@ const gracefulShutdown = (signal, exitCode = 0) => {
       server.close(async () => {
         try {
           await mongoose.disconnect();
-        } catch (_) {}
+        } catch (_) { }
         process.exit(exitCode);
       });
     } else {
@@ -579,8 +762,11 @@ const server = app.listen(port, '0.0.0.0', () => {
   console.log(`[Queue]     Marketing email queue ready (${queueTarget})`);
   console.log('[Scheduler] Active: marketing campaigns, inventory reservations, warehouse auto-submit');
 
-  // Sequential non-blocking cache warm-up (avoids cold contention & heap spikes)
-  const warmTimer = setTimeout(async () => {
+  // Sequential non-blocking cache warm-up (wait until MongoDB is connected to avoid 30s buffering timeouts)
+  let warmupStarted = false;
+  const runWarmup = async () => {
+    if (warmupStarted) return;
+    warmupStarted = true;
     const t0 = Date.now();
     try {
       const { warmAudienceSnapshots } = require('./modules/admin-panel/marketing/services/audience.service');
@@ -592,8 +778,18 @@ const server = app.listen(port, '0.0.0.0', () => {
     } catch (err) {
       console.warn('[MarketingWarmup] Error:', err?.message || err);
     }
-  }, 3000);
-  if (typeof warmTimer.unref === 'function') warmTimer.unref();
+  };
+
+  if (mongoose.connection.readyState === 1) {
+    const warmTimer = setTimeout(runWarmup, 1000);
+    if (typeof warmTimer.unref === 'function') warmTimer.unref();
+  } else {
+    console.log('[MarketingWarmup] Waiting for MongoDB connection before warming caches...');
+    mongoose.connection.once('connected', () => {
+      const warmTimer = setTimeout(runWarmup, 500);
+      if (typeof warmTimer.unref === 'function') warmTimer.unref();
+    });
+  }
 });
 
 server.on('error', (err) => {

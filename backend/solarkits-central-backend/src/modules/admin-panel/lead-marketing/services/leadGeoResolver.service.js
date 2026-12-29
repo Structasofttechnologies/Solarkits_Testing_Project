@@ -4,6 +4,12 @@ const { FranchiseeCluster, BDEProfile } = require('../../models/india_solarshop_
 const { LeadMaster } = require('../models');
 
 const {
+  cleanStateToken: segCleanStateToken,
+  cleanGeoToken: segCleanGeoToken,
+  extractGeoCandidateTokens
+} = require('../../marketing/services/segmentGeo.service');
+
+const {
   normalizeEmailInput,
   validateLeadEmail,
   isValidLeadEmail,
@@ -209,7 +215,7 @@ const buildMasterLookups = async () => {
   const stateById = new Map();
   for (const s of states) {
     stateById.set(String(s._id), s);
-    const tok = cleanStateToken(s.name);
+    const tok = segCleanStateToken(s.name) || cleanStateToken(s.name);
     // Prefer canonical name without 'the ' prefix if both exist
     if (!stateByToken.has(tok) || !/^the\s+/i.test(String(s.name || ''))) {
       stateByToken.set(tok, s);
@@ -219,12 +225,15 @@ const buildMasterLookups = async () => {
   const districtByStateAndToken = new Map();
   const districtByToken = new Map();
   for (const d of districts) {
-    const dt = cleanToken(d.name);
+    const dt = segCleanGeoToken(d.name) || cleanToken(d.name);
+    const rawDt = cleanToken(d.name);
     const parentStateId = d.level_1 || d.state_id;
     if (parentStateId) {
-      districtByStateAndToken.set(`${String(parentStateId)}_${dt}`, d);
+      if (dt) districtByStateAndToken.set(`${String(parentStateId)}_${dt}`, d);
+      if (rawDt && rawDt !== dt) districtByStateAndToken.set(`${String(parentStateId)}_${rawDt}`, d);
     }
-    if (!districtByToken.has(dt)) districtByToken.set(dt, d);
+    if (dt && !districtByToken.has(dt)) districtByToken.set(dt, d);
+    if (rawDt && !districtByToken.has(rawDt)) districtByToken.set(rawDt, d);
   }
 
   const clusterByToken = new Map();
@@ -232,11 +241,24 @@ const buildMasterLookups = async () => {
   const clusterByDistrictToken = new Map();
   for (const cl of clusters) {
     clusterById.set(String(cl._id), cl);
-    clusterByToken.set(cleanToken(cl.cluster_name), cl);
+    if (cl.cluster_name) {
+      clusterByToken.set(cleanToken(cl.cluster_name), cl);
+      const cnameTok = segCleanGeoToken(cl.cluster_name);
+      if (cnameTok) clusterByToken.set(cnameTok, cl);
+    }
     if (cl.cluster_code) clusterByToken.set(cleanToken(cl.cluster_code), cl);
+    const stTok = segCleanStateToken(cl.state_name) || cleanStateToken(cl.state_name);
     for (const dn of cl.district_names || []) {
-      const key = `${cleanStateToken(cl.state_name)}_${cleanToken(dn)}`;
-      if (!clusterByDistrictToken.has(key)) clusterByDistrictToken.set(key, cl);
+      const dt = segCleanGeoToken(dn) || cleanToken(dn);
+      const rawDt = cleanToken(dn);
+      if (dt) {
+        const key = `${stTok}_${dt}`;
+        if (!clusterByDistrictToken.has(key)) clusterByDistrictToken.set(key, cl);
+      }
+      if (rawDt && rawDt !== dt) {
+        const key = `${stTok}_${rawDt}`;
+        if (!clusterByDistrictToken.has(key)) clusterByDistrictToken.set(key, cl);
+      }
     }
   }
 
@@ -254,10 +276,10 @@ const buildMasterLookups = async () => {
       countryDoc = countryByToken.get('india') || countries[0] || null;
     }
 
-    let stateDoc = state ? stateByToken.get(cleanStateToken(state)) || null : null;
+    let stateDoc = state ? (stateByToken.get(segCleanStateToken(state)) || stateByToken.get(cleanStateToken(state)) || null) : null;
     let inferredDistrictFromState = null;
     if (!stateDoc && state) {
-      const distMatch = districtByToken.get(cleanToken(state)) || null;
+      const distMatch = districtByToken.get(segCleanGeoToken(state)) || districtByToken.get(cleanToken(state)) || null;
       const parentStateId = distMatch?.level_1 || distMatch?.state_id;
       if (distMatch && parentStateId) {
         stateDoc = stateById.get(String(parentStateId)) || null;
@@ -267,18 +289,21 @@ const buildMasterLookups = async () => {
 
     let districtDoc = inferredDistrictFromState;
     if (district) {
-      const dt = cleanToken(district);
-      districtDoc =
-        (stateDoc && districtByStateAndToken.get(`${String(stateDoc._id)}_${dt}`)) ||
-        districtByToken.get(dt) ||
-        null;
+      const candidates = [...extractGeoCandidateTokens(district), cleanToken(district)].filter(Boolean);
+      for (const dt of candidates) {
+        districtDoc =
+          (stateDoc && districtByStateAndToken.get(`${String(stateDoc._id)}_${dt}`)) ||
+          districtByToken.get(dt) ||
+          null;
+        if (districtDoc) break;
+      }
     }
     if (!stateDoc && districtDoc) {
       const parentStateId = districtDoc.level_1 || districtDoc.state_id;
       if (parentStateId) stateDoc = stateById.get(String(parentStateId)) || null;
     }
 
-    // Never fall back to raw unvalidated garbage strings as state_name
+    // Always prefer canonical DB GeoLevel2 district name (e.g. Broach -> Bharuch, Dohad -> Dahod, Baroda -> Vadodara)
     const resolvedStateName = stateDoc?.name || '';
     const resolvedDistrictName = districtDoc?.name || String(district || '').trim();
 
@@ -288,12 +313,23 @@ const buildMasterLookups = async () => {
         clusterDoc = clusterById.get(String(cluster)) || null;
       }
       if (!clusterDoc) {
-        clusterDoc = clusterByToken.get(cleanToken(cluster)) || null;
+        clusterDoc =
+          clusterByToken.get(cleanToken(cluster)) ||
+          clusterByToken.get(segCleanGeoToken(cluster)) ||
+          null;
       }
     }
     if (!clusterDoc && resolvedStateName && resolvedDistrictName) {
-      clusterDoc =
-        clusterByDistrictToken.get(`${cleanStateToken(resolvedStateName)}_${cleanToken(resolvedDistrictName)}`) || null;
+      const stKey = segCleanStateToken(resolvedStateName) || cleanStateToken(resolvedStateName);
+      const distCandidates = [
+        segCleanGeoToken(resolvedDistrictName),
+        ...extractGeoCandidateTokens(district || ''),
+        cleanToken(resolvedDistrictName)
+      ].filter(Boolean);
+      for (const dt of distCandidates) {
+        clusterDoc = clusterByDistrictToken.get(`${stKey}_${dt}`) || null;
+        if (clusterDoc) break;
+      }
     }
 
     let bdeDoc = null;

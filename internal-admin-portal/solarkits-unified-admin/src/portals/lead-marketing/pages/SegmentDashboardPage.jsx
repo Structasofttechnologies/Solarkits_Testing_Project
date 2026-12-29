@@ -59,6 +59,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
     assigned_bde_id: 'ALL',
     country_name: 'ALL',
     state_name: 'ALL',
+    cluster_name: 'ALL',
     date_preset: 'all'
   });
 
@@ -77,7 +78,8 @@ export default function SegmentDashboardPage({ segmentKey }) {
     open: false,
     title: '',
     scope: null,
-    rows: []
+    rows: [],
+    campaigns: []
   });
 
   useEffect(() => {
@@ -89,6 +91,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
       assigned_bde_id: 'ALL',
       country_name: 'ALL',
       state_name: 'ALL',
+      cluster_name: 'ALL',
       date_preset: 'all'
     });
     setDrillLevel('secondary_segments');
@@ -111,12 +114,13 @@ export default function SegmentDashboardPage({ segmentKey }) {
   }, []);
 
   const loadSegmentData = useCallback(
-    async (sync = false) => {
+    async (sync = false, refresh = false) => {
       setLoading(true);
       setError(null);
       try {
-        const qs = new URLSearchParams();
+        const qs = new URLSearchParams({ scope: 'lead_marketing' });
         if (sync) qs.append('sync', 'true');
+        if (refresh) qs.append('refresh', 'true');
         Object.entries(filters).forEach(([k, v]) => {
           if (v && v !== 'ALL') qs.append(k, v);
         });
@@ -156,8 +160,50 @@ export default function SegmentDashboardPage({ segmentKey }) {
   // Scoped leads for current drill breadcrumb
   const scopedLeads = useMemo(() => filterLeadsByScope(drillScope), [filterLeadsByScope, drillScope]);
 
-  // Level 1: Secondary Segments
+  // Available clusters for filter dropdown (live masters + distinct lead clusters)
+  const clusterFilterOptions = useMemo(() => {
+    const map = new Map();
+    (data.cluster_masters || []).forEach((c) => {
+      const name = String(c?.cluster_name || '').trim();
+      if (name && !map.has(norm(name))) {
+        map.set(norm(name), { name, state_name: c.state_name || '' });
+      }
+    });
+    allLeads.forEach((l) => {
+      const name = String(l?.cluster_name || '').trim();
+      if (name && !map.has(norm(name))) {
+        map.set(norm(name), { name, state_name: l.state_name || '' });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [data.cluster_masters, allLeads]);
+
+  const collectCampaignsFromLeads = useCallback((rows) => {
+    const cMap = new Map();
+    (rows || []).forEach((l) => {
+      (Array.isArray(l.campaigns) ? l.campaigns : []).forEach((c) => {
+        const key = c?.campaign_key || `${c?.source || 'c'}:${c?._id || c?.campaign_code || c?.campaign_name}`;
+        if (!key) return;
+        if (!cMap.has(key)) {
+          cMap.set(key, { ...c, campaign_key: key, matched_leads_count: 1 });
+        } else {
+          cMap.get(key).matched_leads_count += 1;
+        }
+      });
+    });
+    return Array.from(cMap.values()).sort(
+      (a, b) => new Date(b.last_run_at || 0) - new Date(a.last_run_at || 0)
+    );
+  }, []);
+
+  // Level 1: Secondary Segments (merged with accurate backend campaign counts across LeadCampaign & MarketingCampaign)
   const secondarySegmentRows = useMemo(() => {
+    const backendSegMap = new Map();
+    (Array.isArray(data.secondary_segments) ? data.secondary_segments : []).forEach((bs) => {
+      const k = norm(bs?.name);
+      if (k) backendSegMap.set(k, bs);
+    });
+
     const map = new Map();
     allLeads.forEach((l) => {
       const gNames = Array.isArray(l.group_names) ? l.group_names : [];
@@ -167,12 +213,19 @@ export default function SegmentDashboardPage({ segmentKey }) {
         if (!clean) return;
         const key = norm(clean);
         if (!map.has(key)) {
+          const bs = backendSegMap.get(key);
           map.set(key, {
             name: clean,
-            group_id: gIds[idx] ? String(gIds[idx]) : clean,
+            group_id: gIds[idx] ? String(gIds[idx]) : (bs?.group_id || clean),
             count: 0,
             with_campaign: 0,
             converted: 0,
+            states: new Set(),
+            clusters: new Set(),
+            campaignKeys: new Set(),
+            backendCampaigns: Array.isArray(bs?.campaigns) ? bs.campaigns : [],
+            backendCampaignRunCount: Number(bs?.campaign_run_count || 0),
+            backendCampaignRunsTotal: Number(bs?.campaign_runs_total || 0),
             leads: []
           });
         }
@@ -180,11 +233,47 @@ export default function SegmentDashboardPage({ segmentKey }) {
         entry.count += 1;
         if (l.has_campaign) entry.with_campaign += 1;
         if (l.is_converted_any) entry.converted += 1;
+        if (l.state_name) entry.states.add(String(l.state_name).trim());
+        if (l.cluster_name) entry.clusters.add(String(l.cluster_name).trim());
+        (Array.isArray(l.campaign_ids) ? l.campaign_ids : []).forEach((cid) => entry.campaignKeys.add(cid));
         entry.leads.push(l);
       });
     });
-    return Array.from(map.values()).sort((a, b) => b.count - a.count);
-  }, [allLeads]);
+
+    return Array.from(map.values())
+      .map((entry) => {
+        const leadCamps = collectCampaignsFromLeads(entry.leads);
+        const mergedCampMap = new Map();
+        (entry.backendCampaigns || []).forEach((c) => {
+          const k = c.campaign_key || `${c.source || 'c'}:${c._id}`;
+          mergedCampMap.set(k, { ...c, campaign_key: k });
+        });
+        leadCamps.forEach((c) => {
+          if (!mergedCampMap.has(c.campaign_key)) {
+            mergedCampMap.set(c.campaign_key, c);
+          } else if (!mergedCampMap.get(c.campaign_key).matched_leads_count) {
+            mergedCampMap.get(c.campaign_key).matched_leads_count = c.matched_leads_count;
+          }
+        });
+        const campaigns = Array.from(mergedCampMap.values()).sort(
+          (a, b) => new Date(b.last_run_at || 0) - new Date(a.last_run_at || 0)
+        );
+        const campaignRunCount = Math.max(campaigns.length, entry.backendCampaignRunCount, entry.campaignKeys.size);
+        const campaignRunsTotal = Math.max(
+          entry.backendCampaignRunsTotal,
+          campaigns.reduce((s, c) => s + Math.max(1, Number(c.run_count || 1)), 0)
+        );
+        return {
+          ...entry,
+          state_count: entry.states.size,
+          cluster_count: entry.clusters.size,
+          campaign_run_count: campaignRunCount,
+          campaign_runs_total: campaignRunsTotal,
+          campaigns
+        };
+      })
+      .sort((a, b) => b.count - a.count);
+  }, [allLeads, data.secondary_segments, collectCampaignsFromLeads]);
 
   // Level 2: State-wise breakdown (respecting selected secondary_segment)
   const stateRows = useMemo(() => {
@@ -194,16 +283,17 @@ export default function SegmentDashboardPage({ segmentKey }) {
       const st = String(l.state_name || '').trim() || 'Unspecified State';
       const key = norm(st);
       if (!map.has(key)) {
-        map.set(key, { name: st, count: 0, with_campaign: 0, converted: 0, clusters: new Set() });
+        map.set(key, { name: st, count: 0, with_campaign: 0, converted: 0, clusters: new Set(), campaignKeys: new Set() });
       }
       const entry = map.get(key);
       entry.count += 1;
       if (l.has_campaign) entry.with_campaign += 1;
       if (l.is_converted_any) entry.converted += 1;
       if (l.cluster_name) entry.clusters.add(String(l.cluster_name).trim());
+      (Array.isArray(l.campaign_ids) ? l.campaign_ids : []).forEach((cid) => entry.campaignKeys.add(cid));
     });
     return Array.from(map.values())
-      .map((s) => ({ ...s, cluster_count: s.clusters.size }))
+      .map((s) => ({ ...s, cluster_count: s.clusters.size, campaign_run_count: s.campaignKeys.size }))
       .sort((a, b) => b.count - a.count);
   }, [filterLeadsByScope, drillScope.secondary_segment]);
 
@@ -219,16 +309,17 @@ export default function SegmentDashboardPage({ segmentKey }) {
       const st = String(l.state_name || '').trim();
       const key = `${norm(st)}__${norm(cl)}`;
       if (!map.has(key)) {
-        map.set(key, { name: cl, state_name: st, count: 0, with_campaign: 0, converted: 0, districts: new Set() });
+        map.set(key, { name: cl, state_name: st, count: 0, with_campaign: 0, converted: 0, districts: new Set(), campaignKeys: new Set() });
       }
       const entry = map.get(key);
       entry.count += 1;
       if (l.has_campaign) entry.with_campaign += 1;
       if (l.is_converted_any) entry.converted += 1;
       if (l.district_name) entry.districts.add(String(l.district_name).trim());
+      (Array.isArray(l.campaign_ids) ? l.campaign_ids : []).forEach((cid) => entry.campaignKeys.add(cid));
     });
     return Array.from(map.values())
-      .map((c) => ({ ...c, district_count: c.districts.size }))
+      .map((c) => ({ ...c, district_count: c.districts.size, campaign_run_count: c.campaignKeys.size }))
       .sort((a, b) => b.count - a.count);
   }, [filterLeadsByScope, drillScope.secondary_segment, drillScope.state_name]);
 
@@ -246,23 +337,30 @@ export default function SegmentDashboardPage({ segmentKey }) {
       const cl = String(l.cluster_name || '').trim();
       const key = `${norm(st)}__${norm(dist)}`;
       if (!map.has(key)) {
-        map.set(key, { name: dist, state_name: st, cluster_name: cl, count: 0, with_campaign: 0, converted: 0 });
+        map.set(key, { name: dist, state_name: st, cluster_name: cl, count: 0, with_campaign: 0, converted: 0, campaignKeys: new Set() });
       }
       const entry = map.get(key);
       entry.count += 1;
       if (l.has_campaign) entry.with_campaign += 1;
       if (l.is_converted_any) entry.converted += 1;
+      (Array.isArray(l.campaign_ids) ? l.campaign_ids : []).forEach((cid) => entry.campaignKeys.add(cid));
     });
-    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+    return Array.from(map.values())
+      .map((d) => ({ ...d, campaign_run_count: d.campaignKeys.size }))
+      .sort((a, b) => b.count - a.count);
   }, [filterLeadsByScope, drillScope.secondary_segment, drillScope.state_name, drillScope.cluster_name]);
 
-  const openScopeDetails = (scope, title) => {
+  const openScopeDetails = (scope, title, campaignsOverride = null) => {
     const matched = filterLeadsByScope(scope);
+    const campaigns = Array.isArray(campaignsOverride)
+      ? campaignsOverride
+      : collectCampaignsFromLeads(matched);
     setDetailsModal({
       open: true,
       title,
       scope,
-      rows: matched
+      rows: matched,
+      campaigns
     });
   };
 
@@ -340,7 +438,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => loadSegmentData(true)}
+            onClick={() => loadSegmentData(true, true)}
             className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <FaSyncAlt /> Sync Live Conversions
@@ -400,6 +498,9 @@ export default function SegmentDashboardPage({ segmentKey }) {
           <div className="text-[10.5px] font-bold uppercase text-slate-400 flex items-center justify-between">
             <span>Campaign Coverage</span>
             <FaBullhorn className="text-indigo-500" />
+          </div>
+          <div className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300 mt-0.5">
+            {Number(kpis.total_campaigns_run || 0)} campaign(s) run
           </div>
           <div className="grid grid-cols-2 gap-2 mt-2">
             <button
@@ -547,7 +648,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
       </div>
 
       {/* Filters (No Sub-Groups) */}
-      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 grid grid-cols-2 md:grid-cols-7 gap-2.5 text-xs">
+      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2.5 text-xs">
         <select
           value={filters.group}
           onChange={(e) => setFilters((p) => ({ ...p, group: e.target.value }))}
@@ -607,7 +708,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
         </select>
         <select
           value={filters.state_name}
-          onChange={(e) => setFilters((p) => ({ ...p, state_name: e.target.value }))}
+          onChange={(e) => setFilters((p) => ({ ...p, state_name: e.target.value, cluster_name: 'ALL' }))}
           className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
         >
           <option value="ALL">All States</option>
@@ -616,6 +717,20 @@ export default function SegmentDashboardPage({ segmentKey }) {
               {s.name}
             </option>
           ))}
+        </select>
+        <select
+          value={filters.cluster_name}
+          onChange={(e) => setFilters((p) => ({ ...p, cluster_name: e.target.value }))}
+          className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+        >
+          <option value="ALL">All Clusters</option>
+          {clusterFilterOptions
+            .filter((c) => filters.state_name === 'ALL' || !c.state_name || norm(c.state_name) === norm(filters.state_name))
+            .map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name}{filters.state_name === 'ALL' && c.state_name ? ` (${c.state_name})` : ''}
+              </option>
+            ))}
         </select>
         <select
           value={filters.date_preset}
@@ -631,113 +746,11 @@ export default function SegmentDashboardPage({ segmentKey }) {
         </select>
       </div>
 
-      {/* Secondary Segment-Wise Cards (Leads Inside Each Card) */}
-      {secondarySegmentRows.length > 0 && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-              <FaLayerGroup className="text-indigo-500" />
-              <span>Secondary Segment Cards ({secondarySegmentRows.length})</span>
-            </h2>
-            <span className="text-[11px] text-slate-500">
-              Leads grouped inside their Secondary Segment cards
-            </span>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {secondarySegmentRows.map((sg) => (
-              <div
-                key={sg.name}
-                className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs flex flex-col gap-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-2.5">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-black text-indigo-700 dark:text-indigo-300">
-                        {sg.name}
-                      </h3>
-                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold">
-                        {sg.count} Leads
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      Campaign Run: <span className="font-bold text-slate-700 dark:text-slate-300">{sg.with_campaign}</span> • Converted:{' '}
-                      <span className="font-bold text-emerald-600">{sg.converted}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDrillScope({
-                          secondary_segment: sg.name,
-                          group_id: sg.group_id,
-                          state_name: '',
-                          cluster_name: '',
-                          district_name: ''
-                        });
-                        setDrillLevel('states');
-                      }}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-600 text-[10px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
-                    >
-                      Drill States
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openScopeDetails({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name)}
-                      className="px-2.5 py-1 rounded-lg border border-teal-200 dark:border-teal-700 text-teal-700 dark:text-teal-300 text-[10px] font-bold hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer"
-                    >
-                      View All
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRunCampaignForScope({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name)}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold hover:bg-indigo-700 cursor-pointer"
-                    >
-                      Run Campaign
-                    </button>
-                  </div>
-                </div>
-
-                <div className="max-h-56 overflow-y-auto border border-slate-100 dark:border-slate-700/70 rounded-xl">
-                  <table className="w-full text-left text-[11px]">
-                    <thead className="bg-slate-50 dark:bg-slate-900/70 text-[10px] uppercase text-slate-500 sticky top-0">
-                      <tr>
-                        <th className="py-1.5 px-2.5">Lead</th>
-                        <th className="py-1.5 px-2.5">Contact</th>
-                        <th className="py-1.5 px-2.5">Location</th>
-                        <th className="py-1.5 px-2.5 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
-                      {(sg.leads || []).map((l) => (
-                        <tr key={l._id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                          <td className="py-1.5 px-2.5">
-                            <div className="font-bold text-slate-900 dark:text-white truncate max-w-[150px]">{l.company_name}</div>
-                            <div className="text-[10px] font-mono text-slate-400">{l.lead_id}</div>
-                          </td>
-                          <td className="py-1.5 px-2.5">
-                            <div className="text-slate-700 dark:text-slate-300 truncate max-w-[130px]">{l.contact_person || '—'}</div>
-                            <div className="text-[10px] text-slate-500 truncate max-w-[140px]">{l.email || l.mobile_number || '—'}</div>
-                          </td>
-                          <td className="py-1.5 px-2.5 text-slate-600 dark:text-slate-300">
-                            {[l.state_name, l.cluster_name].filter(Boolean).join(' / ') || '—'}
-                          </td>
-                          <td className="py-1.5 px-2.5 text-right font-semibold text-slate-700 dark:text-slate-200">
-                            {l.lead_status}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* Interactive Secondary Segment -> State -> Cluster -> District Drill-Down */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs space-y-3">
+      <div
+        id="segment-drilldown-panel"
+        className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs space-y-3"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
           <div className="flex items-center flex-wrap gap-1.5 text-xs">
             <button
@@ -872,7 +885,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
                         : 'District'}
                 </th>
                 <th className="px-3 py-2.5 text-right">Leads</th>
-                <th className="px-3 py-2.5 text-right">Campaign Run</th>
+                <th className="px-3 py-2.5 text-right">Campaigns Run</th>
                 <th className="px-3 py-2.5 text-right">Converted</th>
                 <th className="px-3 py-2.5 text-right">Actions</th>
               </tr>
@@ -904,13 +917,30 @@ export default function SegmentDashboardPage({ segmentKey }) {
                         {sg.name}
                       </td>
                       <td className="px-3 py-2.5 text-right font-bold">{sg.count}</td>
-                      <td className="px-3 py-2.5 text-right">{sg.with_campaign}</td>
+                      <td className="px-3 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => openScopeDetails({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name, sg.campaigns)}
+                          className="inline-flex flex-col items-end cursor-pointer hover:opacity-80"
+                          title="Click to view all campaigns run and leads in this group"
+                        >
+                          <span className={`font-black ${sg.campaign_run_count > 0 ? 'text-indigo-600 dark:text-indigo-400 underline decoration-dotted' : 'text-slate-600 dark:text-slate-300'}`}>
+                            {sg.campaign_run_count}
+                          </span>
+                          {(sg.with_campaign > 0 || sg.campaign_runs_total > sg.campaign_run_count) && (
+                            <span className="text-[9.5px] text-slate-400 leading-tight">
+                              {sg.with_campaign > 0 ? `${sg.with_campaign}/${sg.count} leads` : ''}
+                              {sg.campaign_runs_total > sg.campaign_run_count ? `${sg.with_campaign > 0 ? ' • ' : ''}${sg.campaign_runs_total} runs` : ''}
+                            </span>
+                          )}
+                        </button>
+                      </td>
                       <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">{sg.converted}</td>
                       <td className="px-3 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => openScopeDetails({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name)}
+                            onClick={() => openScopeDetails({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name, sg.campaigns)}
                             className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-600 text-[10px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                           >
                             View Details
@@ -948,7 +978,16 @@ export default function SegmentDashboardPage({ segmentKey }) {
                           {st.name} <span className="text-[10px] font-normal text-slate-400">({st.cluster_count} clusters)</span>
                         </td>
                         <td className="px-3 py-2.5 text-right font-bold">{st.count}</td>
-                        <td className="px-3 py-2.5 text-right">{st.with_campaign}</td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex flex-col items-end">
+                            <span className={`font-black ${st.campaign_run_count > 0 ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-slate-300'}`}>
+                              {st.campaign_run_count}
+                            </span>
+                            {st.with_campaign > 0 && (
+                              <span className="text-[9.5px] text-slate-400 leading-tight">{st.with_campaign}/{st.count} leads</span>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">{st.converted}</td>
                         <td className="px-3 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -1003,7 +1042,16 @@ export default function SegmentDashboardPage({ segmentKey }) {
                           {cl.name} {cl.state_name && <span className="text-[10px] font-normal text-slate-400">({cl.state_name})</span>}
                         </td>
                         <td className="px-3 py-2.5 text-right font-bold">{cl.count}</td>
-                        <td className="px-3 py-2.5 text-right">{cl.with_campaign}</td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex flex-col items-end">
+                            <span className={`font-black ${cl.campaign_run_count > 0 ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-slate-300'}`}>
+                              {cl.campaign_run_count}
+                            </span>
+                            {cl.with_campaign > 0 && (
+                              <span className="text-[9.5px] text-slate-400 leading-tight">{cl.with_campaign}/{cl.count} leads</span>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">{cl.converted}</td>
                         <td className="px-3 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -1048,7 +1096,16 @@ export default function SegmentDashboardPage({ segmentKey }) {
                           {d.name} {d.state_name && <span className="text-[10px] font-normal text-slate-400">({d.state_name})</span>}
                         </td>
                         <td className="px-3 py-2.5 text-right font-bold">{d.count}</td>
-                        <td className="px-3 py-2.5 text-right">{d.with_campaign}</td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex flex-col items-end">
+                            <span className={`font-black ${d.campaign_run_count > 0 ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-slate-300'}`}>
+                              {d.campaign_run_count}
+                            </span>
+                            {d.with_campaign > 0 && (
+                              <span className="text-[9.5px] text-slate-400 leading-tight">{d.with_campaign}/{d.count} leads</span>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">{d.converted}</td>
                         <td className="px-3 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -1077,6 +1134,90 @@ export default function SegmentDashboardPage({ segmentKey }) {
           </table>
         </div>
       </div>
+
+      {/* Compact Secondary Segment Group Cards (Below Table — Leads Open Inside View Details) */}
+      {secondarySegmentRows.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between flex-wrap gap-1">
+            <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <FaLayerGroup className="text-indigo-500" />
+              <span>Secondary Segment Group Cards ({secondarySegmentRows.length})</span>
+            </h2>
+            <span className="text-[11px] text-slate-500">
+              Click View Details to inspect leads &amp; campaign history or launch a campaign
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {secondarySegmentRows.map((sg) => (
+              <div
+                key={sg.name}
+                className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-3.5 shadow-xs flex flex-col justify-between gap-2.5 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-sm font-black text-indigo-700 dark:text-indigo-300 truncate" title={sg.name}>
+                      {sg.name}
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold shrink-0">
+                      {sg.count} Leads
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>
+                      Campaigns Run:{' '}
+                      <strong className={sg.campaign_run_count > 0 ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-700 dark:text-slate-200'}>
+                        {sg.campaign_run_count}
+                      </strong>
+                    </span>
+                    <span>•</span>
+                    <span>
+                      States: <strong className="text-slate-700 dark:text-slate-200">{sg.state_count}</strong>
+                    </span>
+                    <span>•</span>
+                    <span>
+                      Clusters: <strong className="text-slate-700 dark:text-slate-200">{sg.cluster_count}</strong>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrillScope({
+                        secondary_segment: sg.name,
+                        group_id: sg.group_id,
+                        state_name: '',
+                        cluster_name: '',
+                        district_name: ''
+                      });
+                      setDrillLevel('states');
+                      document.getElementById('segment-drilldown-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 text-[10.5px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    Drill States
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openScopeDetails({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name, sg.campaigns)}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-teal-200 dark:border-teal-700 text-teal-700 dark:text-teal-300 text-[10.5px] font-bold hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer text-center"
+                  >
+                    View Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRunCampaignForScope({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name)}
+                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[10.5px] font-bold hover:bg-indigo-700 cursor-pointer shrink-0"
+                  >
+                    Run Campaign
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Segment Lead Table */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-x-auto">
@@ -1118,13 +1259,16 @@ export default function SegmentDashboardPage({ segmentKey }) {
                 <td className="py-2.5 px-3 text-[11px]">{[l.district_name, l.state_name, l.cluster_name].filter(Boolean).join(', ') || '—'}</td>
                 <td className="py-2.5 px-3">
                   <span
+                    title={(l.campaigns || []).map((c) => `${c.campaign_name} (${c.campaign_code || c.status})`).join('\n') || 'No campaign run yet'}
                     className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                       l.has_campaign
                         ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
                         : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
                     }`}
                   >
-                    {l.has_campaign ? 'Campaign Run' : 'No Campaign'}
+                    {l.has_campaign
+                      ? `${l.campaign_count || 1} Campaign${(l.campaign_count || 1) > 1 ? 's' : ''}`
+                      : 'No Campaign'}
                   </span>
                 </td>
                 <td className="py-2.5 px-3">{l.assigned_bde_name || 'Unassigned'}</td>
@@ -1151,6 +1295,9 @@ export default function SegmentDashboardPage({ segmentKey }) {
                 <h3 className="text-base font-black text-slate-900 dark:text-white">{detailsModal.title}</h3>
                 <p className="text-xs text-slate-500">
                   {detailsModal.rows.length} lead(s) matched in {SEGMENT_LABELS[segmentKey] || segmentKey}
+                  {Array.isArray(detailsModal.campaigns) && detailsModal.campaigns.length > 0
+                    ? ` • ${detailsModal.campaigns.length} campaign(s) run`
+                    : ''}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1170,7 +1317,41 @@ export default function SegmentDashboardPage({ segmentKey }) {
                 </button>
               </div>
             </div>
-            <div className="p-4 overflow-auto flex-1">
+            <div className="p-4 overflow-auto flex-1 space-y-3">
+              {Array.isArray(detailsModal.campaigns) && detailsModal.campaigns.length > 0 && (
+                <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/25 p-3 space-y-2">
+                  <div className="text-[11px] font-black text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
+                    <FaBullhorn className="w-3 h-3" />
+                    <span>Campaigns Run ({detailsModal.campaigns.length})</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 max-h-36 overflow-y-auto pr-1">
+                    {detailsModal.campaigns.map((c) => (
+                      <div
+                        key={c.campaign_key || c._id}
+                        className="rounded-lg border border-indigo-100 dark:border-indigo-900 bg-white dark:bg-slate-900 px-2.5 py-2 text-[11px] flex flex-col gap-0.5"
+                      >
+                        <div className="font-bold text-slate-900 dark:text-white truncate" title={c.campaign_name}>
+                          {c.campaign_name}
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                          <span className="font-mono">{c.campaign_code || c.source}</span>
+                          <span className="uppercase font-bold text-indigo-600 dark:text-indigo-300">
+                            {c.channel} • {c.status}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                          <span>
+                            {c.matched_leads_count > 0 ? `${c.matched_leads_count} lead(s)` : 'Targeted group'}
+                            {Number(c.run_count || 1) > 1 ? ` • ${c.run_count} runs` : ''}
+                          </span>
+                          <span>{c.last_run_at ? new Date(c.last_run_at).toLocaleDateString('en-IN') : ''}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase text-slate-500 sticky top-0">
                   <tr>
@@ -1179,6 +1360,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
                     <th className="py-2 px-3">Contact / Email / Mobile</th>
                     <th className="py-2 px-3">Secondary Segment</th>
                     <th className="py-2 px-3">State / Cluster / District</th>
+                    <th className="py-2 px-3">Campaigns</th>
                     <th className="py-2 px-3">Status</th>
                   </tr>
                 </thead>
@@ -1193,11 +1375,23 @@ export default function SegmentDashboardPage({ segmentKey }) {
                       </td>
                       <td className="py-2 px-3">{(l.group_names || []).join(', ') || '—'}</td>
                       <td className="py-2 px-3 text-[11px]">{[l.state_name, l.cluster_name, l.district_name].filter(Boolean).join(' / ') || '—'}</td>
+                      <td className="py-2 px-3">
+                        <span
+                          title={(l.campaigns || []).map((c) => `${c.campaign_name} (${c.campaign_code || c.status})`).join('\n') || 'No campaign run'}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            l.has_campaign
+                              ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
+                              : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                          }`}
+                        >
+                          {l.has_campaign ? `${l.campaign_count || 1}` : '0'}
+                        </span>
+                      </td>
                       <td className="py-2 px-3 font-semibold">{l.lead_status}</td>
                     </tr>
                   ))}
                   {detailsModal.rows.length === 0 && (
-                    <tr><td colSpan={6} className="py-8 text-center text-slate-400">No leads found.</td></tr>
+                    <tr><td colSpan={7} className="py-8 text-center text-slate-400">No leads found.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -1212,7 +1406,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
         meta={meta}
         defaultSegmentKey={segmentKey}
         lockPrimarySegment={true}
-        onImportSuccess={() => loadSegmentData(false)}
+        onImportSuccess={() => loadSegmentData(false, true)}
       />
     </div>
   );

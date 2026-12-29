@@ -25,6 +25,7 @@ router.put('/profile-steps/question/:step_key', check_auth, check_edit_perms, ha
 router.delete('/profile-steps/question/:step_key', check_auth, check_edit_perms, handler.delete_profile_question);
 router.get('/welcome-epc-status', check_auth, check_view_perms, handler.get_welcome_epc_status);
 router.post('/validate', check_auth, handler.validate_coupon);
+router.post('/check-conflict', check_auth, check_view_perms, handler.check_coupon_conflict);
 router.post('/', check_auth, check_edit_perms, handler.create_offer);
 router.put('/:id', check_auth, check_edit_perms, handler.update_offer);
 router.delete('/:id', check_auth, check_edit_perms, handler.delete_offer);

@@ -18,6 +18,7 @@ import {
   FaCreditCard
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiCheck, FiCheckCircle, FiAlertCircle, FiSliders } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 
@@ -504,10 +505,12 @@ export default function TrialKitInventoryPage() {
     });
   }, [comboKits, quickFilters]);
 
-  const fetchStock = useCallback(async () => {
+  const fetchStock = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const res = await getTrialKitStock();
       if (res?.success) {
         setComboKits(res.data || []);
@@ -530,15 +533,19 @@ export default function TrialKitInventoryPage() {
         // non-blocking
       }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load trial kit stock.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load trial kit stock.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchStock();
+    fetchStock(false);
   }, [fetchStock]);
+
+  useSmartAutoRefresh(["kits", "variants", "orders", "warehouses", "accounts", "notifications"], () => {
+    fetchStock(true);
+  });
 
   // Open History
   const handleOpenHistory = async (inventoryId = null) => {

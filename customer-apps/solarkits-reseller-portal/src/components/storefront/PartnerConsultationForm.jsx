@@ -3,6 +3,7 @@ import { FiSend, FiCheckCircle, FiLoader, FiMessageSquare } from "react-icons/fi
 import { INDIAN_STATES_DISTRICTS } from "../../data/territoryData";
 import api from "../../services/api";
 import { getTelemetryContext, trackFormSubmission } from "../../utils/websiteTelemetry";
+import { trackEvent } from "../../utils/ga4";
 
 /**
  * Reusable Partner Consultation callback form used in both FAQ section and popup modal.
@@ -57,10 +58,18 @@ export default function PartnerConsultationForm({
     try {
       await api.post("/india/v1/reseller/leads/submit", payload);
       trackFormSubmission(formKey);
+      trackEvent("generate_lead", {
+        form_key: formKey || "franchise_consultation",
+        item_category: formData.businessType || "consultation",
+      });
     } catch (err) {
       console.warn("Backend lead submit note, trying fallback:", err);
       try {
         await api.post("/resellers/leads/submit", payload);
+        trackEvent("generate_lead", {
+          form_key: formKey || "franchise_consultation",
+          item_category: formData.businessType || "consultation",
+        });
       } catch (err2) {
         console.warn("Fallback lead submit note:", err2);
       }

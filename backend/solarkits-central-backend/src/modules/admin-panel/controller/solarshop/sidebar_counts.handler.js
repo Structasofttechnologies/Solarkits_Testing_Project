@@ -27,6 +27,7 @@ const {
   DeliveryRouteSetting,
   FranchiseLead,
   WebsiteEpcLead,
+  SignupLead,
   GovtTenderKit,
   EpcAccount,
   BDEProfile,
@@ -40,6 +41,7 @@ const { CmsUser } = require('../../models/user_db');
 const LeadMaster = require('../../lead-marketing/models/LeadMaster.schema');
 const WarehouseKitActivation = require('../../../solarshop-india/models/india_core_db/warehouse_kit_activations.schema');
 const EpcCompanyGst = require('../../../solarshop-india/models/india_core_db/epc_company_gst.schema');
+const EpcWarehouse = require('../../../solarshop-india/models/india_solarshop_db/epc_warehouses.schema');
 const { PurchaseIndent } = require('../../../account-panel/models/company_warehouse_db');
 
 /**
@@ -59,52 +61,95 @@ const get_sidebar_counts = async (req, res) => {
       newEpcSignupsCount,
       pendingWebsiteEpcLeadsCount,
       newWebsiteEpcLeadsCount,
+      pendingSignupLeadsCount,
+      newSignupLeadsCount,
       pendingGstAccounts,
       pendingCompanyGsts,
+      pendingWarehouseGsts,
     ] = await Promise.all([
       EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending' }).catch(() => 0),
       EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending', created_at: { $gte: todayStart } }).catch(() => 0),
       WebsiteEpcLead.countDocuments({
         deleted_at: null,
+        source_panel: { $ne: 'epc_marketing' },
+        lead_source: { $ne: 'audience_dynamic_import' },
+        lead_id: { $not: /^IMP-/i },
         status: { $nin: ['onboarded', 'converted'] },
         lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
       }).catch(() => 0),
       WebsiteEpcLead.countDocuments({
         deleted_at: null,
+        source_panel: { $ne: 'epc_marketing' },
+        lead_source: { $ne: 'audience_dynamic_import' },
+        lead_id: { $not: /^IMP-/i },
         status: { $nin: ['onboarded', 'converted'] },
         lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
         created_at: { $gte: todayStart },
+      }).catch(() => 0),
+      SignupLead.countDocuments({
+        deleted_at: null,
+        is_converted: false,
+        signup_status: { $in: ['otp_sent', 'otp_verified'] },
+      }).catch(() => 0),
+      SignupLead.countDocuments({
+        deleted_at: null,
+        is_converted: false,
+        signup_status: { $in: ['otp_sent', 'otp_verified'] },
+        $or: [{ otp_sent_at: { $gte: todayStart } }, { created_at: { $gte: todayStart } }],
       }).catch(() => 0),
       EpcAccount.find({
         deleted_at: null,
         gst_verification_status: 'pending_admin',
         gstin: { $nin: [null, ''] },
-      }).select('_id gstin updated_at created_at').lean().catch(() => []),
+      }).select('_id company_id gstin updated_at created_at').lean().catch(() => []),
       EpcCompanyGst.find({
         deleted_at: null,
         verification_status: 'pending_admin',
-      }).select('_id gst_number requested_by_account_id created_at').lean().catch(() => []),
+      }).select('_id company_id gst_number requested_by_account_id created_at').lean().catch(() => []),
+      EpcWarehouse.find({
+        deleted_at: null,
+        gst_verification_status: 'pending',
+        gstin: { $nin: [null, ''] },
+      }).select('_id gstin account_id created_at').lean().catch(() => []),
     ]);
 
     // Deduplicate pending GST verifications (same logic as get_pending_gst_verifications)
-    const seenGstKeys = new Set();
+    const seenCompanyGstKeys = new Set();
+    const seenAccountGstKeys = new Set();
+    const seenGstNumbers = new Set();
     let pendingGstCount = 0;
     let newGstCount = 0;
     for (const g of pendingCompanyGsts) {
-      const key = `${g.requested_by_account_id || ''}:${g.gst_number || ''}`;
-      if (!seenGstKeys.has(key)) {
-        seenGstKeys.add(key);
-        pendingGstCount += 1;
-        if (g.created_at && new Date(g.created_at) >= todayStart) newGstCount += 1;
-      }
+      const cleanGst = String(g.gst_number || '').trim().toUpperCase();
+      if (!cleanGst) continue;
+      const compKey = `${g.company_id || ''}:${cleanGst}`;
+      if (seenCompanyGstKeys.has(compKey)) continue;
+      seenCompanyGstKeys.add(compKey);
+      if (g.requested_by_account_id) seenAccountGstKeys.add(`${g.requested_by_account_id}:${cleanGst}`);
+      seenGstNumbers.add(cleanGst);
+      pendingGstCount += 1;
+      if (g.created_at && new Date(g.created_at) >= todayStart) newGstCount += 1;
     }
     for (const acc of pendingGstAccounts) {
-      const key = `${acc._id}:${acc.gstin || ''}`;
-      if (!seenGstKeys.has(key)) {
-        seenGstKeys.add(key);
+      const cleanGst = String(acc.gstin || '').trim().toUpperCase();
+      if (!cleanGst) continue;
+      const compKey = acc.company_id ? `${acc.company_id}:${cleanGst}` : '';
+      const accKey = `${acc._id}:${cleanGst}`;
+      if ((compKey && seenCompanyGstKeys.has(compKey)) || seenAccountGstKeys.has(accKey) || seenGstNumbers.has(cleanGst)) continue;
+      seenAccountGstKeys.add(accKey);
+      if (compKey) seenCompanyGstKeys.add(compKey);
+      seenGstNumbers.add(cleanGst);
+      pendingGstCount += 1;
+      const dt = acc.updated_at || acc.created_at;
+      if (dt && new Date(dt) >= todayStart) newGstCount += 1;
+    }
+    for (const wh of pendingWarehouseGsts) {
+      const cleanGst = String(wh.gstin || '').trim().toUpperCase();
+      const key = `wh:${wh._id}:${cleanGst}`;
+      if (!seenAccountGstKeys.has(key)) {
+        seenAccountGstKeys.add(key);
         pendingGstCount += 1;
-        const dt = acc.updated_at || acc.created_at;
-        if (dt && new Date(dt) >= todayStart) newGstCount += 1;
+        if (wh.created_at && new Date(wh.created_at) >= todayStart) newGstCount += 1;
       }
     }
 
@@ -426,6 +471,7 @@ const get_sidebar_counts = async (req, res) => {
       "self-registered-epcs": { count: pendingEpcSignupsCount, new_count: newEpcSignupsCount, is_urgent: newEpcSignupsCount > 0, tooltip: `${pendingEpcSignupsCount} Self-Registered EPC(s) pending approval${newEpcSignupsCount > 0 ? ` (${newEpcSignupsCount} new today)` : ''}` },
       "gst-verifications": { count: pendingGstCount, new_count: newGstCount, is_urgent: pendingGstCount > 0, tooltip: `${pendingGstCount} GST verification(s) pending admin review${newGstCount > 0 ? ` (${newGstCount} new today)` : ''}` },
       "website-epc-leads": { count: pendingWebsiteEpcLeadsCount, new_count: newWebsiteEpcLeadsCount, is_urgent: newWebsiteEpcLeadsCount > 0, tooltip: `${pendingWebsiteEpcLeadsCount} Website EPC Lead(s) pending onboarding${newWebsiteEpcLeadsCount > 0 ? ` (${newWebsiteEpcLeadsCount} new today)` : ''}` },
+      "signup-leads": { count: pendingSignupLeadsCount, new_count: newSignupLeadsCount, is_urgent: newSignupLeadsCount > 0, tooltip: `${pendingSignupLeadsCount} incomplete Sign Up Lead(s)${newSignupLeadsCount > 0 ? ` (${newSignupLeadsCount} new today)` : ''}` },
       // ── Solar Kit Configurations ─────────────────────────────
       "combo-kits": { count: kitConfigs, is_urgent: false, tooltip: `${kitConfigs} standard combo kit(s) configured` },
       "ADM_COMBO_KITS": { count: kitConfigs, is_urgent: false, tooltip: `${kitConfigs} standard combo kit(s) configured` },

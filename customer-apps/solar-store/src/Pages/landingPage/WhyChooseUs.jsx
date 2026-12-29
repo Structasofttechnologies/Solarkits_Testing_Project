@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const FEATURES = [
   {
@@ -56,12 +57,22 @@ const item = {
 };
 
 export default function WhyChooseUs({ whyChooseConfig }) {
+  const { t } = useLanguage();
   if (whyChooseConfig && whyChooseConfig.enabled === false) return null;
 
-  const badgeText = whyChooseConfig?.badge_text || "Why SolarKits?";
-  const heading = whyChooseConfig?.heading || "The SolarKits Advantage";
-  const subtitle = whyChooseConfig?.subtitle || "We don't just sell solar — we deliver a complete, worry-free solar experience";
-  const items = Array.isArray(whyChooseConfig?.items) ? whyChooseConfig.items : FEATURES;
+  const defaultFeatures = [
+    { ...FEATURES[0], title: t("lp_why_f1_title"), desc: t("lp_why_f1_desc") },
+    { ...FEATURES[1], title: t("lp_why_f2_title"), desc: t("lp_why_f2_desc") },
+    { ...FEATURES[2], title: t("lp_why_f3_title"), desc: t("lp_why_f3_desc") },
+    { ...FEATURES[3], title: t("lp_why_f4_title"), desc: t("lp_why_f4_desc") },
+    { ...FEATURES[4], title: t("lp_why_f5_title"), desc: t("lp_why_f5_desc") },
+    { ...FEATURES[5], title: t("lp_why_f6_title"), desc: t("lp_why_f6_desc") },
+  ];
+
+  const badgeText = whyChooseConfig?.badge_text || t("lp_why_badge");
+  const heading = whyChooseConfig?.heading || t("lp_why_heading");
+  const subtitle = whyChooseConfig?.subtitle || t("lp_why_sub");
+  const items = Array.isArray(whyChooseConfig?.items) ? whyChooseConfig.items : defaultFeatures;
 
   return (
     <section className="py-16 md:py-24 bg-white" id="why-choose">

@@ -289,6 +289,31 @@ By digitally signing below, the Franchise Partner certifies that they have read,
     updated_at: { type: Date, default: Date.now },
   },
 
+  // ── Boss Decision Points & Cart / Coupon / Dashboard Rules ─────────────────
+  epc_cart_approval_validity_hours: { type: Number, default: 48, min: 1, max: 720 },
+  duplicate_coupon_override_mode: {
+    type: String,
+    enum: ['super_admin_with_reason', 'strict_block'],
+    default: 'super_admin_with_reason',
+  },
+  high_value_cart_threshold: { type: Number, default: 200000, min: 0 },
+  abandoned_cart_hours: { type: Number, default: 24, min: 1, max: 720 },
+  cart_reminder_consent_mode: {
+    type: String,
+    enum: ['transactional_all_promo_consent', 'marketing_consent_only'],
+    default: 'transactional_all_promo_consent',
+  },
+  dashboard_phase_mode: {
+    type: String,
+    enum: ['phase1_core_only', 'all_sections'],
+    default: 'phase1_core_only',
+  },
+  cart_leads_bde_visibility_mode: {
+    type: String,
+    enum: ['admin_assign_only', 'auto_visible_to_bde'],
+    default: 'admin_assign_only',
+  },
+
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },
 }, {

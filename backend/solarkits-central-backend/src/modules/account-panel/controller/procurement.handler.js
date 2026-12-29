@@ -36,6 +36,7 @@ const {
 const Supplier = require('../../supplier-panel/models/supplier.schema');
 const SupplierWarehouse = require('../../supplier-panel/models/supplier_warehouse.schema');
 const { validateUtrFormat, validatePaymentAmount, validatePaymentDate, checkDuplicateUtr } = require('../utils/paymentValidation');
+const { syncSupplierPurchaseOrderFromPi } = require('../../supplier-panel/services/piToPoSync.service');
 
 /**
  * Helper: Generate unique PI-YYYY-XXXXX
@@ -1145,6 +1146,13 @@ exports.create_purchase_indent = async (req, res) => {
 
     await newPI.save();
 
+    // Immediately mirror approved PI into Supplier Portal's Supply Orders (purchase_orders)
+    if (!isAboveBenchmark && !requiresAdminApproval) {
+      syncSupplierPurchaseOrderFromPi(newPI, req.user).catch((syncErr) => {
+        console.warn(`[create_purchase_indent] Supplier PO sync warning for ${piNumber}:`, syncErr.message);
+      });
+    }
+
     if (order_group_id) {
       const totalBatchPis = await PurchaseIndent.countDocuments({ order_group_id });
       if (totalBatchPis >= 3) {
@@ -1266,12 +1274,27 @@ exports.request_supplier_payment = async (req, res) => {
     const isAdvance = payment_type === 'advance';
 
     if (!isAdvance) {
-      // Rule check: 1st payment must be recorded before 2nd payment request
+      // Rule check 1: 1st payment must be recorded before 2nd payment request
       const hasAdvancePaid = Boolean(pi.payment?.advance_payment?.utr_number || ['Advance Paid', 'Paid'].includes(pi.payment?.payment_status));
       if (!hasAdvancePaid) {
         return res.status(400).json({
           status: 'error',
           message: 'Second payment request cannot be submitted until First (Advance) payment has been recorded with bank UTR.'
+        });
+      }
+
+      // Rule check 2: Supplier must complete production & mark Ready to Dispatch before 70% Balance request
+      const isSupplierReadyToDispatch = Boolean(
+        pi.ready_to_dispatch ||
+        pi.ready_to_dispatch_at ||
+        ['Ready for Pickup', 'Picked Up', 'Dispatched', 'In Transit', 'Inward Completed'].includes(pi.fulfilment?.supply_status) ||
+        ['Ready for Inward', 'Completed'].includes(pi.pi_status)
+      );
+      if (!isSupplierReadyToDispatch) {
+        return res.status(400).json({
+          status: 'error',
+          code: 'SUPPLIER_NOT_READY_FOR_DISPATCH',
+          message: `70% Balance payment request for PI #${pi.pi_number} is locked until the supplier completes production and marks the order as 'Ready to Dispatch'.`
         });
       }
     }
@@ -1501,6 +1524,13 @@ exports.admin_approve_supplier_payment = async (req, res) => {
 
     await pi.save();
 
+    // Mirror PO/payment-approved PI into Supplier Portal's Supply Orders (idempotent)
+    if (normalizedAction === 'approve' && pi.pi_status !== 'Pending Admin Price Approval') {
+      syncSupplierPurchaseOrderFromPi(pi, req.user).catch((syncErr) => {
+        console.warn(`[admin_approve_supplier_payment] Supplier PO sync warning for ${pi.pi_number}:`, syncErr.message);
+      });
+    }
+
     return res.status(200).json({
       status: 'success',
       message: `Stage "${targetStage}" on PI #${pi.pi_number} successfully ${normalizedAction}d by Admin.`,
@@ -1520,22 +1550,60 @@ exports.admin_approve_supplier_payment = async (req, res) => {
 async function syncDeliveryOrderFromPi(pi, reqUser = null) {
   if (!pi) return null;
 
-  // 1. Resolve parent Procurement Group (batch) if exists
-  let group = null;
-  if (pi.order_group_id) {
-    group = await ProcurementGroup.findOne({ group_id: pi.order_group_id.toUpperCase() }).lean();
+  // 1. Resolve parent Procurement Group (batch) & ALL component PIs concurrently for fast payment recording
+  const batchPiQuery = pi.order_group_id
+    ? { order_group_id: pi.order_group_id.toUpperCase() }
+    : (pi.customer_order_number ? { customer_order_number: pi.customer_order_number } : { _id: pi._id });
+
+  const [group, allBatchPisRaw] = await Promise.all([
+    pi.order_group_id
+      ? ProcurementGroup.findOne({ group_id: pi.order_group_id.toUpperCase() }).lean()
+      : Promise.resolve(null),
+    PurchaseIndent.find(batchPiQuery).lean().catch(() => []),
+  ]);
+  const allBatchPis = allBatchPisRaw.length > 0
+    ? allBatchPisRaw.map(p => (p._id?.toString() === pi._id?.toString() ? pi : p))
+    : [pi];
+  if (!allBatchPis.some(p => p._id?.toString() === pi._id?.toString())) {
+    allBatchPis.push(pi);
   }
 
-  // 2. Identify source order details from group.source_orders or fallback to order models
-  let matchedSourceOrder = null;
-  if (group && Array.isArray(group.source_orders) && group.source_orders.length > 0) {
-    matchedSourceOrder = group.source_orders.find(so =>
-      (so.order_number && pi.customer_order_number && so.order_number.toString() === pi.customer_order_number.toString()) ||
-      (so.id && pi.customer_order_id && so.id.toString() === pi.customer_order_id.toString())
-    ) || group.source_orders[0];
+  const isPiAdvancePaid = (p) =>
+    ['Advance Paid', 'Partially Paid', 'Paid'].includes(p?.payment?.payment_status) ||
+    Boolean(p?.payment?.advance_payment?.utr_number) ||
+    Boolean(p?.payment?.balance_payment?.utr_number) ||
+    (Number(p?.payment?.total_paid_amount) > 0);
+
+  const isPiFullySettled = (p) =>
+    p?.payment?.payment_status === 'Paid' ||
+    Boolean(p?.payment?.balance_payment?.utr_number && p?.payment?.advance_payment?.utr_number) ||
+    (Number(p?.payment?.total_paid_amount) >= Number(p?.total_pi_value || 0) && Number(p?.total_pi_value || 0) > 0) ||
+    (Number(p?.payment?.balance_due) <= 0 && Number(p?.payment?.total_paid_amount) > 0);
+
+  const paidAdvancePisCount = allBatchPis.filter(isPiAdvancePaid).length;
+  const allBatchAdvancePaid = allBatchPis.length > 0 && paidAdvancePisCount === allBatchPis.length;
+
+  // GATE: Do NOT transfer a partial order to Warehouse until ALL component PIs in this batch/order have 30% advance paid
+  if (!allBatchAdvancePaid) {
+    return {
+      transferred: false,
+      reason: 'awaiting_other_component_pis',
+      paid_count: paidAdvancePisCount,
+      total_count: allBatchPis.length
+    };
   }
 
-  // Fallback to epc_orders / fpo_orders
+  const allPisSettled = allBatchPis.every(isPiFullySettled);
+
+  // 2. Identify ALL source orders in this batch (for combined EPCs) or fallback to single order doc
+  const groupSourceOrders = (group && Array.isArray(group.source_orders) && group.source_orders.length > 0)
+    ? group.source_orders
+    : [];
+  const matchedSourceOrder = groupSourceOrders.find(so =>
+    (so.order_number && pi.customer_order_number && so.order_number.toString() === pi.customer_order_number.toString()) ||
+    (so.id && pi.customer_order_id && so.id.toString() === pi.customer_order_id.toString())
+  ) || groupSourceOrders[0] || null;
+
   let epcOrderDoc = null;
   if (!matchedSourceOrder && pi.customer_order_number) {
     epcOrderDoc = await EpcOrder.findOne({ order_number: pi.customer_order_number }).lean();
@@ -1548,7 +1616,7 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
                        matchedSourceOrder?.company_name ||
                        epcOrderDoc?.buyer_name ||
                        epcOrderDoc?.customer_name ||
-                       'Dwarka Solar EPC Solutions';
+                       'Verified EPC Partner';
 
   const customerPhone = matchedSourceOrder?.customer_contact ||
                         matchedSourceOrder?.phone ||
@@ -1570,7 +1638,7 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
   const destinationDistrict = matchedSourceOrder?.district_name ||
                              matchedSourceOrder?.district ||
                              epcOrderDoc?.delivery_address?.district_name ||
-                             'Devbhoomi Dwarka';
+                             'Ahmedabad';
 
   const destinationPincode = matchedSourceOrder?.pincode ||
                             epcOrderDoc?.delivery_address?.pincode ||
@@ -1586,21 +1654,31 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
 
   const warehouseId = pi.destination_warehouse_id || matchedSourceOrder?.warehouse_id || null;
   const warehouseCode = pi.destination_warehouse_name || matchedSourceOrder?.warehouse_code || 'WH-IND-GJ-001';
-  const orderDate = matchedSourceOrder?.created_at ? new Date(matchedSourceOrder.created_at) : (pi.created_at || new Date());
 
-  const orderNumberToMatch = pi.customer_order_number || (group ? group.group_id : `ORD-${Date.now()}`);
+  // FIX: Use the batch / PI date (NOT the oldest individual EPC order date like 16 Dec)
+  const orderDate = group?.created_at
+    ? new Date(group.created_at)
+    : (pi.created_at ? new Date(pi.created_at) : new Date());
 
-  // 3. Find if DeliveryOrder already exists for this order/batch
-  let deliveryOrder = await WarehouseDeliveryOrder.findOne({
-    $or: [
-      { order_number: orderNumberToMatch },
-      { order_id: orderNumberToMatch },
-      ...(pi.order_group_id ? [{ order_number: pi.order_group_id }, { 'epcs.epc_id': pi.order_group_id }] : [])
-    ]
-  });
+  // FIX: Keep order number IDENTICAL to Accounts batch ID when grouped (e.g. PG-2026-0007)
+  // so all EPCs stay in ONE card and order number never mismatches!
+  const orderNumberToMatch = (group && group.group_id)
+    ? group.group_id.toUpperCase()
+    : (pi.order_group_id ? pi.order_group_id.toUpperCase() : (pi.customer_order_number || `ORD-${Date.now()}`));
 
-  // 4. Map PI items to DeliveryOrder item schema
-  const newItemsForDO = (pi.items || []).map(it => {
+  const sourceOrderNumbersInBatch = groupSourceOrders.map(so => so.order_number).filter(Boolean);
+
+  // 3. Find if DeliveryOrder already exists for this batch/order (check batch ID first, then source orders)
+  const doLookupOr = [
+    { order_number: orderNumberToMatch },
+    { order_id: orderNumberToMatch },
+    ...(pi.order_group_id ? [{ order_number: pi.order_group_id.toUpperCase() }, { 'epcs.epc_id': pi.order_group_id.toUpperCase() }] : []),
+    ...sourceOrderNumbersInBatch.map(num => ({ order_number: num })),
+  ];
+  let deliveryOrder = await WarehouseDeliveryOrder.findOne({ $or: doLookupOr });
+
+  // 4. Map ALL batch PI items (Panels + Inverters + BOS) to DeliveryOrder item schema
+  const mapPiItemsToDoItems = (targetPi) => (targetPi.items || []).map(it => {
     const qty = Number(it.quantity) || 1;
     return {
       sku: it.sku_code || 'SKU-ITEM',
@@ -1614,36 +1692,39 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
       rack_location: 'Dock-Receiving',
       qc_status: 'Passed',
       sourcing_type: 'supplier_procurement',
-      supply_fulfilment_method: (pi.fulfilment?.method === 'Company Pickup') ? 'company_pickup' : 'supplier_delivery',
-      supplier_name: pi.supplier_name,
-      supplier_id: pi.supplier_id ? pi.supplier_id.toString() : '',
+      supply_fulfilment_method: (targetPi.fulfilment?.method === 'Company Pickup') ? 'company_pickup' : 'supplier_delivery',
+      supplier_name: targetPi.supplier_name,
+      supplier_id: targetPi.supplier_id ? targetPi.supplier_id.toString() : '',
       supplier_warehouse: {
-        name: pi.fulfilment?.supplier_warehouse_address || 'Supplier Works',
-        address: pi.fulfilment?.supplier_warehouse_address || '',
+        name: targetPi.fulfilment?.supplier_warehouse_address || 'Supplier Works',
+        address: targetPi.fulfilment?.supplier_warehouse_address || '',
         city: destinationDistrict,
         state: destinationState,
         pincode: destinationPincode,
-        contact_person: pi.supplier_name,
+        contact_person: targetPi.supplier_name,
         phone: customerPhone
       },
       pi_reference: {
-        pi_number: pi.pi_number,
-        pi_date: pi.created_at || new Date(),
-        pi_value: pi.total_pi_value || 0
+        pi_number: targetPi.pi_number,
+        pi_date: targetPi.created_at || new Date(),
+        pi_value: targetPi.total_pi_value || 0
       },
-      transport_responsibility: pi.fulfilment?.transport_responsibility?.toLowerCase() === 'company' ? 'company' : 'supplier',
-      transport_cost: Number(pi.fulfilment?.transport_cost) || 0,
-      expected_pickup_date: pi.fulfilment?.expected_pickup_date || null,
-      expected_inward_date: pi.fulfilment?.expected_inward_date || null,
+      transport_responsibility: targetPi.fulfilment?.transport_responsibility?.toLowerCase() === 'company' ? 'company' : 'supplier',
+      transport_cost: Number(targetPi.fulfilment?.transport_cost) || 0,
+      expected_pickup_date: targetPi.fulfilment?.expected_pickup_date || null,
+      expected_inward_date: targetPi.fulfilment?.expected_inward_date || null,
       supply_status: 'pending',
       damaged_qty: 0,
       missing_qty: 0
     };
   });
 
+  const newItemsForDO = allBatchPis.flatMap(mapPiItemsToDoItems);
+
   const performerName = reqUser?.name || reqUser?.email || 'Accounts Manager';
 
-  // Compute true kit count & model details from group / source order / items
+  // Compute true combined kit count across ALL EPCs in the batch
+  const totalGroupKits = groupSourceOrders.reduce((sum, so) => sum + (Number(so.kits) || Number(so.quantity) || 0), 0);
   const itemInverterOrAcdbQty = Math.max(...newItemsForDO.filter(it =>
     it.category === 'inverter' ||
     (it.sku && it.sku.includes('ACDB')) ||
@@ -1651,9 +1732,10 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
     (it.product_name && it.product_name.toLowerCase().includes('acdb'))
   ).map(it => it.ordered_qty || 0), 0);
 
-  const inferredKitsCount = Number(matchedSourceOrder?.kits) ||
-                            Number(matchedSourceOrder?.quantity) ||
+  const inferredKitsCount = totalGroupKits ||
                             Number(group?.total_kits) ||
+                            Number(matchedSourceOrder?.kits) ||
+                            Number(matchedSourceOrder?.quantity) ||
                             Number(epcOrderDoc?.total_kits) ||
                             Number(epcOrderDoc?.quantity) ||
                             (itemInverterOrAcdbQty > 0 ? itemInverterOrAcdbQty : 1);
@@ -1669,40 +1751,134 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
                         epcOrderDoc?.kit_name ||
                         `${detectedCapacity} Solarkits DCR Combokit`;
 
-  // Query all PIs for this order to see if the entire procurement balance is settled
-  const allOrderPis = await PurchaseIndent.find({
-    $or: [
-      { customer_order_number: orderNumberToMatch },
-      { order_number: orderNumberToMatch }
-    ]
-  }).lean().catch(() => []);
+  // Compute total advance/balance amounts across all PIs in this batch
+  const totalAdvPct = pi.payment?.advance_percentage || 30;
+  const totalBalPct = pi.payment?.balance_percentage || 70;
+  const totalAdvAmount = allBatchPis.reduce((s, p) => s + Number(p.payment?.advance_payment?.paid_amount || p.payment?.advance_amount || 0), 0);
+  const totalBalAmount = allBatchPis.reduce((s, p) => s + Number(p.payment?.balance_amount || 0), 0);
 
-  const isCurrentPiSettled = pi.payment?.payment_status === 'Paid' ||
-    (pi.payment?.balance_payment?.utr_number && pi.payment?.advance_payment?.utr_number) ||
-    (pi.payment?.total_paid_amount >= pi.total_pi_value) ||
-    (pi.payment?.balance_due <= 0 && pi.payment?.total_paid_amount > 0);
+  // Build epcs[] array containing ALL EPC/Franchise orders from the combined batch (NOT just 1!)
+  const buildBatchEpcs = () => {
+    if (groupSourceOrders.length > 0) {
+      const denomKits = totalGroupKits || groupSourceOrders.length;
+      return groupSourceOrders.map((so, idx) => {
+        const soKits = Number(so.kits) || Number(so.quantity) || 1;
+        const sharePct = Math.max(1, Math.round((soKits / denomKits) * 100));
+        const soState = so.state_name || so.state || destinationState;
+        const soDist = so.district_name || so.district || destinationDistrict;
+        const soPin = so.pincode || destinationPincode;
+        const soAddr = so.delivery_destination || `${soDist}, ${soState} - ${soPin}`;
+        const soCap = so.raw_items?.[0]?.capacity || so.capacity || (so.kit_type?.match(/(\d+)\s*k[wv]/i)?.[0]) || detectedCapacity;
+        const soModel = so.kit_type || so.raw_items?.[0]?.item_name || detectedModel;
+        const soOrderNum = so.order_number || `${orderNumberToMatch}-${idx + 1}`;
+        return {
+          epc_id: soOrderNum,
+          epc_name: so.customer_name || so.company_name || `EPC Partner ${idx + 1}`,
+          contact_person: so.customer_name || so.company_name || `EPC Partner ${idx + 1}`,
+          phone: so.customer_contact || so.phone || customerPhone,
+          email: so.customer_email || so.email || customerEmail,
+          solarkit_model: soModel,
+          system_capacity: soCap,
+          boskit_qty: `${soKits} Kits`,
+          inverter_qty: `${soKits} Inverters`,
+          panels_qty: `${soKits * 9} Panels`,
+          structure_qty: `${soKits} Sets`,
+          share_percentage: sharePct,
+          destination: {
+            address: soAddr,
+            district: soDist,
+            state: soState,
+            pincode: soPin
+          },
+          payment_first_half: {
+            status: 'done',
+            percentage: totalAdvPct,
+            amount: Math.round((totalAdvAmount * soKits) / denomKits),
+            paid_at: pi.payment?.advance_payment?.payment_date || new Date(),
+            verified_by: 'Accounts (Advance UTR Recorded)'
+          },
+          payment_second_half: {
+            status: allPisSettled ? 'done' : 'pending',
+            percentage: totalBalPct,
+            amount: Math.round((totalBalAmount * soKits) / denomKits),
+            paid_at: allPisSettled ? (pi.payment?.balance_payment?.payment_date || new Date()) : null,
+            verified_by: allPisSettled ? 'Accounts (Balance UTR Recorded)' : ''
+          },
+          items: newItemsForDO.map(it => ({
+            sku: it.sku,
+            product_name: it.product_name,
+            category: it.category,
+            ordered_qty: it.ordered_qty,
+            received_qty: 0,
+            pending_qty: it.pending_qty,
+            rack_location: it.rack_location
+          })),
+          is_removed_by_account: false,
+          dispatch_status: 'pending'
+        };
+      });
+    }
 
-  const allPisSettled = allOrderPis.length > 0
-    ? allOrderPis.every(p =>
-        (p._id.toString() === pi._id?.toString() ? isCurrentPiSettled : (
-          p.payment?.payment_status === 'Paid' ||
-          (p.payment?.balance_payment?.utr_number && p.payment?.advance_payment?.utr_number) ||
-          (p.payment?.total_paid_amount >= p.total_pi_value) ||
-          (p.payment?.balance_due <= 0 && p.payment?.total_paid_amount > 0)
-        ))
-      )
-    : isCurrentPiSettled;
+    return [{
+      epc_id: pi.customer_order_number || pi.order_group_id || 'EPC-01',
+      epc_name: customerName,
+      contact_person: customerName,
+      phone: customerPhone,
+      email: customerEmail,
+      solarkit_model: detectedModel,
+      system_capacity: detectedCapacity,
+      boskit_qty: `${inferredKitsCount} Kits`,
+      inverter_qty: `${inferredKitsCount} Inverters`,
+      panels_qty: `${inferredKitsCount * 9} Panels`,
+      structure_qty: `${inferredKitsCount} Sets`,
+      share_percentage: 100,
+      destination: {
+        address: destinationAddress,
+        district: destinationDistrict,
+        state: destinationState,
+        pincode: destinationPincode
+      },
+      payment_first_half: {
+        status: 'done',
+        percentage: totalAdvPct,
+        amount: totalAdvAmount,
+        paid_at: pi.payment?.advance_payment?.payment_date || new Date(),
+        verified_by: 'Accounts (Advance UTR Recorded)'
+      },
+      payment_second_half: {
+        status: allPisSettled ? 'done' : 'pending',
+        percentage: totalBalPct,
+        amount: totalBalAmount,
+        paid_at: allPisSettled ? (pi.payment?.balance_payment?.payment_date || new Date()) : null,
+        verified_by: allPisSettled ? 'Accounts (Balance UTR Recorded)' : ''
+      },
+      items: newItemsForDO.map(it => ({
+        sku: it.sku,
+        product_name: it.product_name,
+        category: it.category,
+        ordered_qty: it.ordered_qty,
+        received_qty: 0,
+        pending_qty: it.pending_qty,
+        rack_location: it.rack_location
+      })),
+      is_removed_by_account: false,
+      dispatch_status: 'pending'
+    }];
+  };
+
+  const batchEpcs = buildBatchEpcs();
 
   if (!deliveryOrder) {
-    // Generate unique DO-YYYY-XXXX
+    // Generate unique DO-YYYY-XXXX with a single indexed sort query (avoids slow count + while loop)
     const year = new Date().getFullYear();
-    const doCount = await WarehouseDeliveryOrder.countDocuments({});
-    let doSeq = doCount + 1;
-    let deliveryOrderId = `DO-${year}-${String(doSeq).padStart(4, '0')}`;
-    while (await WarehouseDeliveryOrder.findOne({ delivery_order_id: deliveryOrderId })) {
-      doSeq++;
-      deliveryOrderId = `DO-${year}-${String(doSeq).padStart(4, '0')}`;
-    }
+    const doPrefix = `DO-${year}-`;
+    const latestDo = await WarehouseDeliveryOrder.findOne({
+      delivery_order_id: { $regex: `^${doPrefix}\\d+$` }
+    }).sort({ delivery_order_id: -1 }).select('delivery_order_id').lean();
+    const lastSeq = latestDo?.delivery_order_id
+      ? (parseInt(latestDo.delivery_order_id.slice(doPrefix.length), 10) || 0)
+      : 0;
+    const deliveryOrderId = `${doPrefix}${String(lastSeq + 1).padStart(4, '0')}`;
 
     const resolvedPoOrigin = epcOrderDoc?.po_origin || (epcOrderDoc?.parent_po_number ? {
       is_po_drawdown: true,
@@ -1716,7 +1892,7 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
     deliveryOrder = new WarehouseDeliveryOrder({
       delivery_order_id: deliveryOrderId,
       delivery_number: deliveryOrderId,
-      order_id: pi.customer_order_id ? pi.customer_order_id.toString() : orderNumberToMatch,
+      order_id: orderNumberToMatch,
       order_number: orderNumberToMatch,
       po_origin: resolvedPoOrigin,
       warehouse_id: warehouseId,
@@ -1747,51 +1923,7 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
       delivery_method: 'manual',
       kit_preparation_status: 'awaiting_components',
       items: newItemsForDO,
-      epcs: [{
-        epc_id: pi.order_group_id || 'EPC-01',
-        epc_name: customerName,
-        contact_person: customerName,
-        phone: customerPhone,
-        email: customerEmail,
-        solarkit_model: detectedModel,
-        system_capacity: detectedCapacity,
-        boskit_qty: `${inferredKitsCount} Kits`,
-        inverter_qty: `${inferredKitsCount} Inverters`,
-        panels_qty: `${inferredKitsCount * 9} Panels`,
-        structure_qty: `${inferredKitsCount} Sets`,
-        share_percentage: 100,
-        destination: {
-          address: destinationAddress,
-          district: destinationDistrict,
-          state: destinationState,
-          pincode: destinationPincode
-        },
-        payment_first_half: {
-          status: 'done',
-          percentage: pi.payment?.advance_percentage || 30,
-          amount: pi.payment?.advance_payment?.paid_amount || pi.payment?.advance_amount || 0,
-          paid_at: pi.payment?.advance_payment?.payment_date || new Date(),
-          verified_by: 'Accounts (Advance UTR Recorded)'
-        },
-        payment_second_half: {
-          status: allPisSettled ? 'done' : 'pending',
-          percentage: pi.payment?.balance_percentage || 70,
-          amount: pi.payment?.balance_amount || 0,
-          paid_at: allPisSettled ? (pi.payment?.balance_payment?.payment_date || new Date()) : null,
-          verified_by: allPisSettled ? 'Accounts (Balance UTR Recorded)' : ''
-        },
-        items: newItemsForDO.map(it => ({
-          sku: it.sku,
-          product_name: it.product_name,
-          category: it.category,
-          ordered_qty: it.ordered_qty,
-          received_qty: 0,
-          pending_qty: it.pending_qty,
-          rack_location: it.rack_location
-        })),
-        is_removed_by_account: false,
-        dispatch_status: 'pending'
-      }],
+      epcs: batchEpcs,
       audit_trail: [{
         action: `Order Confirmed for Procurement (Advance Paid to ${pi.is_oem_partner ? 'OEM Partner' : 'Supplier'})`,
         performed_by_name: performerName,
@@ -1840,7 +1972,27 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
     if (!deliveryOrder.solarkit_model) {
       deliveryOrder.solarkit_model = detectedModel;
     }
-    if (deliveryOrder.epcs && deliveryOrder.epcs.length > 0) {
+    // Keep batch order number & date consistent with Accounts (prevents single-EPC order number/date mismatch)
+    deliveryOrder.order_number = orderNumberToMatch;
+    deliveryOrder.order_id = orderNumberToMatch;
+    deliveryOrder.order_date = orderDate;
+
+    // If this is a multi-EPC combined batch and the existing DO had fewer EPC entries, sync ALL EPCs into this single card
+    if (batchEpcs.length > (deliveryOrder.epcs?.length || 0)) {
+      const existingById = new Map((deliveryOrder.epcs || []).map(e => [String(e.epc_id), e]));
+      deliveryOrder.epcs = batchEpcs.map(be => {
+        const prev = existingById.get(String(be.epc_id));
+        if (!prev) return be;
+        return {
+          ...be,
+          is_removed_by_account: prev.is_removed_by_account || false,
+          removed_at: prev.removed_at || null,
+          removal_reason: prev.removal_reason || '',
+          dispatch_status: prev.dispatch_status || 'pending',
+          tracking_consignment_id: prev.tracking_consignment_id || ''
+        };
+      });
+    } else if (deliveryOrder.epcs && deliveryOrder.epcs.length > 0) {
       deliveryOrder.epcs[0].items = deliveryOrder.items;
       if (!deliveryOrder.epcs[0].boskit_qty || deliveryOrder.epcs[0].boskit_qty === '1 Kits' || deliveryOrder.epcs[0].boskit_qty === '') {
         deliveryOrder.epcs[0].boskit_qty = `${deliveryOrder.num_kits} Kits`;
@@ -1883,9 +2035,9 @@ async function syncDeliveryOrderFromPi(pi, reqUser = null) {
     await deliveryOrder.save();
   }
 
-  // Update group batch handover if group exists
+  // Update group batch handover in background so HTTP response returns immediately
   if (group) {
-    await ProcurementGroup.updateOne(
+    ProcurementGroup.updateOne(
       { _id: group._id },
       {
         $set: {
@@ -2142,18 +2294,29 @@ exports.record_bank_payment = async (req, res) => {
 
     await pi.save();
 
-    // Auto-transfer / sync order to Warehouse New Orders upon 30% Advance (or Full / Balance) payment
+    // Guarantee Supplier Portal has this Supply Order once bank payment is recorded (idempotent)
+    syncSupplierPurchaseOrderFromPi(pi, req.user).catch((syncErr) => {
+      console.warn(`[record_bank_payment] Supplier PO sync warning for ${pi.pi_number}:`, syncErr.message);
+    });
+
+    // Auto-transfer / sync order to Warehouse New Orders ONLY once ALL component PIs in the batch have 30% Advance paid
+    let syncResult = null;
     try {
       if (targetMilestone === 'advance' || targetMilestone === 'full' || targetMilestone === 'balance' || ['Advance Paid', 'Paid'].includes(pi.payment?.payment_status)) {
-        await syncDeliveryOrderFromPi(pi, req.user);
+        syncResult = await syncDeliveryOrderFromPi(pi, req.user);
       }
     } catch (syncErr) {
       console.error(`Failed to sync Warehouse Delivery Order for PI ${pi.pi_number}:`, syncErr);
     }
 
+    const transferMsg = (syncResult && syncResult.transferred === false)
+      ? `(${syncResult.paid_count}/${syncResult.total_count} component PIs advance paid — Warehouse New Order will auto-transfer once ALL component PIs are paid.)`
+      : 'All component PIs advance paid — transferred to Warehouse New Orders as 1 combined order.';
+
     return res.status(200).json({
       status: 'success',
-      message: `Bank payment (${targetMilestone}) recorded for PI #${pi.pi_number}. Status: ${pi.payment.payment_status}. Transferred to Warehouse New Orders.`,
+      message: `Bank payment (${targetMilestone}) recorded for PI #${pi.pi_number}. Status: ${pi.payment.payment_status}. ${transferMsg}`,
+      warehouse_sync: syncResult,
       data: pi
     });
   } catch (err) {

@@ -1,5 +1,6 @@
 import React from "react";
 import { FiArrowLeft, FiPlus, FiMinus, FiArrowRight, FiCheckCircle, FiSun, FiLayers } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function Step5Quantity({
   selectedSolution,
@@ -8,6 +9,7 @@ export default function Step5Quantity({
   onBack,
   onProceed,
 }) {
+  const { t } = useLanguage();
   const rawCap = selectedSolution?.capacity_kw || selectedSolution?.capacity || 0;
   const capacityPerKit = typeof rawCap === "number" && !isNaN(rawCap) ? rawCap : (parseFloat(String(rawCap).replace(/kw/ig, '').trim()) || 0);
   const totalKw = Math.round(capacityPerKit * quantity * 100) / 100;
@@ -19,10 +21,10 @@ export default function Step5Quantity({
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-            Step 2: Project Quantity & Capacity
+            {t("kmm_s5_title")}
           </h2>
           <p className="text-sm text-slate-500 mt-1">
-            Specify how many kits are required for this site deployment
+            {t("kmm_s5_sub")}
           </p>
         </div>
         <button
@@ -30,7 +32,7 @@ export default function Step5Quantity({
           onClick={onBack}
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition"
         >
-          <FiArrowLeft className="w-3.5 h-3.5" /> Back to Kits
+          <FiArrowLeft className="w-3.5 h-3.5" /> {t("kmm_s5_back")}
         </button>
       </div>
 
@@ -42,19 +44,19 @@ export default function Step5Quantity({
           </div>
           <div>
             <div className="text-xs font-semibold uppercase text-primary dark:text-blue-400">
-              Selected ComboKit
+              {t("kmm_s5_selected_kit")}
             </div>
             <h3 className="lg font-bold text-slate-900 dark:text-slate-100">
               {selectedSolution?.name}
             </h3>
             <p className="text-xs text-slate-500 font-mono mt-0.5">
-              {selectedSolution?.capacity_kw} kW • {selectedSolution?.brand_name || "Solarkits Certified"}
+              {selectedSolution?.capacity_kw} kW • {selectedSolution?.brand_name || t("kmm_default_brand")}
             </p>
           </div>
         </div>
 
         <div className="text-right">
-          <div className="text-xs text-slate-400 font-semibold uppercase">Unit Price</div>
+          <div className="text-xs text-slate-400 font-semibold uppercase">{t("kmm_s5_unit_price")}</div>
           <div className="text-base font-bold text-slate-900 dark:text-slate-100 font-mono">
             ₹{unitPrice.toLocaleString("en-IN")}
           </div>
@@ -64,7 +66,7 @@ export default function Step5Quantity({
       {/* Quantity Selector Card */}
       <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-6 text-center">
         <label className="block text-sm font-bold uppercase tracking-wider text-slate-500">
-          Enter Quantity (Number of Kits)
+          {t("kmm_s5_enter_qty")}
         </label>
 
         <div className="flex items-center justify-center gap-4">
@@ -107,7 +109,7 @@ export default function Step5Quantity({
                   : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-primary"
                 }`}
             >
-              {q} {q === 1 ? "Kit" : "Kits"}
+              {q} {q === 1 ? t("kmm_s5_kit_singular") : t("kmm_s5_kit_plural")}
             </button>
           ))}
         </div>
@@ -115,13 +117,13 @@ export default function Step5Quantity({
         {/* Live Calculation Bar */}
         <div className="grid grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
           <div>
-            <div className="text-xs uppercase font-semibold text-slate-400">Total Capacity</div>
+            <div className="text-xs uppercase font-semibold text-slate-400">{t("kmm_s5_total_cap")}</div>
             <div className="text-xl font-black text-primary dark:text-blue-400 font-mono">
               {totalKw} kW
             </div>
           </div>
           <div>
-            <div className="text-xs uppercase font-semibold text-slate-400">Kit Subtotal</div>
+            <div className="text-xs uppercase font-semibold text-slate-400">{t("kmm_s5_kit_subtotal")}</div>
             <div className="text-xl font-black text-slate-900 dark:text-slate-100 font-mono">
               ₹{totalKitCost.toLocaleString("en-IN")}
             </div>
@@ -134,7 +136,7 @@ export default function Step5Quantity({
           onClick={onProceed}
           className="w-full py-3.5 px-6 rounded-xl text-base font-bold text-white bg-primary hover:bg-primary-hover active:scale-98 shadow-xl shadow-primary/25 transition cursor-pointer flex items-center justify-center gap-2"
         >
-          <span>Calculate Margin & Project BOM</span>
+          <span>{t("kmm_s5_cta")}</span>
           <FiArrowRight className="w-5 h-5" />
         </button>
       </div>

@@ -22,6 +22,7 @@ import {
 } from "react-icons/fi";
 import { INDIAN_STATES_DISTRICTS, getClustersForState } from "../../data/territoryData";
 import api from "../../services/api";
+import { trackEvent } from "../../utils/ga4";
 import ClusterTerritoryMap from "./ClusterTerritoryMap";
 import { getTelemetryContext, trackFormSubmission } from "../../utils/websiteTelemetry";
 
@@ -483,10 +484,18 @@ export default function LeadCaptureModal({
       // 1. Submit to Backend API
       await api.post("/india/v1/reseller/leads/submit", payload);
       trackFormSubmission(actionType || "franchise_modal");
+      trackEvent("generate_lead", {
+        form_key: actionType || "franchise_modal",
+        item_category: formData.businessType || "reseller_lead",
+      });
     } catch (err) {
       console.warn("Backend lead submit note, trying fallback:", err);
       try {
         await api.post("/resellers/leads/submit", payload);
+        trackEvent("generate_lead", {
+          form_key: actionType || "franchise_modal",
+          item_category: formData.businessType || "reseller_lead",
+        });
       } catch (err2) {
         console.warn("Fallback lead submit note:", err2);
       }

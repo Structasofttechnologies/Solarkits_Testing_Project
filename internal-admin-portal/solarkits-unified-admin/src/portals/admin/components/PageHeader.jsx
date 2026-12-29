@@ -24,7 +24,7 @@ const PageHeader = ({
       
       <div className="relative px-4 py-5 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
         <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-4 sm:gap-6 min-w-0">
-          <div className="flex items-start gap-3 sm:gap-5 min-w-0 flex-1">
+          <div className="flex items-start gap-3 sm:gap-5 min-w-[240px] flex-1">
             {Icon && (
               <div className="w-11 h-11 sm:w-16 sm:h-16 bg-white/20 backdrop-blur-md rounded-xl sm:rounded-2xl flex items-center justify-center border border-white/30 shadow-lg shrink-0">
                 {React.isValidElement(Icon) ? (
@@ -34,7 +34,7 @@ const PageHeader = ({
                 ) : null}
               </div>
             )}
-            <div className="min-w-0 flex-1">
+            <div className="min-w-[200px] flex-1">
               {/* Breadcrumbs */}
               <nav className="flex flex-wrap items-center gap-x-2 gap-y-1 text-white/70 text-[11px] sm:text-xs font-medium mb-2 sm:mb-3 uppercase tracking-wider min-w-0">
                 <Link to="/admin-panel/home" className="hover:text-white transition-colors flex items-center gap-1 shrink-0">
@@ -61,11 +61,11 @@ const PageHeader = ({
                 })}
               </nav>
 
-              <h1 className="text-xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight mb-1.5 sm:mb-2 break-words [overflow-wrap:anywhere]">
+              <h1 className="text-xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight mb-1.5 sm:mb-2">
                 {title}
               </h1>
               {displaySubtitle && (
-                <p className="text-white/80 text-sm sm:text-base lg:text-lg max-w-2xl font-medium break-words [overflow-wrap:anywhere]">
+                <p className="text-white/80 text-sm sm:text-base lg:text-lg max-w-2xl font-medium">
                   {displaySubtitle}
                 </p>
               )}

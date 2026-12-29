@@ -72,18 +72,21 @@ const sendOTP = async (to, title = "Your Verification Code", message = "Use this
   }
 };
 
-const send_mail = async (to, subject, message) => {
+const send_mail = async (to, subject, message, plainText = null) => {
   try {
-    await transporter.sendMail({
+    const mailOptions = {
       from: getOtpFromHeader('SolarKits Ecosystem'),
       to,
       subject,
       html: message,
-    });
-    return true;
+    };
+    if (plainText) mailOptions.text = String(plainText);
+    const info = await transporter.sendMail(mailOptions);
+    console.log(`[SMTP Mail] Sent to ${to} | MessageId: ${info?.messageId || 'ok'}`);
+    return { sent: true, messageId: info?.messageId || null };
   } catch (error) {
-    console.error('Error sending OTP email:', error.message || error);
-    throw new Error('Failed to send OTP email');
+    console.error(`[SMTP Mail Error] To ${to}:`, error.message || error);
+    throw new Error(error.message || 'Failed to send email');
   }
 };
 

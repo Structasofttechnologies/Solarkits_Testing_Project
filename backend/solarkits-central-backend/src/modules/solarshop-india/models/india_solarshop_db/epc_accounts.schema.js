@@ -19,7 +19,15 @@ const schema = new mongoose.Schema({
   // --- EPC Classification Type ---
   epc_type:                 { type: String, default: null, trim: true },
   epc_type_id:              { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
-  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', null], default: null },
+  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', 'pending_gst_date', null], default: null },
+  epc_tag_ids:              [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_types' }],
+  epc_tags:                 [{ type: String, trim: true }],
+  gstin_registered_at:      { type: Date, default: null },
+  gst_state_code:           { type: String, default: null, trim: true },
+  gst_district_id:          { type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2', default: null },
+  gst_pincode:              { type: String, default: null, trim: true },
+  gst_location_category:    { type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'], default: 'unclassified', index: true },
+  classification_snapshot:  { type: mongoose.Schema.Types.Mixed, default: null },
 
   // --- Phase 5: Reseller Onboarding Pipeline (backward-compatible) ---
   onboarded_by_reseller_id: { type: mongoose.Schema.Types.ObjectId, ref: 'resellers', default: null },
@@ -55,6 +63,7 @@ const schema = new mongoose.Schema({
   permissions:              [{ type: String, default: 'all' }],
   parent_account_id:        { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', default: null },
   assigned_districts:       [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2' }],
+  assigned_warehouses:      [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_warehouses' }],
   is_active:                { type: Boolean, default: true },
   last_activity_at:         { type: Date, default: null },
   last_login_at:            { type: Date, default: null },
@@ -84,8 +93,22 @@ const schema = new mongoose.Schema({
     updated_at: { type: Date, default: Date.now },
     summary:    { type: String, default: '' }
   }],
+  selected_warehouses: [{
+    warehouse_id:   { type: mongoose.Schema.Types.ObjectId, required: true },
+    warehouse_code: { type: String, default: '' },
+    warehouse_name: { type: String, default: '' },
+    warehouse_type: { type: String, default: '' },
+    state_name:     { type: String, default: '' },
+    address:        { type: String, default: '' },
+    pincode:        { type: String, default: '' },
+    manager_name:   { type: String, default: '' },
+    manager_phone:  { type: String, default: '' },
+    manager_email:  { type: String, default: '' },
+    added_at:       { type: Date, default: Date.now }
+  }],
 
   deleted_at: { type: Date, default: null },
+  preferred_language: { type: String, enum: ['en', 'hi', 'gu', 'mr', 'te', null], default: null },
   signup_ip:  { type: String, default: null, trim: true, index: true }
 }, { 
   collection: 'epc_accounts', 

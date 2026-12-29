@@ -1333,6 +1333,7 @@ exports.inward_material = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -1655,6 +1656,32 @@ exports.initiate_dispatch = async (req, res) => {
       });
     }
 
+    // Check 0.5 (Plan B v2): Enforce Permanent PO Warehouse & Serviceable PIN Lock at Dispatch Gate
+    if (order.po_origin?.is_po_drawdown && order.po_origin?.parent_po_id) {
+      try {
+        const { FpoOrder } = require('../../admin-panel/models/india_solarshop_db');
+        const { enforcePoWarehouseOnReorderOrDispatch } = require('../../admin-panel/services/poWarehouseLock.service');
+        const parentPo = await FpoOrder.findById(order.po_origin.parent_po_id).lean();
+        if (parentPo) {
+          await enforcePoWarehouseOnReorderOrDispatch({
+            parentPoDoc: parentPo,
+            requested_warehouse_id: order.warehouse_id || null,
+            delivery_address: {
+              state_name: order.destination?.state || null,
+              district_name: order.destination?.district || null,
+              pincode: order.destination?.pincode || null,
+            },
+          });
+        }
+      } catch (poLockErr) {
+        return res.status(poLockErr.statusCode || 403).json({
+          status: 'error',
+          code: poLockErr.code || 'PO_WAREHOUSE_LOCKED',
+          message: poLockErr.message || 'Dispatch blocked by PO warehouse lock.',
+        });
+      }
+    }
+
     // Check 1: E-Way Bill must be generated and valid
     if (order.eway_bill.status !== 'generated' || !order.eway_bill.eway_bill_number) {
       return res.status(400).json({
@@ -1833,6 +1860,7 @@ exports.send_customer_otp = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2210,6 +2238,7 @@ exports.send_for_delivery = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2251,6 +2280,7 @@ exports.toggle_ungroup = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2309,6 +2339,7 @@ exports.account_remove_epc = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2377,6 +2408,7 @@ exports.verify_epc_payment = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2511,6 +2543,7 @@ exports.dispatch_for_delivery = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2616,6 +2649,7 @@ exports.record_inward_discrepancy = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2681,6 +2715,7 @@ exports.update_supply_status = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2799,6 +2834,7 @@ exports.update_kit_assembly = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2910,6 +2946,7 @@ exports.allocate_preassembled_kit = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',

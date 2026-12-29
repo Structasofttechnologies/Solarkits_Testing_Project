@@ -10,6 +10,7 @@ import {
 } from "react-icons/fi";
 import Dialog from "./Dialog";
 import Button from "./Button";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -22,6 +23,7 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
  *   Step 3 → Success screen → "Continue to Checkout"
  */
 export default function GstVerificationDialog({ isOpen, onClose, stateId, onVerified }) {
+  const { t } = useLanguage();
   const [step, setStep] = useState(1); // 1 | 2 | 3
   const [gstin, setGstin] = useState("");
   const [phone, setPhone] = useState("");
@@ -56,11 +58,11 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
     const formattedPhone = phone.trim().replace(/\D/g, "");
 
     if (formattedGstin.length !== 15) {
-      setErrorMsg("GSTIN must be exactly 15 characters.");
+      setErrorMsg(t("gst_err_gstin_length"));
       return;
     }
     if (!/^[6-9]\d{9}$/.test(formattedPhone)) {
-      setErrorMsg("Please enter a valid 10-digit Indian mobile number.");
+      setErrorMsg(t("gst_err_phone_invalid"));
       return;
     }
 
@@ -79,12 +81,11 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
         startResendTimer();
         setStep(2);
       } else {
-        setErrorMsg(response.data?.message || "Failed to send OTP. Please try again.");
+        setErrorMsg(response.data?.message || t("gst_err_otp_send"));
       }
     } catch (err) {
       setErrorMsg(
-        err.response?.data?.message ||
-          "Failed to send OTP. Please verify your details and try again."
+        err.response?.data?.message || t("gst_err_otp_send_verify")
       );
     } finally {
       setLoading(false);
@@ -97,7 +98,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
     setErrorMsg("");
 
     if (!otp || otp.trim().length < 4) {
-      setErrorMsg("Please enter a valid OTP.");
+      setErrorMsg(t("gst_err_otp_invalid"));
       return;
     }
 
@@ -129,11 +130,11 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
           if (onVerified) onVerified(gstRes.data.data);
         }
       } else {
-        setErrorMsg(gstRes.data?.message || "GST verification failed.");
+        setErrorMsg(gstRes.data?.message || t("gst_err_verify_failed"));
       }
     } catch (err) {
       setErrorMsg(
-        err.response?.data?.message || "Verification failed. Please try again."
+        err.response?.data?.message || t("gst_err_try_again")
       );
     } finally {
       setLoading(false);
@@ -153,13 +154,13 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
     setResendTimer(0);
   };
 
-  const stepLabels = ["GST + Phone", "Verify OTP", "Verified!"];
+  const stepLabels = [t("gst_step_1"), t("gst_step_2"), t("gst_step_3")];
 
   return (
     <Dialog
       isOpen={isOpen}
       onClose={() => { handleReset(); onClose(); }}
-      title="GST Tax Compliance Verification"
+      title={t("gst_dialog_title")}
       size="sm"
     >
       <div className="py-2">
@@ -222,36 +223,36 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
                 <FiShield size={26} />
               </div>
               <h3 className="text-base font-black text-text-primary">
-                Verify Your GST Details
+                {t("gst_step1_heading")}
               </h3>
               <p className="text-text-secondary text-xs mt-1 leading-relaxed">
-                Enter your GSTIN and mobile number. An OTP will be sent to that number to proceed with checkout.
+                {t("gst_step1_sub")}
               </p>
             </div>
 
             {/* GSTIN Field */}
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                GSTIN Number <span className="text-danger">*</span>
+                {t("gst_label_gstin")} <span className="text-danger">*</span>
               </label>
               <input
                 type="text"
                 value={gstin}
                 onChange={(e) => setGstin(e.target.value.toUpperCase())}
                 maxLength={15}
-                placeholder="e.g. 24AAAEE1234A1Z5"
+                placeholder={t("gst_placeholder_gstin")}
                 required
                 className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-mono font-bold text-text-primary focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all placeholder:font-sans placeholder:font-normal tracking-widest"
               />
               <p className="text-[10px] text-text-muted mt-1">
-                15-character GST Identification Number
+                {t("gst_hint_gstin")}
               </p>
             </div>
 
             {/* Phone Number Field */}
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Mobile Number <span className="text-danger">*</span>
+                {t("gst_label_phone")} <span className="text-danger">*</span>
               </label>
               <div className="relative">
                 <div className="absolute left-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
@@ -265,13 +266,13 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
                   value={phone}
                   onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
                   maxLength={10}
-                  placeholder="10-digit mobile number"
+                  placeholder={t("gst_placeholder_phone")}
                   required
                   className="w-full pl-16 pr-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all placeholder:font-normal"
                 />
               </div>
               <p className="text-[10px] text-text-muted mt-1">
-                OTP will be sent to this number for checkout verification
+                {t("gst_hint_phone")}
               </p>
             </div>
 
@@ -287,10 +288,10 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
               {loading ? (
                 <span className="flex items-center gap-2">
                   <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin inline-block" />
-                  Sending OTP...
+                  {t("gst_sending_otp")}
                 </span>
               ) : (
-                "Verify GST & Send OTP"
+                t("gst_send_otp_btn")
               )}
             </Button>
           </form>
@@ -306,15 +307,14 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
                 <FiKey size={26} />
               </div>
               <h3 className="text-base font-black text-text-primary">
-                Enter Verification Code
+                {t("gst_step2_heading")}
               </h3>
               <p className="text-text-secondary text-xs mt-1 leading-relaxed">
-                OTP sent via <span className="font-black text-primary">SMS & WhatsApp</span> to{" "}
-                <span className="font-black text-text-primary">
-                  +91 {phone.replace(/(\d{5})(\d{5})/, "$1 $2")}
-                </span>{" "}
-                for GSTIN{" "}
-                <span className="font-mono font-bold text-primary">{gstin}</span>
+                {t("gst_step2_sub", {
+                  channel: t("gst_channel_sms_wa"),
+                  phone: `+91 ${phone.replace(/(\d{5})(\d{5})/, "$1 $2")}`,
+                  gstin,
+                })}
               </p>
             </div>
 
@@ -322,10 +322,10 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-black text-text-secondary uppercase tracking-wider block">
-                  OTP Code <span className="text-danger">*</span>
+                  {t("gst_label_otp")} <span className="text-danger">*</span>
                 </label>
                 <span className="text-[11px] font-bold text-text-muted bg-surface-hover px-2 py-0.5 rounded-md border border-border">
-                  Simulator / Test: <span className="font-mono text-primary font-black">1234</span>
+                  {t("gst_test_otp_hint")} <span className="font-mono text-primary font-black">1234</span>
                 </span>
               </div>
               <input
@@ -333,7 +333,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 maxLength={6}
-                placeholder="Enter OTP (Test: 1234)"
+                placeholder={t("gst_placeholder_otp")}
                 autoFocus
                 required
                 className="w-full px-3.5 py-3 bg-surface border border-border rounded-xl text-xl font-mono font-black text-text-primary text-center tracking-[0.3em] focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all placeholder:text-sm placeholder:tracking-normal placeholder:font-normal placeholder:text-center"
@@ -350,7 +350,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
                 leftIcon={<FiArrowLeft />}
                 className="flex-1 border border-border"
               >
-                Back
+                {t("gst_back_btn")}
               </Button>
               <Button
                 type="submit"
@@ -361,10 +361,10 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
                 {loading ? (
                   <span className="flex items-center gap-2">
                     <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin inline-block" />
-                    Verifying...
+                    {t("gst_verifying")}
                   </span>
                 ) : (
-                  "Verify OTP"
+                  t("gst_verify_otp_btn")
                 )}
               </Button>
             </div>
@@ -373,7 +373,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
             <div className="text-center pt-1">
               {resendTimer > 0 ? (
                 <p className="text-xs text-text-muted font-semibold">
-                  Resend OTP in{" "}
+                  {t("gst_resend_in")}{" "}
                   <span className="text-primary font-black">{resendTimer}s</span>
                 </p>
               ) : (
@@ -383,7 +383,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
                   disabled={loading}
                   className="text-primary hover:text-primary-end text-xs font-bold underline underline-offset-2 disabled:opacity-50"
                 >
-                  Didn&apos;t receive OTP? Resend
+                  {t("gst_resend_btn")}
                 </button>
               )}
             </div>
@@ -402,12 +402,12 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
             </div>
             <div>
               <h3 className="text-lg font-black text-text-primary">
-                {isPendingAdmin ? "GSTIN Verification Pending Admin Review" : "GST Verified Successfully!"}
+                {isPendingAdmin ? t("gst_pending_heading") : t("gst_verified_heading")}
               </h3>
               <p className="text-text-secondary text-sm mt-1">
                 {isPendingAdmin
-                  ? "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout."
-                  : "Your business credentials are verified. You can now proceed to checkout."}
+                  ? t("gst_pending_sub")
+                  : t("gst_verified_sub")}
               </p>
             </div>
 
@@ -415,21 +415,21 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
             {companyDetails && (
               <div className="bg-surface-hover border border-border rounded-xl p-4 text-left space-y-2.5 text-xs">
                 <div className="flex justify-between items-start gap-2">
-                  <span className="text-text-muted font-semibold shrink-0">Legal Name</span>
+                  <span className="text-text-muted font-semibold shrink-0">{t("gst_legal_name")}</span>
                   <span className="font-bold text-text-primary text-right">{companyDetails.legal_name}</span>
                 </div>
                 {companyDetails.trade_name && (
                   <div className="flex justify-between items-start gap-2">
-                    <span className="text-text-muted font-semibold shrink-0">Trade Name</span>
+                    <span className="text-text-muted font-semibold shrink-0">{t("gst_trade_name")}</span>
                     <span className="font-bold text-text-primary text-right">{companyDetails.trade_name}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-start gap-2">
-                  <span className="text-text-muted font-semibold shrink-0">GST Number</span>
+                  <span className="text-text-muted font-semibold shrink-0">{t("gst_gst_number")}</span>
                   <span className="font-mono font-bold text-primary text-right">{companyDetails.gst_number || gstin}</span>
                 </div>
                 <div className="flex justify-between items-start gap-2">
-                  <span className="text-text-muted font-semibold shrink-0">Verified Mobile</span>
+                  <span className="text-text-muted font-semibold shrink-0">{t("gst_verified_mobile")}</span>
                   <span className="font-bold text-text-primary text-right">
                     +91 {phone.replace(/(\d{5})(\d{5})/, "$1 $2")}
                   </span>
@@ -444,7 +444,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
               leftIcon={<FiCheckCircle size={16} />}
               className="py-3 bg-gradient-to-r from-primary to-primary-end font-bold rounded-xl"
             >
-              {isPendingAdmin ? "OK, I'll Wait for Admin Verification" : "Continue to Checkout"}
+              {isPendingAdmin ? t("gst_wait_admin_btn") : t("gst_continue_checkout_btn")}
             </Button>
           </div>
         )}

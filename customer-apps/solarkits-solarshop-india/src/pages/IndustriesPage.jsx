@@ -9,6 +9,7 @@ import MediaFilterToolbar from "../components/industries/MediaFilterToolbar";
 import MediaCard from "../components/industries/MediaCard";
 import MediaLightboxModal from "../components/industries/MediaLightboxModal";
 import IndustryInquiryModal from "../components/industries/IndustryInquiryModal";
+import Seo from "../components/Seo";
 import {
   getPublicIndustries,
   getPublicIndustryContent,
@@ -54,8 +55,6 @@ export default function IndustriesPage() {
 
   // 1. Initial load of active Industries
   useEffect(() => {
-    document.title = "Industry Solar Solutions & Media Showcase — SolarKits India";
-
     getPublicIndustries().then((list) => {
       setIndustries(list);
 
@@ -158,8 +157,17 @@ export default function IndustriesPage() {
     setIsInquiryOpen(true);
   };
 
+  const seoTitle = activeIndustry?.name
+    ? `${activeIndustry.name} Solar Solutions — SolarKits India`
+    : "Industry Solar Solutions & Media Showcase — SolarKits India";
+  const seoDescription = activeIndustry?.description
+    ? activeIndustry.description
+    : "Explore certified On-Grid, Off-Grid, and Hybrid solar kit solutions for residential, commercial, agricultural, and industrial projects across India.";
+  const seoPath = activeIndustry?.slug ? `/industries/${activeIndustry.slug}` : "/industries";
+
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-900 flex flex-col">
+      <Seo title={seoTitle} description={seoDescription} path={seoPath} />
       {/* Universal Fixed Navigation */}
       <Navbar />
 

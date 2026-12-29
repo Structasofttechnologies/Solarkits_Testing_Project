@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   MdSearch,
   MdRefresh,
@@ -42,21 +43,25 @@ export default function DirectEpcTransactions() {
   const [journeyOrder, setJourneyOrder] = useState(null);
 
   useEffect(() => {
-    fetchDirectOrders();
+    fetchDirectOrders(false);
   }, [page, statusFilter]);
 
   useEffect(() => {
     const handlePaymentReceived = (event) => {
       console.log("⚡ [DirectEpcTransactions] Live payment event received, refreshing direct orders...", event.detail);
-      fetchDirectOrders();
+      fetchDirectOrders(true);
     };
 
     window.addEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
     return () => window.removeEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
   }, []);
 
-  const fetchDirectOrders = async () => {
-    setLoading(true);
+  useSmartAutoRefresh(["orders", "accounts", "quotes", "notifications"], () => {
+    fetchDirectOrders(true);
+  });
+
+  const fetchDirectOrders = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = { page, limit };
       if (statusFilter !== "all") params.status = statusFilter;
@@ -71,7 +76,7 @@ export default function DirectEpcTransactions() {
     } catch (err) {
       console.error("Error fetching direct epc transactions:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 

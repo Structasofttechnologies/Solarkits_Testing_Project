@@ -17,6 +17,7 @@ import HowItWorks from "./landing/HowItWorks";
 import CtaBanner from "./landing/CtaBanner";
 import FooterSection from "./landing/FooterSection";
 import { getWebsiteLandingContent } from "../services/websiteContentService";
+import Seo from "../components/Seo";
 
 const getStoreBaseUrl = () => {
   const isLocal =
@@ -112,7 +113,6 @@ export default function HowItWorksPage() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = "How It Works — Pre-Engineered Solar Kits | SolarKits India";
 
     getWebsiteLandingContent()
       .then((data) => {
@@ -121,16 +121,20 @@ export default function HowItWorksPage() {
       .catch(() => {});
   }, []);
 
-  const openStore = (category) => {
+  const getStoreUrl = (category) => {
     const storeBase = getStoreBaseUrl();
-    const url = category
+    return category
       ? `${storeBase}/shop?category=${encodeURIComponent(category)}`
       : `${storeBase}/shop`;
-    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   return (
     <div style={{ fontFamily: "'Inter', 'Outfit', system-ui, sans-serif", background: "#fff", color: "#0f172a" }}>
+      <Seo
+        title="How It Works — Pre-Engineered Solar Kits | SolarKits India"
+        description="Learn how SolarKits pre-engineered On-Grid, Off-Grid, and Hybrid solar kits go from sizing verification to insured pan-India delivery."
+        path="/how-it-works"
+      />
       <Navbar />
 
       {/* Branded Hero Banner */}
@@ -217,8 +221,10 @@ export default function HowItWorksPage() {
             </p>
 
             <div style={{ display: "flex", gap: "14px", justifyContent: "center", flexWrap: "wrap" }}>
-              <button
-                onClick={() => openStore()}
+              <a
+                href={getStoreUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
                 style={{
                   padding: "14px 28px",
                   background: "linear-gradient(135deg, #f49222, #dd7e13)",
@@ -233,10 +239,11 @@ export default function HowItWorksPage() {
                   gap: "8px",
                   boxShadow: "0 10px 28px rgba(244,146,34,0.35)",
                   fontFamily: "inherit",
+                  textDecoration: "none",
                 }}
               >
                 Browse Solar Store <FiArrowRight />
-              </button>
+              </a>
 
               <a
                 href="#how-it-works"
@@ -368,8 +375,10 @@ export default function HowItWorksPage() {
                   ))}
                 </ul>
 
-                <button
-                  onClick={() => openStore(kit.category)}
+                <a
+                  href={getStoreUrl(kit.category)}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   style={{
                     width: "100%",
                     padding: "11px 16px",
@@ -385,10 +394,12 @@ export default function HowItWorksPage() {
                     justifyContent: "center",
                     gap: "8px",
                     fontFamily: "inherit",
+                    textDecoration: "none",
+                    boxSizing: "border-box",
                   }}
                 >
                   Explore {kit.category} Kits <FiArrowRight />
-                </button>
+                </a>
               </div>
             ))}
           </div>

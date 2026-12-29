@@ -67,6 +67,34 @@ export const syncCartWithBackend = createAsyncThunk(
             source_page: 'store_cart',
             idempotency_key: `sync_${lastItem.cartItemId || lastItem.id}_${cart.length}`
           }).catch(() => { });
+
+          const cartValue = cart.reduce((sum, it) => {
+            const q = Number(it.qty || it.quantity || 1);
+            const p = Number(it.ourPrice || it.price || it.selling_price_inr || 0);
+            const d = Number(it.delivery_cost || 0);
+            return sum + q * p + d;
+          }, 0);
+          const mappedLeadItems = cart.map((it) => {
+            const q = Number(it.qty || it.quantity || 1);
+            const p = Number(it.ourPrice || it.price || it.selling_price_inr || 0);
+            return {
+              kit_id: it.kit_id || it.id || null,
+              variant_id: it.variant_id || null,
+              kit_name: it.kitName || it.title || it.name || "Solar Kit",
+              qty: q,
+              unit_price: p,
+              line_total: q * p,
+            };
+          });
+          axiosInstance.post("/india/v1/shop/cart/lead-event", {
+            event_type: "cart_updated",
+            state_id: slice.selectedState?.id || slice.selectedState?._id || null,
+            state_name: slice.selectedState?.name || slice.selectedState?.state_name || null,
+            district_id: slice.selectedDistrict?.id || slice.selectedDistrict?._id || null,
+            district_name: slice.selectedDistrict?.name || null,
+            cart_value: cartValue,
+            items: mappedLeadItems,
+          }).catch(() => { });
         }
       }
 
@@ -209,6 +237,31 @@ const generateCartItemId = (kitId, variantIndex, districtId) => {
 };
 
 // ─────────────────────────────────────────────────────────────────
+export const getCartItemOrderType = (item) => {
+  if (!item) return "loose_order";
+  if (item.is_trial_kit || item.isTrialKit || item.order_type === "trial_order") return "trial_order";
+  if (item.order_type === "po_order" || item.order_type === "po" || item.order_type === "bulk_po") return "po_order";
+  return "loose_order";
+};
+
+const ORDER_TYPE_LABELS = {
+  loose_order: "Loose Order",
+  po_order: "Bulk Order",
+  trial_order: "Trial Kit Order",
+};
+
+export const getCartConflictMessage = (cartItems = [], incomingItemOrType = "loose_order") => {
+  if (!Array.isArray(cartItems) || cartItems.length === 0) return null;
+  const incomingType = typeof incomingItemOrType === "string"
+    ? getCartItemOrderType({ order_type: incomingItemOrType })
+    : getCartItemOrderType(incomingItemOrType);
+  const existingTypes = Array.from(new Set(cartItems.map(getCartItemOrderType)));
+  if (existingTypes.length === 1 && existingTypes[0] === incomingType) return null;
+  const existingLabel = existingTypes.map((typeKey) => ORDER_TYPE_LABELS[typeKey] || typeKey).join(" & ");
+  const incomingLabel = ORDER_TYPE_LABELS[incomingType] || incomingType;
+  return `Your cart already contains ${existingLabel} item(s). ${existingLabel} and ${incomingLabel} cannot be placed together in the same cart — please complete or clear your current cart first.`;
+};
+
 // Slice
 // ─────────────────────────────────────────────────────────────────
 const slice = createSlice({
@@ -287,6 +340,31 @@ const slice = createSlice({
     // ── Regular Cart ────────────────────────────────────────────
     addToCart: (state, action) => {
       const payload = action.payload;
+      const incomingConflict = getCartConflictMessage(state.cart, payload);
+      if (incomingConflict) {
+        state.alert = { status: "error", message: incomingConflict, undoItem: null };
+        return;
+      }
+
+      const incomingStateId = payload?.state_id || payload?.stateId || state.selectedState?.id || state.selectedState?._id || state.selectedDistrict?.state_id || state.selectedDistrict?.parent_id || null;
+      const incomingStateName = payload?.state_name || payload?.stateName || payload?.delivery_state || state.selectedState?.name || state.selectedDistrict?.state_name || null;
+      const incomingDistrictId = payload?.districtId || payload?.district_id || state.selectedDistrict?.id || state.selectedDistrict?._id || null;
+      const incomingDistrictName = payload?.districtName || payload?.district_name || state.selectedDistrict?.name || null;
+
+      // For loose orders, enforce single add-to-cart state per cart
+      const incomingType = getCartItemOrderType(payload);
+      if (incomingType === "loose_order" && incomingStateName && state.cart.length > 0) {
+        const existingStateItem = state.cart.find((c) => getCartItemOrderType(c) === "loose_order" && (c.state_name || c.stateName || c.delivery_state));
+        const existingStateName = existingStateItem?.state_name || existingStateItem?.stateName || existingStateItem?.delivery_state || null;
+        if (existingStateName && existingStateName.trim().toLowerCase() !== incomingStateName.trim().toLowerCase()) {
+          state.alert = {
+            status: "error",
+            message: `Your loose cart already contains item(s) added from ${existingStateName}. Complete or clear that cart before adding loose items from ${incomingStateName}.`,
+            undoItem: null,
+          };
+          return;
+        }
+      }
 
       // Handle direct catalogue items (e.g. EPC product catalogue)
       if (payload && (payload.is_catalogue_item || payload.listing_id || payload.item_type === 'product')) {
@@ -350,6 +428,13 @@ const slice = createSlice({
             milestone_group_key: directMilestones?.config_id
               ? `config_${directMilestones.config_id}`
               : `adv_${directMilestones.advance_percentage || 30}_rem_${directMilestones.remaining_percentage || 70}`,
+            districtId: incomingDistrictId,
+            districtName: incomingDistrictName,
+            state_id: incomingStateId,
+            stateId: incomingStateId,
+            state_name: incomingStateName,
+            stateName: incomingStateName,
+            delivery_state: incomingStateName,
             variants: [
               {
                 productTier: payload.sku_code || payload.productTier || 'Standard Tier-1',
@@ -424,7 +509,7 @@ const slice = createSlice({
         const deliveryCost = Number(payload?.delivery_cost || 0);
         const deliveryPincode = payload?.delivery_pincode || null;
         const deliveryDistrict = payload?.delivery_district || districtName;
-        const deliveryState = payload?.delivery_state || null;
+        const deliveryState = payload?.delivery_state || incomingStateName || null;
         const deliveryEstimatedDays = payload?.delivery_estimated_days || null;
 
         const cartItemId = isTrialKit
@@ -477,6 +562,9 @@ const slice = createSlice({
           qty: requestedQty,
           is_trial_kit: isTrialKit,
           trial_kit_quantity: isTrialKit ? (payload?.trial_kit_quantity || requestedQty) : null,
+          trial_source_order_type: isTrialKit ? (payload?.trial_source_order_type || null) : null,
+          linked_po_quote_request_id: isTrialKit ? (payload?.linked_po_quote_request_id || null) : null,
+          order_type: isTrialKit ? 'trial_order' : (payload?.order_type || null),
           future_intent: isTrialKit ? (payload?.future_intent || null) : null,
           delivery_cost: deliveryCost,
           delivery_pincode: deliveryPincode,
@@ -505,6 +593,10 @@ const slice = createSlice({
           availableStock: liveAvailable,
           districtId,
           districtName,
+          state_id: incomingStateId,
+          stateId: incomingStateId,
+          state_name: incomingStateName || deliveryState,
+          stateName: incomingStateName || deliveryState,
           payment_milestones: kitMilestoneData,
           milestone_group_key: milestoneGroupKey,
         };
@@ -524,6 +616,15 @@ const slice = createSlice({
         if (exists) {
           if (payload?.future_intent) {
             exists.future_intent = payload.future_intent;
+          }
+          if (payload?.trial_source_order_type) {
+            exists.trial_source_order_type = payload.trial_source_order_type;
+          }
+          if (payload?.linked_po_quote_request_id) {
+            exists.linked_po_quote_request_id = payload.linked_po_quote_request_id;
+          }
+          if (payload?.order_type && !exists.is_trial_kit) {
+            exists.order_type = payload.order_type;
           }
           if (replaceQty) {
             exists.qty = requestedQty;
@@ -713,6 +814,15 @@ const slice = createSlice({
           if (payload?.future_intent) {
             exists.future_intent = payload.future_intent;
           }
+          if (payload?.trial_source_order_type) {
+            exists.trial_source_order_type = payload.trial_source_order_type;
+          }
+          if (payload?.linked_po_quote_request_id) {
+            exists.linked_po_quote_request_id = payload.linked_po_quote_request_id;
+          }
+          if (payload?.order_type && !exists.is_trial_kit) {
+            exists.order_type = payload.order_type;
+          }
           if (replaceQty) {
             // Directly set the qty (used when switching between order quantity tiers)
             exists.qty = requestedQty;
@@ -876,7 +986,25 @@ const slice = createSlice({
 
     addCustomKitToCart: (state, action) => {
       const customKit = action.payload;
-      state.cart.push(customKit);
+      const customConflict = getCartConflictMessage(state.cart, customKit);
+      if (customConflict) {
+        state.alert = { status: "error", message: customConflict, undoItem: null };
+        return;
+      }
+      const customStateId = customKit?.state_id || customKit?.stateId || state.selectedState?.id || state.selectedState?._id || state.selectedDistrict?.state_id || state.selectedDistrict?.parent_id || null;
+      const customStateName = customKit?.state_name || customKit?.stateName || customKit?.delivery_state || state.selectedState?.name || state.selectedDistrict?.state_name || null;
+      const customDistId = customKit?.districtId || state.selectedDistrict?.id || state.selectedDistrict?._id || null;
+      const customDistName = customKit?.districtName || state.selectedDistrict?.name || null;
+      state.cart.push({
+        ...customKit,
+        districtId: customDistId,
+        districtName: customDistName,
+        state_id: customStateId,
+        stateId: customStateId,
+        state_name: customStateName,
+        stateName: customStateName,
+        delivery_state: customStateName,
+      });
       state.alert = {
         status: "success",
         message: `${customKit.kitName} added to cart.`,
@@ -954,6 +1082,12 @@ const slice = createSlice({
 
     setSelectedLocation: (state, action) => {
       const { selectedState, selectedDistrict, selectedPincode, source = "manual" } = action.payload;
+      const prevStateId = (state.selectedState?.id || state.selectedState?._id || "").toString();
+      const nextStateId = (selectedState?.id || selectedState?._id || "").toString();
+      const prevDistId = (state.selectedDistrict?.id || state.selectedDistrict?._id || "").toString();
+      const nextDistId = (selectedDistrict?.id || selectedDistrict?._id || "").toString();
+      const locationChanged = prevStateId !== nextStateId || prevDistId !== nextDistId;
+
       state.selectedState = selectedState;
       state.selectedDistrict = selectedDistrict;
       if (selectedPincode !== undefined) {
@@ -963,6 +1097,9 @@ const slice = createSlice({
         } else {
           localStorage.removeItem("selectedPincode");
         }
+      } else if (locationChanged) {
+        state.selectedPincode = null;
+        localStorage.removeItem("selectedPincode");
       }
       if (selectedState) {
         localStorage.setItem("selectedState", JSON.stringify(selectedState));

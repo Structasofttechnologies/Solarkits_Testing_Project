@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FaWhatsapp, FaPaperPlane, FaTrash, FaEdit, FaExclamationTriangle, FaCheckCircle } from 'react-icons/fa';
 import { marketingHttp, extractApiError } from './services/marketingApi';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
 const EMPTY_WA_FORM = {
   wa_business_name: '',
@@ -22,23 +23,27 @@ export default function WhatsAppSettingsPage() {
   const [testingId, setTestingId] = useState(null);
   const [statusBanner, setStatusBanner] = useState(null);
 
-  const loadSenders = async () => {
-    setLoading(true);
+  const loadSenders = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await marketingHttp.get('/senders?type=whatsapp');
       if (res.data?.success) {
         setNumbers(res.data.data || []);
       }
     } catch (err) {
-      setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to load WhatsApp senders') });
+      if (!silent) setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to load WhatsApp senders') });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadSenders();
+    loadSenders(false);
   }, []);
+
+  useSmartAutoRefresh(['campaigns', 'feature_flags'], () => {
+    loadSenders(true);
+  });
 
   const handleSaveNumber = async (e) => {
     e.preventDefault();

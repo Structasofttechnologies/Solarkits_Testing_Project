@@ -53,6 +53,7 @@ const OfflineBankAccountSettings = lazy(() => import("../pages/solar-shop/paymen
 const Home = lazy(() => import("../pages/solar-shop/Home"));
 const ApproveNewEPC = lazy(() => import("../pages/solar-shop/approve-new-epc/ApproveNewEPC"));
 const WebsiteEpcLeads = lazy(() => import("../pages/dashboard/website-configuration/WebsiteEpcLeads"));
+const SignupLeads = lazy(() => import("../pages/dashboard/website-configuration/SignupLeads"));
 const PoOrders = lazy(() => import("../pages/solar-shop/po-orders/PoOrders"));
 const WarehousePoConfig = lazy(() => import("../pages/solar-shop/po-orders/WarehousePoConfig"));
 const LooseOrders = lazy(() => import("../pages/solar-shop/loose-orders/LooseOrders"));
@@ -60,6 +61,7 @@ const WarehouseLooseOrders = lazy(() => import("../pages/solar-shop/loose-orders
 const AdminEpcOrders = lazy(() => import("../pages/solar-shop/epc-orders/AdminEpcOrders"));
 const OrderManagementSettings = lazy(() => import("../pages/solar-shop/order-management-settings/OrderManagementSettings"));
 const OffersManagement = lazy(() => import("../pages/solar-shop/order-management-settings/OffersManagement"));
+const AddToCartLeads = lazy(() => import("../pages/solar-shop/sales-leads/AddToCartLeads"));
 const CheckoutCartSettings = lazy(() => import("../pages/solar-shop/order-management-settings/CheckoutCartSettings"));
 
 const CompanyMargin = lazy(() => import("../pages/solar-shop/company-margin/CompanyMargin"));
@@ -80,6 +82,7 @@ const DeliveryCostSettings = lazy(() => import("../pages/solar-shop/delivery-man
 const DeliveryApprovalQueue = lazy(() => import("../pages/solar-shop/delivery-management/DeliveryApprovalQueue"));
 const ClusterWarehouseRouting = lazy(() => import("../pages/solar-shop/order-management-settings/ClusterWarehouseRouting"));
 const AdminSupplierSettings = lazy(() => import("../pages/solar-shop/order-management-settings/AdminSupplierSettings"));
+const SupplierOemManagementHub = lazy(() => import("../pages/solar-shop/order-management-settings/SupplierOemManagementHub"));
 const KitDisplayChecklist = lazy(() => import("../pages/solar-shop/order-management-settings/KitDisplayChecklist"));
 const OrderOverdueSettings = lazy(() => import("../pages/solar-shop/order-management-settings/OrderOverdueSettings"));
 const OrderJourneyDashboard = lazy(() => import("../pages/solar-shop/order-management-settings/OrderJourneyDashboard"));
@@ -195,6 +198,13 @@ const menus = [
                     path: "/admin-panel/solar-shop/website-epc-leads",
                     unique_id: "ADM_APPROVE_EPC",
                     badgeKey: "website-epc-leads"
+                },
+                {
+                    name: "Sign Up Leads",
+                    icon: <FiClock />,
+                    path: "/admin-panel/solar-shop/signup-leads",
+                    unique_id: "ADM_APPROVE_EPC",
+                    badgeKey: "signup-leads"
                 }
             ]
         },
@@ -281,6 +291,7 @@ const menus = [
         { step: "04", badgeKey: "04", name: "PO Orders", icon: <FaFileInvoiceDollar />, path: "/admin-panel/solar-shop/po-orders", unique_id: "00000000" },
         { step: "05", badgeKey: "05", name: "Loose Orders", icon: <FaBoxes />, path: "/admin-panel/solar-shop/loose-orders", unique_id: "00000000" },
         { step: "06", badgeKey: "06", name: "EPC Orders & Approvals", icon: <FaUserShield />, path: "/admin-panel/solar-shop/order-approvals", unique_id: "00000000" },
+        { step: "07", badgeKey: "07", name: "Supplier Order Payment Approvals", icon: <FaFileInvoiceDollar />, path: "/admin-panel/solar-shop/supplier-payment-approvals", unique_id: "00000000" },
         {
             step: "08",
             badgeKey: "08",
@@ -408,6 +419,12 @@ const menus = [
                     unique_id: "ADM_ORDER_SETTINGS"
                 },
                 {
+                    name: "Add-to-Cart Leads",
+                    icon: <HiCube />,
+                    path: "/admin-panel/solar-shop/sales-leads/add-to-cart",
+                    unique_id: "ADM_ORDER_SETTINGS"
+                },
+                {
                     name: "Checkout Cart Settings",
                     icon: <HiCube />,
                     path: "/admin-panel/solar-shop/order-management-settings/checkout-cart",
@@ -423,6 +440,12 @@ const menus = [
                     name: "Admin Supplier Settings",
                     icon: <FaHandshake />,
                     path: "/admin-panel/solar-shop/order-management-settings/admin-supplier-settings",
+                    unique_id: "ADM_ORDER_SETTINGS"
+                },
+                {
+                    name: "Supplier & OEM Hub",
+                    icon: <FaHandshake />,
+                    path: "/admin-panel/solar-shop/order-management-settings/supplier-oem-management",
                     unique_id: "ADM_ORDER_SETTINGS"
                 },
                 // {
@@ -1067,6 +1090,16 @@ export default function SolarShopDashboard() {
                                         }
                                     />
                                     <Route
+                                        path="/signup-leads"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
+                                                <Suspense fallback={<Loader text="Loading Sign Up Leads..." />}>
+                                                    <SignupLeads />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
                                         path="/po-orders"
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_PO_ORDERS">
@@ -1092,7 +1125,15 @@ export default function SolarShopDashboard() {
                                         path="/order-approvals"
                                         element={
                                             <Suspense fallback={<Loader text="Loading EPC Orders & Approvals..." />}>
-                                                <AdminOrderApprovalDashboard />
+                                                <AdminOrderApprovalDashboard mode="epc_only" />
+                                            </Suspense>
+                                        }
+                                    />
+                                    <Route
+                                        path="/supplier-payment-approvals"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading Supplier Order Payment Approvals..." />}>
+                                                <AdminOrderApprovalDashboard mode="supplier_only" />
                                             </Suspense>
                                         }
                                     />
@@ -1221,6 +1262,16 @@ export default function SolarShopDashboard() {
                                         }
                                     />
                                     <Route
+                                        path="/:countryName/signup-leads"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
+                                                <Suspense fallback={<Loader text="Loading Sign Up Leads..." />}>
+                                                    <SignupLeads />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
                                         path="/:countryName/po-orders"
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_PO_ORDERS">
@@ -1258,7 +1309,15 @@ export default function SolarShopDashboard() {
                                         path="/:countryName/order-approvals"
                                         element={
                                             <Suspense fallback={<Loader text="Loading EPC Orders & Approvals..." />}>
-                                                <AdminOrderApprovalDashboard />
+                                                <AdminOrderApprovalDashboard mode="epc_only" />
+                                            </Suspense>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/supplier-payment-approvals"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading Supplier Order Payment Approvals..." />}>
+                                                <AdminOrderApprovalDashboard mode="supplier_only" />
                                             </Suspense>
                                         }
                                     />
@@ -1409,6 +1468,26 @@ export default function SolarShopDashboard() {
                                         }
                                     />
                                     <Route
+                                        path="/:countryName/sales-leads/add-to-cart"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Cart Leads..." />}>
+                                                    <AddToCartLeads />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/sales-leads/add-to-cart"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Cart Leads..." />}>
+                                                    <AddToCartLeads />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
                                         path="/order-management-settings/checkout-cart"
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
@@ -1434,6 +1513,16 @@ export default function SolarShopDashboard() {
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
                                                 <Suspense fallback={<Loader text="Loading Supplier Settings..." />}>
                                                     <AdminSupplierSettings />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/order-management-settings/supplier-oem-management"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Supplier & OEM Hub..." />}>
+                                                    <SupplierOemManagementHub />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }
@@ -1544,6 +1633,16 @@ export default function SolarShopDashboard() {
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
                                                 <Suspense fallback={<Loader text="Loading Supplier Settings..." />}>
                                                     <AdminSupplierSettings />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/order-management-settings/supplier-oem-management"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Supplier & OEM Hub..." />}>
+                                                    <SupplierOemManagementHub />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }

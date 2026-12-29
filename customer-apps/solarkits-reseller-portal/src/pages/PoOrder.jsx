@@ -1957,29 +1957,47 @@ export default function PoOrder() {
 
                         {/* 6. Token & Escrow */}
                         <td className="py-3 px-2.5 align-middle">
-                          <div className="flex flex-col gap-0.5 min-w-[90px]">
-                            <div className="flex items-center gap-1">
-                              <span className="font-mono font-bold text-text-primary text-[11px]">
-                                ₹{tokenReqINR.toLocaleString("en-IN")}
-                              </span>
-                              {isTokenPaid ? (
-                                <span className="text-[8px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1 rounded border border-emerald-200/60">
-                                  Paid
-                                </span>
-                              ) : isTokenPartial ? (
-                                <span className="text-[8px] font-bold text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/40 px-1 rounded border border-teal-200/60">
-                                  Partial
-                                </span>
-                              ) : (
-                                <span className="text-[8px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1 rounded border border-amber-200/60">
-                                  Pending
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10px] text-text-muted">
-                              Bal: <span className="font-mono font-medium text-text-secondary">₹{tokenBalanceINR.toLocaleString("en-IN")}</span>
-                            </div>
-                          </div>
+                          {(() => {
+                            const perKitTokenINR = booked > 0 && tokenReqINR > 0 ? Math.round(tokenReqINR / booked) : 0;
+                            const liveAtRiskPenINR = epcPenaltyINR > 0 ? epcPenaltyINR : Math.min(tokenBalanceINR || tokenReqINR, remaining * perKitTokenINR);
+                            return (
+                              <div className="flex flex-col gap-0.5 min-w-[105px]">
+                                <div className="flex items-center gap-1">
+                                  <span className="font-mono font-bold text-text-primary text-[11px]">
+                                    ₹{tokenReqINR.toLocaleString("en-IN")}
+                                  </span>
+                                  {isTokenPaid ? (
+                                    <span className="text-[8px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1 rounded border border-emerald-200/60">
+                                      Paid
+                                    </span>
+                                  ) : isTokenPartial ? (
+                                    <span className="text-[8px] font-bold text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/40 px-1 rounded border border-teal-200/60">
+                                      Partial
+                                    </span>
+                                  ) : (
+                                    <span className="text-[8px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1 rounded border border-amber-200/60">
+                                      Pending
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-text-muted">
+                                  Bal: <span className="font-mono font-medium text-text-secondary">₹{tokenBalanceINR.toLocaleString("en-IN")}</span>
+                                </div>
+                                {perKitTokenINR > 0 && (
+                                  <div className="text-[9px] text-text-muted leading-tight">
+                                    ₹{perKitTokenINR.toLocaleString("en-IN")}/kit •{" "}
+                                    {remaining === 0 ? (
+                                      <span className="text-emerald-600 font-bold">₹0 Pen</span>
+                                    ) : (
+                                      <span className="text-rose-600 font-bold" title={`${remaining} unfulfilled kits × ₹${perKitTokenINR}/kit`}>
+                                        {epcPenaltyINR > 0 ? "Pen:" : "Risk:"} ₹{liveAtRiskPenINR.toLocaleString("en-IN")}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         {/* 7. Rate Lock Validity */}
@@ -3574,6 +3592,70 @@ export default function PoOrder() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Live Pro-Rata Token Penalty Tracker */}
+                  {(() => {
+                    const selBooked = Number(selectedOrder.total_booked_quantity || selectedOrder.total_quantity || selectedOrder.items?.[0]?.quantity || 0);
+                    const selFulfilled = Number(selectedOrder.fulfilled_quantity || 0);
+                    const selRemaining = selectedOrder.remaining_quantity != null ? Number(selectedOrder.remaining_quantity) : Math.max(0, selBooked - selFulfilled);
+                    const selTokenINR = Math.round((selectedOrder.token_amount_paise || 0) / 100);
+                    const selTokenBalINR = selectedOrder.token_balance_paise != null
+                      ? Math.round(selectedOrder.token_balance_paise / 100)
+                      : Math.max(0, Math.round((selectedOrder.token_paid_paise || selectedOrder.token_amount_paise || 0) / 100) - Math.round((selectedOrder.token_adjusted_total_paise || 0) / 100));
+                    const selPerKitToken = selBooked > 0 && selTokenINR > 0 ? Math.round(selTokenINR / selBooked) : 0;
+                    const selAppliedPen = Math.round((selectedOrder.applicable_penalty_paise || 0) / 100);
+                    const selLivePen = selAppliedPen > 0 ? selAppliedPen : Math.min(selTokenBalINR || selTokenINR, selRemaining * selPerKitToken);
+                    const selRefundable = (selectedOrder.refundable_token_paise || 0) > 0
+                      ? Math.round(selectedOrder.refundable_token_paise / 100)
+                      : Math.max(0, (selTokenBalINR || selTokenINR) - selLivePen);
+                    const selExpiry = selectedOrder.lock_expires_at || selectedOrder.expires_at;
+                    const selDaysElapsed = Math.max(0, Math.floor((Date.now() - new Date(selectedOrder.created_at || selectedOrder.createdAt || Date.now()).getTime()) / (1000 * 60 * 60 * 24)));
+                    const selDaysLeft = selExpiry ? Math.ceil((new Date(selExpiry).getTime() - Date.now()) / (1000 * 60 * 60 * 24)) : 30;
+                    if (selTokenINR <= 0 || selBooked <= 0) return null;
+                    return (
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-text-primary">
+                            Pro-Rata Token Penalty Tracker
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            selRemaining === 0
+                              ? "bg-emerald-100 text-emerald-700"
+                              : selDaysLeft <= 0
+                                ? "bg-rose-100 text-rose-700"
+                                : "bg-amber-100 text-amber-800"
+                          }`}>
+                            {selRemaining === 0
+                              ? "0 Penalty (100% Fulfilled)"
+                              : selDaysLeft <= 0
+                                ? `Expired • Day ${selDaysElapsed}`
+                                : `Day ${selDaysElapsed} • ${selDaysLeft} Days Left`}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                          <div className="p-2 rounded-lg bg-surface border border-border">
+                            <div className="text-[9px] text-text-muted">Per-Kit Token</div>
+                            <div className="font-mono font-bold text-indigo-600">₹{selPerKitToken.toLocaleString("en-IN")}/kit</div>
+                            <div className="text-[9px] text-text-muted">₹{selTokenINR.toLocaleString("en-IN")} ÷ {selBooked}</div>
+                          </div>
+                          <div className="p-2 rounded-lg bg-surface border border-border">
+                            <div className="text-[9px] text-text-muted">{selAppliedPen > 0 ? "Applied Penalty" : "At-Risk Penalty"}</div>
+                            <div className={`font-mono font-bold ${selLivePen > 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                              ₹{selLivePen.toLocaleString("en-IN")}
+                            </div>
+                            <div className="text-[9px] text-text-muted">{selRemaining} kits × ₹{selPerKitToken.toLocaleString("en-IN")}</div>
+                          </div>
+                          <div className="p-2 rounded-lg bg-surface border border-border">
+                            <div className="text-[9px] text-text-muted">Est. Refundable</div>
+                            <div className="font-mono font-bold text-emerald-600">₹{selRefundable.toLocaleString("en-IN")}</div>
+                            <div className="text-[9px] text-text-muted">
+                              {selFulfilled > 0 && selRemaining > 0 ? `Reduced for ${selFulfilled} lifted` : "After penalty"}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* EPC Penalty Status Notice */}
                   {(selectedOrder.status === 'EXPIRED' || (selectedOrder.applicable_penalty_paise || 0) > 0) && (selectedOrder.remaining_quantity || 0) > 0 && (

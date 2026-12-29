@@ -122,6 +122,7 @@ exports.submit_po_quote_request = async (req, res) => {
       expected_procurement_date: req.body.expected_procurement_date || null,
       required_delivery_timeline: req.body.required_delivery_timeline || null,
       additional_requirements: req.body.additional_requirements || null,
+      wants_trial_kit: Boolean(req.body.wants_trial_kit),
       epc_overrides: {
         company_name: req.body.epc_company_name,
         contact_person: req.body.contact_person,

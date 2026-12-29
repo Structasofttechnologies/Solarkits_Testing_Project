@@ -198,6 +198,7 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
     const getActivePanelName = () => {
         if (window.location.pathname.startsWith('/lead-marketing-panel')) return 'Lead Marketing Panel';
         if (window.location.pathname.startsWith('/marketing-panel')) return 'EPC Marketing Panel';
+        if (window.location.pathname.startsWith('/seo-panel')) return 'SEO Management Panel';
         if (user?.allowed_panels && user.allowed_panels.length > 0) {
             const matched = user.allowed_panels.find(p => window.location.pathname.startsWith(p.url_prefix));
             if (matched) return matched.name;
@@ -205,6 +206,7 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         const path = window.location.pathname;
         if (path.startsWith('/lead-marketing-panel')) return 'Lead Marketing Panel';
         if (path.startsWith('/marketing-panel')) return 'EPC Marketing Panel';
+        if (path.startsWith('/seo-panel')) return 'SEO Management Panel';
         if (path.startsWith('/admin-panel')) return 'Admin Panel';
         if (path.startsWith('/developer-panel')) return 'Developer Panel';
         if (path.startsWith('/operation-management-panel')) return 'Operation Management Panel';
@@ -213,6 +215,24 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
     };
 
     const currentPanelName = getActivePanelName();
+
+    const switcherPanels = (() => {
+        const basePanels = Array.isArray(user?.allowed_panels) ? user.allowed_panels : [];
+        const hasSeoPanel = basePanels.some(
+            (p) => p.url_prefix?.replace(/\/+$/, '') === '/seo-panel' || p.slug === 'seo-panel'
+        );
+        if (hasSeoPanel) return basePanels;
+        return [
+            ...basePanels,
+            {
+                id: 'seo-panel-gateway',
+                name: 'SEO Management Panel',
+                slug: 'seo-panel',
+                url_prefix: '/seo-panel',
+                saas_products: [],
+            },
+        ];
+    })();
 
     // Generate avatar URL with primary gradient colors (#263880 to #3a56c9)
     const getAvatarUrl = (name, size = 40) => {
@@ -316,8 +336,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
                 )}
                 {/* Panel Switcher Dropdown */}
                 {user?.allowed_panels && (
-                    user.allowed_panels.length > 1 ||
-                    user.allowed_panels.some(p => p.saas_products && p.saas_products.length > 0)
+                    switcherPanels.length > 1 ||
+                    switcherPanels.some(p => p.saas_products && p.saas_products.length > 0)
                 ) && (
                         <div className="relative" ref={switcherRef}>
                             <button
@@ -335,12 +355,13 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
                                         <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">Switch System Panel / Product</span>
                                     </div>
                                     <div className="max-h-[300px] overflow-y-auto scrollbar-hover">
-                                        {user.allowed_panels.map((p) => {
+                                        {switcherPanels.map((p) => {
                                             const isPanelActive =
                                                 window.location.pathname === p.url_prefix ||
                                                 window.location.pathname === p.url_prefix + '/' ||
                                                 (p.url_prefix === '/marketing-panel' && window.location.pathname.startsWith('/marketing-panel')) ||
-                                                (p.url_prefix === '/lead-marketing-panel' && window.location.pathname.startsWith('/lead-marketing-panel'));
+                                                (p.url_prefix === '/lead-marketing-panel' && window.location.pathname.startsWith('/lead-marketing-panel')) ||
+                                                (p.url_prefix === '/seo-panel' && window.location.pathname.startsWith('/seo-panel'));
 
                                             const resolvePanelUrl = (urlPrefix, path = '') => {
                                                 const cleanPath = path ? path : '/';

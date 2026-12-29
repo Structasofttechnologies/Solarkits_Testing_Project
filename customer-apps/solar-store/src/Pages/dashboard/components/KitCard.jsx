@@ -15,13 +15,17 @@ import {
   removeFromCart,
   setShowAuthDialog,
   selectLiveStock,
+  getCartItemOrderType,
+  getCartConflictMessage,
 } from "@/features/slice";
 import Button from "@/Components/Button";
 import { setAlert } from "@/features/alert.slice";
 import { hasPermission } from "@/utils/permissions";
+import { trackEvent } from "@/utils/ga4";
 import IconButton from "@/Components/IconButton";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
+import { useLanguage } from "../../../i18n/LanguageContext";
 import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
 
 const DEFAULT_KIT_IMAGE = null;
@@ -104,6 +108,7 @@ const KitComponentsRow = ({ kit }) => {
 import { FaLayerGroup } from "react-icons/fa";
 
 const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact = false, isCart = false, activeOffers = [], isCompared = false, onToggleCompare = null }) => {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const cart = useSelector((state) => state.slice.cart);
@@ -113,7 +118,10 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
   const [trialModalOpen, setTrialModalOpen] = useState(false);
   const [showDatasheetModal, setShowDatasheetModal] = useState(false);
   const hasTrialKit = Boolean(kit?.allow_trial_kit || kit?.allowTrialKit);
+  const trialKitForPo = kit?.trial_kit_for_po !== undefined ? Boolean(kit.trial_kit_for_po) : true;
+  const trialKitForLoose = Boolean(kit?.trial_kit_for_loose);
   const trialKitQty = Math.max(1, Number(kit?.trial_kit_quantity || 1));
+  const trialUnitLabel = `${trialKitQty} ${trialKitQty === 1 ? "Kit" : "Kits"}`;
   const trialLimit = Number(kit?.trial_kit_max_orders_per_buyer ?? kit?.trialKitMaxOrdersPerBuyer ?? 1);
   const purchasedTrialCount = Number(kit?.trial_kit_purchased_count ?? kit?.trialKitPurchasedCount ?? 0);
   const isTrialLimitReached = Boolean(kit?.trial_kit_limit_reached ?? kit?.trialKitLimitReached) ||
@@ -122,6 +130,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
   const isTrialInStock = Boolean((kit?.is_trial_in_stock ?? kit?.isTrialInStock) ?? (trialStock >= trialKitQty && trialStock > 0));
 
   const canShowTrialButton = hasTrialKit && !isTrialLimitReached && isTrialInStock && !isCart;
+  const canShowTrialForPo = canShowTrialButton && trialKitForPo;
+  const canShowTrialForLoose = canShowTrialButton && trialKitForLoose;
   const canShowOutOfStockTrial = hasTrialKit && !isTrialLimitReached && !isTrialInStock && !isCart;
   const canShowOrderedBadge = hasTrialKit && isTrialLimitReached && !isCart;
 
@@ -180,6 +190,9 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
   const [activeTierType, setActiveTierType] = useState(() => (hasLooseQuantities ? "loose" : "po"));
   const [poQuoteModalOpen, setPoQuoteModalOpen] = useState(false);
   const [showPoCartPrompt, setShowPoCartPrompt] = useState(false);
+  const [showLooseCartPrompt, setShowLooseCartPrompt] = useState(false);
+  const [trialSourceOrderType, setTrialSourceOrderType] = useState(null);
+  const [linkedPoQuoteRequestId, setLinkedPoQuoteRequestId] = useState(null);
   const [selectedOrderQty, setSelectedOrderQty] = useState(null);
 
   // Active quantities array for the selected tab
@@ -414,15 +427,37 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
     };
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
+  const desiredOrderType = hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order";
+  const isSameModeInCart = Boolean(cartItem && getCartItemOrderType(cartItem) === desiredOrderType);
+
   const proceedAddToCart = useCallback(() => {
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
+      return;
+    }
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
+    const unitPrice = Number(activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice || 0);
     dispatch(addToCart({
       id: kit.id,
       variantIndex: selectedVariant,
       qty: qtyToAdd,
-      price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
+      order_type: desiredOrderType,
+      price_per_kit: unitPrice,
     }));
-  }, [dispatch, kit.id, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+    trackEvent('add_to_cart', {
+      currency: 'INR',
+      value: unitPrice * qtyToAdd,
+      items: [{
+        item_id: String(kit.id || kit._id || ''),
+        item_name: kit.kitName || kit.name || kit.title || 'Solar Kit',
+        item_category: activeTierType || kit.category || 'solar_kit',
+        price: unitPrice,
+        quantity: qtyToAdd,
+      }],
+    });
+  }, [dispatch, cart, desiredOrderType, kit.id, kit._id, kit.kitName, kit.name, kit.title, kit.category, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, activeTierType, formattedPrices?.rawOurPrice]);
+
 
   const handleAddToCart = useCallback((e) => {
     e.stopPropagation();
@@ -430,12 +465,21 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       dispatch(setShowAuthDialog(true));
       return;
     }
-    if (activeTierType === "po" && !localStorage.getItem("solarkits_po_cart_prompt_seen")) {
+    const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+    if (hasOrderQuantities && activeTierType === "po") {
       setShowPoCartPrompt(true);
       return;
     }
+    if (conflictMsg) {
+      dispatch(setAlert({ type: "error", message: conflictMsg }));
+      return;
+    }
+    if (hasOrderQuantities && activeTierType === "loose" && canShowTrialForLoose) {
+      setShowLooseCartPrompt(true);
+      return;
+    }
     proceedAddToCart();
-  }, [dispatch, isAuthenticated, activeTierType, proceedAddToCart]);
+  }, [dispatch, isAuthenticated, cart, desiredOrderType, hasOrderQuantities, activeTierType, canShowTrialForLoose, proceedAddToCart]);
 
   const handleDecreaseQty = useCallback((e) => {
     e.stopPropagation();
@@ -653,22 +697,22 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
           {(kit.is_best_seller || kit.best_seller_badge) && (
             <span className="bg-gradient-to-r from-amber-500 to-amber-600 text-white text-[10px] font-black px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1 uppercase tracking-wider">
               <FaStar className="text-yellow-200 text-[9px]" />
-              <span>{kit.best_seller_badge || kit.best_seller_info?.badge_text || "Our Best Seller"}</span>
+              <span>{kit.best_seller_badge || kit.best_seller_info?.badge_text || t("kc_best_seller")}</span>
             </span>
           )}
           {kit.limitedStock?.displayBadge && (
             <span className="bg-red-500 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1 animate-pulse">
-              🔥 Only {kit.limitedStock.quantityLeft} Left
+              {t("kc_only_left", { qty: kit.limitedStock.quantityLeft })}
             </span>
           )}
           {kit.flashSale && (
             <span className="bg-amber-500 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1">
-              ⚡ Flash Sale
+              {t("kc_flash_sale")}
             </span>
           )}
           {isBundleEligible && (
             <span className="bg-blue-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1">
-              📦 Buy Pack Offer
+              {t("kc_buy_pack_offer")}
             </span>
           )}
         </div>
@@ -683,10 +727,10 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               ? "bg-primary text-white ring-2 ring-primary/40"
               : "bg-white/95 dark:bg-slate-900/95 text-text-primary hover:bg-white border border-border"
               }`}
-            title={isCompared ? "Remove from comparison" : "Add to comparison"}
+            title={isCompared ? t("kc_compare_remove_title") : t("kc_compare_add_title")}
           >
             <FaLayerGroup size={10} className={isCompared ? "text-white" : "text-primary"} />
-            <span>{isCompared ? "✓ Compared" : "Compare"}</span>
+            <span>{isCompared ? t("kc_compared") : t("kc_compare")}</span>
           </button>
         )}
         <img
@@ -721,7 +765,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
           {kit.warrantyYears && (
             <div className="flex items-center gap-1.5 bg-primary/5 dark:bg-primary/10 dark:bg-primary/15 text-primary dark:text-info border border-primary/10 dark:border-info/10 text-xs font-bold px-2.5 py-1 rounded-lg">
               <FaShieldAlt className="text-[10px]" />
-              <span>{kit.warrantyYears} Years</span>
+              <span>{t("kc_years_badge", { years: kit.warrantyYears })}</span>
             </div>
           )}
           {hasDatasheets && (
@@ -731,11 +775,11 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 e.stopPropagation();
                 setShowDatasheetModal(true);
               }}
-              title="View Manufacturer Datasheets"
+              title={t("kc_view_datasheets_title")}
               className="flex items-center gap-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/20 text-xs font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer ml-auto"
             >
               <FaFilePdf className="text-[11px]" />
-              <span>Datasheets</span>
+              <span>{t("kc_datasheets")}</span>
             </button>
           )}
         </div>
@@ -746,28 +790,28 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
             <div className="flex items-center justify-between font-bold">
               <span className="text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-amber-500 inline-block shadow-2xs"></span>
-                Advance: {kit.payment_milestones.advance_percentage}%
+                {t("kc_advance_pct", { pct: kit.payment_milestones.advance_percentage })}
               </span>
               <span className="text-primary dark:text-info flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-primary dark:bg-info inline-block shadow-2xs"></span>
-                Balance: {kit.payment_milestones.remaining_percentage}%
+                {t("kc_balance_pct", { pct: kit.payment_milestones.remaining_percentage })}
               </span>
             </div>
             <div className="w-full bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden flex">
               <div
                 className="bg-amber-500 h-full transition-all duration-300"
                 style={{ width: `${kit.payment_milestones.advance_percentage}%` }}
-                title={`Advance: ${kit.payment_milestones.advance_percentage}%`}
+                title={t("kc_advance_pct", { pct: kit.payment_milestones.advance_percentage })}
               />
               <div
                 className="bg-primary dark:bg-info h-full transition-all duration-300"
                 style={{ width: `${kit.payment_milestones.remaining_percentage}%` }}
-                title={`Balance before dispatch: ${kit.payment_milestones.remaining_percentage}%`}
+                title={t("kc_balance_pct", { pct: kit.payment_milestones.remaining_percentage })}
               />
             </div>
             <div className="flex items-center justify-between text-[10px] text-text-muted font-medium">
-              <span>Order Placement</span>
-              <span>Before Dispatch</span>
+              <span>{t("kc_order_placement")}</span>
+              <span>{t("kc_before_dispatch")}</span>
             </div>
           </div>
         )}
@@ -830,39 +874,39 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
         <div className="flex items-end justify-between mb-2.5 border-t border-border pt-2.5">
           <div className="text-left">
             <div className="flex items-center gap-1.5 mb-1">
-              <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Special Price</span>
+              <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">{t("kc_special_price")}</span>
               {activeTierPricing && (
                 <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${activeTierPricing.type === 'po'
                   ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                   : 'bg-primary/10 text-primary dark:text-info border border-primary/20'
                   }`}>
-                  {activeTierPricing.type === 'po' ? 'PO Bulk Tier' : 'Loose Tier'}
+                  {activeTierPricing.type === 'po' ? t("kc_po_bulk_tier") : t("kc_loose_tier")}
                 </span>
               )}
             </div>
             <div className="flex items-baseline gap-1">
               <span className="text-xl font-extrabold text-text-primary leading-none">₹{formattedPrices.ourPrice}</span>
-              <span className="text-[10px] text-text-secondary font-semibold">/ kit</span>
+              <span className="text-[10px] text-text-secondary font-semibold">{t("kc_per_kit")}</span>
               {discountPercentage > 0 && (
                 <del className="text-xs text-text-muted font-semibold ml-1">₹{formattedPrices.marketPrice}</del>
               )}
             </div>
             {selectedOrderQty > 1 && (
               <div className="text-xs font-black text-primary dark:text-info mt-1 flex items-center gap-1">
-                <span>Batch Total:</span>
+                <span>{t("kc_batch_total")}</span>
                 <span>₹{formattedPrices.totalOrderValue}</span>
-                <span className="text-[10px] font-normal text-text-muted">({selectedOrderQty} kits)</span>
+                <span className="text-[10px] font-normal text-text-muted">{t("kc_kits_paren", { count: selectedOrderQty })}</span>
               </div>
             )}
             {formattedPrices.gstIncluded && (
               <span className="text-[10px] text-success font-semibold block mt-0.5">
-                (Includes ₹{formattedPrices.gstIncluded} GST @ {formattedPrices.gstRate}%)
+                {t("kc_gst_incl", { gst: formattedPrices.gstIncluded, rate: formattedPrices.gstRate })}
               </span>
             )}
           </div>
           {discountPercentage > 0 && (
             <span className="bg-primary/5 dark:bg-primary/10 dark:bg-primary/15 text-primary dark:text-info text-xs font-bold px-2.5 py-1 rounded-lg border border-primary/15 dark:border-info/20 shadow-2xs">
-              Save {discountPercentage}%
+              {t("kc_save_pct", { pct: discountPercentage })}
             </span>
           )}
         </div>
@@ -872,9 +916,9 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
           <div className="flex items-center justify-between bg-blue-500/5 text-blue-700 rounded-xl px-3 py-2 border border-blue-500/10 text-xs font-bold mb-4">
             <span className="flex items-center gap-1.5">
               <FaTruck size={12} className="text-blue-500" />
-              Free Shipping Included
+              {t("kc_free_shipping")}
             </span>
-            <span>Save ₹{deliverySavings}</span>
+            <span>{t("kc_save_amt", { amt: deliverySavings })}</span>
           </div>
         )}
 
@@ -886,7 +930,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 <div className="font-bold flex items-center justify-between mb-2 gap-2 border-b border-gray-800 pb-1.5">
                   <div className="flex items-center gap-2">
                     <FaAward className={tierConfig.text} />
-                    <span>{currentVariant?.productTier} Tier Perks</span>
+                    <span>{t("kc_tier_perks", { tier: currentVariant?.productTier })}</span>
                   </div>
                   <button
                     onClick={(e) => {
@@ -932,14 +976,14 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
         {cartItem && cartCalculations.quantity > 0 && (
           <div className="mb-4 p-3 bg-primary/[0.02] border border-primary/20 dark:border-info/25 rounded-xl text-xs space-y-1.5">
             <div className="flex justify-between items-center text-text-secondary font-medium">
-              <span>Selected Qty:</span>
-              <span className="font-bold text-text-primary">{cartCalculations.quantity} {cartCalculations.quantity === 1 ? 'kit' : 'kits'}</span>
+              <span>{t("kc_selected_qty")}</span>
+              <span className="font-bold text-text-primary">{cartCalculations.quantity === 1 ? t("kc_kit_singular", { count: cartCalculations.quantity }) : t("kc_kit_plural", { count: cartCalculations.quantity })}</span>
             </div>
             {cartCalculations.totalSavings > 0 && (
               <div className="flex justify-between items-center text-green-700 font-bold">
                 <span className="flex items-center gap-1">
                   <FaPiggyBank size={12} />
-                  Total Savings:
+                  {t("kc_total_savings")}
                 </span>
                 <span>₹{formattedCalculations.totalSavings}</span>
               </div>
@@ -954,7 +998,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
             <div className="space-y-2.5" onClick={(e) => e.stopPropagation()}>
               {/* Category Switcher Tabs (Loose vs PO) if both exist */}
               {hasLooseQuantities && hasPoQuantities && (
-                <div className="flex rounded-lg bg-surface-hover p-0.5 border border-border text-[10px] font-bold">
+                <div data-tour="kit-tier-switcher" className="flex rounded-lg bg-surface-hover p-0.5 border border-border text-[10px] font-bold">
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setActiveTierType("loose"); }}
@@ -963,7 +1007,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                       : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
-                    Loose ({looseOrderQuantities[0] || 5}-{looseOrderQuantities[looseOrderQuantities.length - 1] || 25})
+                    {t("kit_loose_order")} ({looseOrderQuantities[0] || 5}-{looseOrderQuantities[looseOrderQuantities.length - 1] || 25})
                   </button>
                   <button
                     type="button"
@@ -973,13 +1017,13 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                       : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
-                    Bulk PO ({poOrderQuantities[0] || 100}+)
+                    {t("kit_bulk_po")} ({poOrderQuantities[0] || 100}+)
                   </button>
                 </div>
               )}
 
-              {!cartItem && (
-                <div className="flex flex-wrap gap-1.5 mb-1.5">
+              {!isSameModeInCart && (
+                <div data-tour="kit-qty-chips" className="flex flex-wrap gap-1.5 mb-1.5">
                   {currentCategoryQuantities.map((qty) => (
                     <button
                       key={qty}
@@ -991,22 +1035,24 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                           : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                         }`}
                     >
-                      {qty} Kits
+                      {qty === 1 ? t("kc_kit_singular", { count: qty }) : t("kc_kit_plural", { count: qty })}
                     </button>
                   ))}
                 </div>
               )}
-              {!cartItem ? (
-                <Button
-                  onClick={handleAddToCart}
-                  variant="primary"
-                  size="md"
-                  fullWidth
-                  leftIcon={<FaShoppingCart />}
-                  className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200"
-                >
-                  Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
-                </Button>
+              {!isSameModeInCart ? (
+                <div data-tour="kit-primary-cta">
+                  <Button
+                    onClick={handleAddToCart}
+                    variant="primary"
+                    size="md"
+                    fullWidth
+                    leftIcon={<FaShoppingCart />}
+                    className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200"
+                  >
+                    {t("kc_add_kits_to_cart", { count: selectedOrderQty || currentCategoryQuantities[0] || 1 })}
+                  </Button>
+                </div>
               ) : (
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap gap-1.5">
@@ -1016,11 +1062,17 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+                          if (conflictMsg) {
+                            dispatch(setAlert({ type: "error", message: conflictMsg }));
+                            return;
+                          }
                           dispatch(addToCart({
                             id: kit.id,
                             variantIndex: selectedVariant,
                             qty,
                             replace: true,
+                            order_type: desiredOrderType,
                             price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
                           }));
                           setSelectedOrderQty(qty);
@@ -1031,7 +1083,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                             : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                           }`}
                       >
-                        {qty} Kits
+                        {qty === 1 ? t("kc_kit_singular", { count: qty }) : t("kc_kit_plural", { count: qty })}
                       </button>
                     ))}
                   </div>
@@ -1040,49 +1092,45 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                     onClick={(e) => { e.stopPropagation(); dispatch(removeFromCart(cartItemId)); }}
                     className="w-full text-[10px] text-rose-500 font-bold uppercase tracking-wider hover:text-rose-700 py-1 transition-colors"
                   >
-                    Remove from Cart
+                    {t("kc_remove_from_cart")}
                   </button>
                 </div>
               )}
-              {activeTierType === "po" && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!isAuthenticated) {
-                      dispatch(setShowAuthDialog(true));
-                      return;
-                    }
-                    setPoQuoteModalOpen(true);
-                  }}
-                  className="w-full mt-1.5 py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                >
-                  Request Bulk PO Quote (3-Month Price Lock)
-                </button>
-              )}
             </div>
           ) : cartItem ? (
-            <div className="flex justify-between items-center bg-gradient-to-r from-primary to-primary-end rounded-xl py-1 px-1.5 shadow-md">
-              <IconButton
-                onClick={handleDecreaseQty}
-                variant="ghost"
-                size="sm"
-                className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs"
+            <div className="space-y-1.5">
+              <div className="flex justify-between items-center bg-gradient-to-r from-primary to-primary-end rounded-xl py-1 px-1.5 shadow-md">
+                <IconButton
+                  onClick={handleDecreaseQty}
+                  variant="ghost"
+                  size="sm"
+                  className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs"
+                >
+                  <FaMinus className="text-[10px]" />
+                </IconButton>
+                <span className="text-sm font-black text-white px-2">
+                  {cartItem.qty === 1 ? t("kc_kit_singular", { count: cartItem.qty }) : t("kc_kit_plural", { count: cartItem.qty })}
+                </span>
+                <IconButton
+                  onClick={handleIncreaseQty}
+                  variant="ghost"
+                  size="sm"
+                  className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={isMaxStockReached}
+                >
+                  <FaPlus className="text-[10px]" />
+                </IconButton>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dispatch(removeFromCart(cartItemId));
+                }}
+                className="w-full text-[10px] text-rose-500 font-bold uppercase tracking-wider hover:text-rose-700 py-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
               >
-                <FaMinus className="text-[10px]" />
-              </IconButton>
-              <span className="text-sm font-black text-white px-2">
-                {cartItem.qty} {cartItem.qty === 1 ? 'Kit' : 'Kits'}
-              </span>
-              <IconButton
-                onClick={handleIncreaseQty}
-                variant="ghost"
-                size="sm"
-                className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={isMaxStockReached}
-              >
-                <FaPlus className="text-[10px]" />
-              </IconButton>
+                {t("kc_remove_from_cart")}
+              </button>
             </div>
           ) : !effectiveInStock ? (
             <Button
@@ -1092,7 +1140,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               disabled
               className="bg-red-50 text-red-500 border border-red-200 cursor-not-allowed hover:bg-red-50"
             >
-              Out of Stock
+              {t("kc_out_of_stock")}
             </Button>
           ) : (
             <Button
@@ -1103,34 +1151,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               leftIcon={<FaShoppingCart />}
               className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98"
             >
-              Add to Cart
+              {t("kit_add_to_cart")}
             </Button>
-          )}
-
-          {canShowTrialButton && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setTrialModalOpen(true);
-              }}
-              className="w-full mt-2 py-2 px-3 rounded-xl text-xs font-black bg-gradient-to-r from-amber-500/10 via-amber-500/15 to-amber-500/10 hover:from-amber-500/20 hover:to-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center justify-center gap-2 shadow-xs transition-all duration-200 cursor-pointer group/trial hover:scale-[1.01]"
-            >
-              <FaTruck className="text-amber-600 dark:text-amber-400 group-hover/trial:animate-pulse" />
-              <span>Order Trial Kit ({trialKitQty} Kits)</span>
-            </button>
-          )}
-
-          {canShowOutOfStockTrial && (
-            <button
-              type="button"
-              disabled
-              className="w-full mt-2 py-2 px-3 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800/80 text-text-muted border border-border cursor-not-allowed flex items-center justify-center gap-2 opacity-75"
-              title="Trial kit is currently out of stock in warehouse buffer. Please contact your BDE."
-            >
-              <FaBan className="text-amber-500 text-xs" />
-              <span>Out of Stock (Trial Kit)</span>
-            </button>
           )}
 
           {canShowOrderedBadge && (
@@ -1141,14 +1163,14 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 navigate("/track-status?tab=direct");
               }}
               className="w-full mt-2 py-2 px-3 rounded-xl text-xs font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center justify-between shadow-xs transition-all duration-200 cursor-pointer group/trialstatus"
-              title="You have ordered a trial kit for this configuration under your GST number. Click to track shipment and delivery status."
+              title={t("kc_trial_ordered_title")}
             >
               <span className="flex items-center gap-1.5">
                 <FaCheckCircle className="text-emerald-600 dark:text-emerald-400" />
-                <span>Trial Kit Ordered ({purchasedTrialCount}/{trialLimit})</span>
+                <span>{t("kc_trial_ordered", { done: purchasedTrialCount, limit: trialLimit })}</span>
               </span>
               <span className="text-[11px] font-extrabold underline group-hover/trialstatus:translate-x-0.5 transition-transform">
-                Track Status &rarr;
+                {t("kc_track_status_cta")}
               </span>
             </button>
           )}
@@ -1166,7 +1188,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               }`}
           >
             <FaFilePdf className={`${hasDatasheets ? "text-red-500" : "text-text-muted"} group-hover/datasheet:scale-110 transition-transform`} size={13} />
-            <span>{hasDatasheets ? "Download Datasheet (PDF)" : "View Datasheet (PDF)"}</span>
+            <span>{hasDatasheets ? t("kc_download_datasheet") : t("kc_view_datasheet")}</span>
           </button>
         </div>
 
@@ -1181,11 +1203,11 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
             className="flex items-center gap-1.5 text-red-600 hover:text-red-700 dark:text-red-400 cursor-pointer font-black transition-colors"
           >
             <FaFilePdf size={12} className="text-red-500" />
-            <span>{hasDatasheets ? "Datasheet Available" : "Technical Specs"}</span>
+            <span>{hasDatasheets ? t("kc_datasheet_available") : t("kc_technical_specs")}</span>
           </button>
           <span className="flex items-center gap-1 text-primary dark:text-info">
             <FaLeaf />
-            Clean Energy
+            {t("kc_clean_energy")}
           </span>
         </div>
       </div>
@@ -1226,22 +1248,22 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
             {(kit.is_best_seller || kit.best_seller_badge) && (
               <span className="bg-gradient-to-r from-amber-500 to-amber-600 text-white text-[8px] font-black px-1.5 py-0.5 rounded shadow flex items-center gap-1 uppercase tracking-wider">
                 <FaStar className="text-yellow-200 text-[8px]" />
-                <span>{kit.best_seller_badge || kit.best_seller_info?.badge_text || "Our Best Seller"}</span>
+                <span>{kit.best_seller_badge || kit.best_seller_info?.badge_text || t("kc_best_seller")}</span>
               </span>
             )}
             {kit.limitedStock?.displayBadge && (
               <span className="bg-red-500 text-white text-[8px] font-bold px-1.5 py-0.5 rounded shadow flex items-center gap-0.5 animate-pulse">
-                🔥 Only {kit.limitedStock.quantityLeft} Left
+                {t("kc_only_left", { qty: kit.limitedStock.quantityLeft })}
               </span>
             )}
             {kit.flashSale && (
               <span className="bg-amber-500 text-white text-[8px] font-bold px-1.5 py-0.5 rounded shadow flex items-center gap-0.5">
-                ⚡ Sale
+                {t("kc_sale_short")}
               </span>
             )}
             {isBundleEligible && (
               <span className="bg-blue-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded shadow flex items-center gap-0.5">
-                📦 Buy Pack Offer
+                {t("kc_buy_pack_offer")}
               </span>
             )}
           </div>
@@ -1256,10 +1278,10 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 ? "bg-primary text-white"
                 : "bg-white/95 dark:bg-slate-900/95 text-text-primary hover:bg-white border border-border"
                 }`}
-              title={isCompared ? "Remove from comparison" : "Add to comparison"}
+              title={isCompared ? t("kc_compare_remove_title") : t("kc_compare_add_title")}
             >
               <FaLayerGroup size={8} className={isCompared ? "text-white" : "text-primary"} />
-              <span>{isCompared ? "✓" : "Compare"}</span>
+              <span>{isCompared ? "✓" : t("kc_compare")}</span>
             </button>
           )}
           <img
@@ -1318,7 +1340,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 </span>
                 {!currentVariant?.inStock && (
                   <span className="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-red-50 text-red-600 border border-red-200">
-                    Out of Stock
+                    {t("kc_out_of_stock")}
                   </span>
                 )}
               </div>
@@ -1338,28 +1360,28 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 <div className="flex items-center justify-between font-bold">
                   <span className="text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-500 inline-block shadow-2xs"></span>
-                    Advance: {kit.payment_milestones.advance_percentage}%
+                    {t("kc_advance_pct", { pct: kit.payment_milestones.advance_percentage })}
                   </span>
                   <span className="text-primary dark:text-info flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-primary dark:bg-info inline-block shadow-2xs"></span>
-                    Balance: {kit.payment_milestones.remaining_percentage}%
+                    {t("kc_balance_pct", { pct: kit.payment_milestones.remaining_percentage })}
                   </span>
                 </div>
                 <div className="w-full bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden flex">
                   <div
                     className="bg-amber-500 h-full transition-all duration-300"
                     style={{ width: `${kit.payment_milestones.advance_percentage}%` }}
-                    title={`Advance: ${kit.payment_milestones.advance_percentage}%`}
+                    title={t("kc_advance_pct", { pct: kit.payment_milestones.advance_percentage })}
                   />
                   <div
                     className="bg-primary dark:bg-info h-full transition-all duration-300"
                     style={{ width: `${kit.payment_milestones.remaining_percentage}%` }}
-                    title={`Balance before dispatch: ${kit.payment_milestones.remaining_percentage}%`}
+                    title={t("kc_balance_pct", { pct: kit.payment_milestones.remaining_percentage })}
                   />
                 </div>
                 <div className="flex items-center justify-between text-[10px] text-text-muted font-medium">
-                  <span>Order Placement</span>
-                  <span>Before Dispatch</span>
+                  <span>{t("kc_order_placement")}</span>
+                  <span>{t("kc_before_dispatch")}</span>
                 </div>
               </div>
             )}
@@ -1369,17 +1391,17 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               <div className="flex flex-wrap gap-2">
                 <span className="bg-blue-50/80 text-blue-700 border border-primary/20/80 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
                   <FaBolt size={10} />
-                  {displayCapacity} Capacity
+                  {t("kc_capacity_badge", { cap: displayCapacity })}
                 </span>
                 {discountPercentage > 0 && (
                   <span className="bg-green-50 text-green-700 border border-green-100 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                    {discountPercentage}% Off
+                    {t("kc_pct_off", { pct: discountPercentage })}
                   </span>
                 )}
                 {currentVariant?.includedDeliveryCharge > 0 && (
                   <span className="bg-primary/10 dark:bg-primary/15 text-primary dark:text-info border border-primary/20 dark:border-info/25 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
                     <FaTruck size={10} />
-                    Free Delivery
+                    {t("kc_free_delivery")}
                   </span>
                 )}
               </div>
@@ -1399,7 +1421,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                   ))}
                   {currentVariant.tierBenefits.length > 2 && (
                     <span className="inline-flex items-center text-[10px] bg-surface-hover text-text-secondary px-2 py-1 rounded-md border border-border">
-                      +{currentVariant.tierBenefits.length - 2} more
+                      {t("kc_more_benefits", { count: currentVariant.tierBenefits.length - 2 })}
                     </span>
                   )}
                 </div>
@@ -1412,31 +1434,31 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
             {/* Pricing Section */}
             <div className="mb-3 text-left md:text-right">
               <div className="flex items-center md:justify-end gap-1.5 mb-0.5">
-                <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Special Price</span>
+                <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">{t("kc_special_price")}</span>
                 {activeTierPricing && (
                   <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${activeTierPricing.type === 'po'
                     ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                     : 'bg-primary/10 text-primary dark:text-info border border-primary/20'
                     }`}>
-                    {activeTierPricing.type === 'po' ? 'PO Tier' : 'Loose Tier'}
+                    {activeTierPricing.type === 'po' ? t("kc_po_tier") : t("kc_loose_tier")}
                   </span>
                 )}
               </div>
               <div className="flex items-baseline md:justify-end gap-1.5 flex-wrap">
                 <span className="text-xl font-extrabold text-text-primary">₹{formattedPrices.ourPrice}</span>
-                <span className="text-[10px] text-text-secondary font-semibold">/ kit</span>
+                <span className="text-[10px] text-text-secondary font-semibold">{t("kc_per_kit")}</span>
                 {discountPercentage > 0 && (
                   <del className="text-xs text-text-muted font-semibold">₹{formattedPrices.marketPrice}</del>
                 )}
               </div>
               {selectedOrderQty > 1 && (
                 <div className="text-xs font-black text-primary dark:text-info mt-0.5 md:text-right">
-                  Batch: ₹{formattedPrices.totalOrderValue} <span className="text-[10px] font-normal text-text-muted">({selectedOrderQty} kits)</span>
+                  {t("kc_batch_short")} ₹{formattedPrices.totalOrderValue} <span className="text-[10px] font-normal text-text-muted">{t("kc_kits_paren", { count: selectedOrderQty })}</span>
                 </div>
               )}
               {formattedPrices.gstIncluded && (
                 <span className="text-[10px] text-success font-semibold block mt-0.5 md:text-right">
-                  (Includes ₹{formattedPrices.gstIncluded} GST @ {formattedPrices.gstRate}%)
+                  {t("kc_gst_incl", { gst: formattedPrices.gstIncluded, rate: formattedPrices.gstRate })}
                 </span>
               )}
 
@@ -1496,12 +1518,12 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
             {cartItem && cartCalculations.quantity > 0 && (
               <div className="mb-3 p-2 bg-primary/[0.02] border border-primary/20 dark:border-info/25 rounded-xl text-[11px] space-y-1">
                 <div className="flex justify-between items-center text-text-secondary">
-                  <span>Selected:</span>
-                  <span className="font-bold text-text-primary">{cartCalculations.quantity} kits</span>
+                  <span>{t("kc_selected_short")}</span>
+                  <span className="font-bold text-text-primary">{cartCalculations.quantity === 1 ? t("kc_kit_singular", { count: cartCalculations.quantity }) : t("kc_kit_plural", { count: cartCalculations.quantity })}</span>
                 </div>
                 {cartCalculations.totalSavings > 0 && (
                   <div className="flex justify-between items-center text-green-700 font-bold">
-                    <span>Savings:</span>
+                    <span>{t("kc_savings_label")}</span>
                     <span>₹{formattedCalculations.totalSavings}</span>
                   </div>
                 )}
@@ -1523,7 +1545,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                           : "text-text-secondary hover:text-text-primary"
                           }`}
                       >
-                        Loose
+                        {t("kc_loose_short")}
                       </button>
                       <button
                         type="button"
@@ -1533,12 +1555,12 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                           : "text-text-secondary hover:text-text-primary"
                           }`}
                       >
-                        Bulk PO
+                        {t("kc_bulk_po_short")}
                       </button>
                     </div>
                   )}
 
-                  {!cartItem && (
+                  {!isSameModeInCart && (
                     <div className="flex flex-wrap gap-1.5 mb-1.5">
                       {currentCategoryQuantities.map((qty) => (
                         <button
@@ -1551,12 +1573,12 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                               : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                             }`}
                         >
-                          {qty} Kits
+                          {qty === 1 ? t("kc_kit_singular", { count: qty }) : t("kc_kit_plural", { count: qty })}
                         </button>
                       ))}
                     </div>
                   )}
-                  {!cartItem ? (
+                  {!isSameModeInCart ? (
                     <Button
                       onClick={handleAddToCart}
                       variant="primary"
@@ -1565,7 +1587,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                       leftIcon={<FaShoppingCart />}
                       className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 text-xs py-2"
                     >
-                      Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
+                      {t("kc_add_kits_to_cart", { count: selectedOrderQty || currentCategoryQuantities[0] || 1 })}
                     </Button>
                   ) : (
                     <div className="space-y-1.5">
@@ -1576,11 +1598,17 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              const conflictMsg = getCartConflictMessage(cart, desiredOrderType);
+                              if (conflictMsg) {
+                                dispatch(setAlert({ type: "error", message: conflictMsg }));
+                                return;
+                              }
                               dispatch(addToCart({
                                 id: kit.id,
                                 variantIndex: selectedVariant,
                                 qty,
                                 replace: true,
+                                order_type: desiredOrderType,
                                 price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
                               }));
                               setSelectedOrderQty(qty);
@@ -1591,7 +1619,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                                 : 'bg-surface border-border text-text-secondary hover:border-primary/50 hover:text-primary'
                               }`}
                           >
-                            {qty} Kits
+                            {qty === 1 ? t("kc_kit_singular", { count: qty }) : t("kc_kit_plural", { count: qty })}
                           </button>
                         ))}
                       </div>
@@ -1600,25 +1628,9 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                         onClick={(e) => { e.stopPropagation(); dispatch(removeFromCart(cartItemId)); }}
                         className="w-full text-[10px] text-rose-500 font-bold uppercase tracking-wider hover:text-rose-700 py-1 transition-colors"
                       >
-                        Remove from Cart
+                        {t("kc_remove_from_cart")}
                       </button>
                     </div>
-                  )}
-                  {activeTierType === "po" && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!isAuthenticated) {
-                          dispatch(setShowAuthDialog(true));
-                          return;
-                        }
-                        setPoQuoteModalOpen(true);
-                      }}
-                      className="w-full mt-1.5 py-1.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      Request Bulk PO Quote (3-Month Price Lock)
-                    </button>
                   )}
                 </div>
               ) : !currentVariant?.inStock ? (
@@ -1629,7 +1641,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                   disabled
                   className="bg-red-50 text-red-500 border border-red-200 cursor-not-allowed"
                 >
-                  Out of Stock
+                  {t("kc_out_of_stock")}
                 </Button>
               ) : !cartItem ? (
                 <Button
@@ -1640,57 +1652,43 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                   leftIcon={<FaShoppingCart />}
                   className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98"
                 >
-                  Add to Cart
+                  {t("kit_add_to_cart")}
                 </Button>
               ) : (
-                <div className="flex justify-between items-center bg-gradient-to-r from-primary to-primary-end rounded-xl py-1 px-1.5 shadow-md font-bold text-white px-2">
-                  <IconButton
-                    onClick={handleDecreaseQty}
-                    variant="ghost"
-                    size="sm"
-                    className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs"
+                <div className="space-y-1.5">
+                  <div className="flex justify-between items-center bg-gradient-to-r from-primary to-primary-end rounded-xl py-1 px-1.5 shadow-md font-bold text-white px-2">
+                    <IconButton
+                      onClick={handleDecreaseQty}
+                      variant="ghost"
+                      size="sm"
+                      className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs"
+                    >
+                      <FaMinus className="text-[10px]" />
+                    </IconButton>
+                    <span className="text-sm font-black text-white px-2">
+                      {cartItem.qty}
+                    </span>
+                    <IconButton
+                      onClick={handleIncreaseQty}
+                      variant="ghost"
+                      size="sm"
+                      className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={isMaxStockReached}
+                    >
+                      <FaPlus className="text-[10px]" />
+                    </IconButton>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      dispatch(removeFromCart(cartItemId));
+                    }}
+                    className="w-full text-[10px] text-rose-500 font-bold uppercase tracking-wider hover:text-rose-700 py-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
                   >
-                    <FaMinus className="text-[10px]" />
-                  </IconButton>
-                  <span className="text-sm font-black text-white px-2">
-                    {cartItem.qty}
-                  </span>
-                  <IconButton
-                    onClick={handleIncreaseQty}
-                    variant="ghost"
-                    size="sm"
-                    className="bg-white/15 hover:bg-white/25 text-white border border-white/25 w-8 h-8 rounded-lg shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
-                    disabled={isMaxStockReached}
-                  >
-                    <FaPlus className="text-[10px]" />
-                  </IconButton>
+                    {t("kc_remove_from_cart")}
+                  </button>
                 </div>
-              )}
-
-              {canShowTrialButton && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setTrialModalOpen(true);
-                  }}
-                  className="w-full mt-2 py-2 px-3 rounded-xl text-xs font-black bg-gradient-to-r from-amber-500/10 via-amber-500/15 to-amber-500/10 hover:from-amber-500/20 hover:to-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center justify-center gap-2 shadow-xs transition-all duration-200 cursor-pointer group/trial hover:scale-[1.01]"
-                >
-                  <FaTruck className="text-amber-600 dark:text-amber-400 group-hover/trial:animate-pulse" />
-                  <span>Order Trial Kit ({trialKitQty} Kits)</span>
-                </button>
-              )}
-
-              {canShowOutOfStockTrial && (
-                <button
-                  type="button"
-                  disabled
-                  className="w-full mt-2 py-2 px-3 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800/80 text-text-muted border border-border cursor-not-allowed flex items-center justify-center gap-2 opacity-75"
-                  title="Trial kit is currently out of stock in warehouse buffer. Please contact your BDE."
-                >
-                  <FaBan className="text-amber-500 text-xs" />
-                  <span>Out of Stock (Trial Kit)</span>
-                </button>
               )}
 
               {canShowOrderedBadge && (
@@ -1701,14 +1699,14 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                     navigate("/track-status?tab=direct");
                   }}
                   className="w-full mt-2 py-2 px-3 rounded-xl text-xs font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-center justify-between shadow-xs transition-all duration-200 cursor-pointer group/trialstatus"
-                  title="You have ordered a trial kit for this configuration under your GST number. Click to track shipment and delivery status."
+                  title={t("kc_trial_ordered_title")}
                 >
                   <span className="flex items-center gap-1.5">
                     <FaCheckCircle className="text-emerald-600 dark:text-emerald-400" />
-                    <span>Trial Kit Ordered ({purchasedTrialCount}/{trialLimit})</span>
+                    <span>{t("kc_trial_ordered", { done: purchasedTrialCount, limit: trialLimit })}</span>
                   </span>
                   <span className="text-[11px] font-extrabold underline group-hover/trialstatus:translate-x-0.5 transition-transform">
-                    Track Status &rarr;
+                    {t("kc_track_status_cta")}
                   </span>
                 </button>
               )}
@@ -1726,7 +1724,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                   }`}
               >
                 <FaFilePdf className={`${hasDatasheets ? "text-red-500" : "text-text-muted"} group-hover/datasheet:scale-110 transition-transform`} size={13} />
-                <span>{hasDatasheets ? "Download Datasheet (PDF)" : "View Datasheet (PDF)"}</span>
+                <span>{hasDatasheets ? t("kc_download_datasheet") : t("kc_view_datasheet")}</span>
               </button>
             </div>
           </div>
@@ -1741,10 +1739,18 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       {hasTrialKit && (
         <TrialKitOrderModal
           isOpen={trialModalOpen}
-          onClose={() => setTrialModalOpen(false)}
+          onClose={() => {
+            setTrialModalOpen(false);
+            setLinkedPoQuoteRequestId(null);
+          }}
           kit={kit}
           currentVariant={currentVariant}
           selectedVariantIndex={selectedVariant}
+          trialSourceOrderType={trialSourceOrderType}
+          initialSelectedQty={selectedOrderQty || currentCategoryQuantities[0] || null}
+          trialKitForPo={trialKitForPo}
+          trialKitForLoose={trialKitForLoose}
+          linkedPoQuoteRequestId={linkedPoQuoteRequestId}
         />
       )}
       {showDatasheetModal && (
@@ -1759,41 +1765,188 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
         onClose={() => setPoQuoteModalOpen(false)}
         kit={kit}
         initialQuantity={selectedOrderQty || currentCategoryQuantities[0] || 100}
+        trialKitInfo={{
+          enabledForPo: hasTrialKit && trialKitForPo,
+          canOrder: canShowTrialForPo,
+          outOfStock: canShowOutOfStockTrial,
+          alreadyOrdered: canShowOrderedBadge,
+          trialKitQty,
+          purchasedCount: purchasedTrialCount,
+          trialLimit,
+        }}
+        onOrderTrialKit={({ linkedPoQuoteRequestId: reqId } = {}) => {
+          setLinkedPoQuoteRequestId(reqId || null);
+          setTrialSourceOrderType("po_order");
+          setPoQuoteModalOpen(false);
+          setTrialModalOpen(true);
+        }}
       />
       {showPoCartPrompt && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowPoCartPrompt(false);
+          }}
         >
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
-            <h3 className="text-base font-black text-slate-900 dark:text-white">
-              Want a 3-Month Fixed-Price Bulk PO Quote?
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              You selected the Bulk PO tier. You can request a custom locked-price PO quotation from our team, or continue adding these kits directly to your cart.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  {t("kc_po_prompt_title", { qty: selectedOrderQty || currentCategoryQuantities[0] || 100 })}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  {t("kc_po_prompt_sub")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPoCartPrompt(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer px-1"
+                aria-label={t("pq_close")}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 p-3 space-y-2">
+              <div className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                {t("kc_po_journey_heading")}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
+                  <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">1</span>
+                  <span><strong>{t("kc_po_step1_title")}</strong> {t("kc_po_step1_desc")}</span>
+                </div>
+                <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
+                  <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">2</span>
+                  <span><strong>{t("kc_po_step2_title")}</strong> {t("kc_po_step2_desc")}</span>
+                </div>
+                <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
+                  <span className="w-4 h-4 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">3</span>
+                  <span><strong>{t("kc_po_step3_title")}</strong> {t("kc_po_step3_desc")}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {/* Option 1: 3-Month Bulk PO Quote (Trial Kit nested inside!) */}
               <button
                 type="button"
                 onClick={() => {
-                  localStorage.setItem("solarkits_po_cart_prompt_seen", "1");
                   setShowPoCartPrompt(false);
                   setPoQuoteModalOpen(true);
                 }}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                className="w-full text-left p-4 rounded-xl bg-amber-50 hover:bg-amber-100/80 dark:bg-amber-950/30 border-2 border-amber-400 transition cursor-pointer group"
               >
-                Request Bulk PO Quote
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-black text-amber-900 dark:text-amber-200">
+                    {t("kit_request_po_quote")}
+                  </span>
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-white">
+                    {t("kc_recommended")}
+                  </span>
+                </div>
+                <p className="text-xs text-amber-800 dark:text-amber-300 mt-1 font-medium">
+                  {t("kc_po_option_sub")}
+                  {hasTrialKit && trialKitForPo ? t("kc_po_trial_inside", { unit: trialUnitLabel }) : ""}
+                </p>
+              </button>
+
+              {/* Option 2: Direct One-Time Cart Order */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPoCartPrompt(false);
+                  proceedAddToCart();
+                }}
+                className="w-full text-left p-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white border-2 border-slate-900 transition cursor-pointer"
+              >
+                <div className="text-sm font-black">
+                  {t("kc_direct_cart_order", { qty: selectedOrderQty || currentCategoryQuantities[0] || 100 })}
+                </div>
+                <p className="text-xs text-slate-300 mt-1 font-medium">
+                  {t("kc_direct_cart_sub")}
+                </p>
+              </button>
+            </div>
+
+            {canShowOrderedBadge && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPoCartPrompt(false);
+                  navigate("/track-status?tab=direct");
+                }}
+                className="w-full p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  <FaCheckCircle />
+                  <span>{t("kc_trial_already_ordered", { done: purchasedTrialCount, limit: trialLimit })}</span>
+                </span>
+                <span className="underline">{t("kc_track_status_cta")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {showLooseCartPrompt && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowLooseCartPrompt(false);
+          }}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  {t("kc_loose_prompt_title", { qty: selectedOrderQty || currentCategoryQuantities[0] || 1 })}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  {t("kc_loose_prompt_desc", { unit: trialUnitLabel, tag: t("kc_for_loose_order") })}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLooseCartPrompt(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer px-1"
+                aria-label={t("pq_close")}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkedPoQuoteRequestId(null);
+                  setTrialSourceOrderType("loose_order");
+                  setShowLooseCartPrompt(false);
+                  setTrialModalOpen(true);
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer shadow-xs transition"
+              >
+                <FaTruck />
+                <span>{t("kc_order_trial_loose_btn", { unit: trialUnitLabel })}</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  localStorage.setItem("solarkits_po_cart_prompt_seen", "1");
-                  setShowPoCartPrompt(false);
+                  setShowLooseCartPrompt(false);
                   proceedAddToCart();
                 }}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer shadow-xs transition"
               >
-                Continue & Add to Cart
+                {t("kc_continue_add_cart_btn", { qty: selectedOrderQty || currentCategoryQuantities[0] || 1 })}
               </button>
             </div>
           </div>

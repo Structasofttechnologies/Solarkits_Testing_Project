@@ -22,6 +22,7 @@ import {
   resetDistrictFeedbackConfig
 } from "../../../api/trialKitsApi";
 import Loader from "@/components/Loader";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
 export default function TrialKitFeedbackConfigPage() {
   const dispatch = useDispatch();
@@ -84,10 +85,10 @@ export default function TrialKitFeedbackConfigPage() {
   }, [fetchStates]);
 
   // 2. Fetch Districts whenever selectedStateId changes
-  const fetchDistricts = useCallback(async (stateId) => {
+  const fetchDistricts = useCallback(async (stateId, silent = false) => {
     if (!stateId) return;
     try {
-      setLoadingDistricts(true);
+      if (!silent) setLoadingDistricts(true);
       const res = await getFeedbackConfigDistricts(stateId);
       if (res?.success && res.data) {
         setCurrentState(res.data.state);
@@ -97,22 +98,28 @@ export default function TrialKitFeedbackConfigPage() {
       }
     } catch (err) {
       console.error("Failed to load districts:", err);
-      dispatch(
-        setAlert({
-          message: err.response?.data?.message || "Failed to load districts for state.",
-          type: "error"
-        })
-      );
+      if (!silent) {
+        dispatch(
+          setAlert({
+            message: err.response?.data?.message || "Failed to load districts for state.",
+            type: "error"
+          })
+        );
+      }
     } finally {
-      setLoadingDistricts(false);
+      if (!silent) setLoadingDistricts(false);
     }
   }, [dispatch]);
 
   useEffect(() => {
     if (selectedStateId) {
-      fetchDistricts(selectedStateId);
+      fetchDistricts(selectedStateId, false);
     }
   }, [selectedStateId, fetchDistricts]);
+
+  useSmartAutoRefresh(["feature_flags", "kits", "clusters", "warehouses"], () => {
+    if (selectedStateId) fetchDistricts(selectedStateId, true);
+  });
 
   // Filtered districts
   const filteredDistricts = useMemo(() => {

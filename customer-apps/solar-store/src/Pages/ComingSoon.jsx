@@ -1,11 +1,13 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { FiArrowLeft, FiSend, FiMail, FiPhone } from "react-icons/fi";
 import { FaSolarPanel } from "react-icons/fa";
 import logo from "../assets/images/logo.png";
+import { useLanguage } from "../i18n/LanguageContext";
 
 export default function ComingSoon() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [submitted, setSubmitted] = useState(false);
@@ -85,7 +87,7 @@ export default function ComingSoon() {
           onMouseEnter={(e) => { e.currentTarget.style.background = "#f1f5f9"; }}
           onMouseLeave={(e) => { e.currentTarget.style.background = "#ffffff"; }}
         >
-          <FiArrowLeft /> Back to Website
+          <FiArrowLeft /> {t("cs_back")}
         </button>
       </header>
 
@@ -129,7 +131,7 @@ export default function ComingSoon() {
             borderRadius: "50px", padding: "6px 18px", marginBottom: "20px",
           }}>
             <span style={{ color: "#854d0e", fontSize: "0.85rem", fontWeight: 700, letterSpacing: "0.05em" }}>
-              ⚡ COMING SOON
+              {t("cs_pill")}
             </span>
           </div>
 
@@ -143,12 +145,12 @@ export default function ComingSoon() {
             color: "#0f172a",
             letterSpacing: "-0.02em"
           }}>
-            Something Solar is{" "}
+            {t("cs_title_pre")}
             <span style={{
               background: "linear-gradient(135deg, #1e40af, #2563eb)",
               backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent"
             }}>
-              Coming Soon
+              {t("cs_title_hl")}
             </span>
           </h1>
 
@@ -160,7 +162,7 @@ export default function ComingSoon() {
             maxWidth: "500px",
             margin: "0 auto 36px",
           }}>
-            We are preparing our dealer portal for launch. Online access will be live very soon!
+            {t("cs_sub")}
           </p>
 
           {/* Subscription Form */}
@@ -171,7 +173,7 @@ export default function ComingSoon() {
               borderRadius: "14px", padding: "16px",
               color: "#15803d", fontSize: "0.95rem", fontWeight: 600
             }}>
-              ✓ Thank you! We will notify you as soon as we go live.
+              {t("cs_thanks")}
             </div>
           ) : (
             <form onSubmit={handleSubmit} style={{
@@ -180,7 +182,7 @@ export default function ComingSoon() {
               <input
                 type="email"
                 required
-                placeholder="Enter your email to get notified"
+                placeholder={t("cs_email_ph")}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 style={{
@@ -211,7 +213,7 @@ export default function ComingSoon() {
                   boxShadow: "0 6px 18px rgba(30, 64, 175, 0.25)",
                 }}
               >
-                Notify Me <FiSend />
+                {t("cs_notify_btn")} <FiSend />
               </button>
             </form>
           )}
@@ -239,7 +241,7 @@ export default function ComingSoon() {
         fontSize: "0.82rem", color: "#64748b",
         position: "relative", zIndex: 10,
       }}>
-        © {new Date().getFullYear()} SolarKits Technologies Pvt. Ltd. | All rights reserved.
+        © {new Date().getFullYear()} {t("cs_rights")}
       </footer>
     </div>
   );

@@ -21,6 +21,7 @@ const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 const axiosInstance = axios.create({
   baseURL: API_BASE,
   withCredentials: true, // always send cookies
+  timeout: 20000, // prevent indefinite hangs when requests stall
 });
 
 // Helper getters for stored tokens
@@ -126,6 +127,7 @@ axiosInstance.interceptors.response.use(
           { refreshToken: storedRefreshToken },
           { 
             withCredentials: true,
+            timeout: 15000,
             headers: storedRefreshToken ? { 'x-refresh-token': storedRefreshToken } : {}
           }
         );

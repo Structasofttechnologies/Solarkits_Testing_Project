@@ -16,6 +16,7 @@ import {
   FaFilter
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiAlertCircle, FiCheck } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 export default function TrialKitOrdersPage() {
   const [orders, setOrders] = useState([]);
@@ -49,10 +50,12 @@ export default function TrialKitOrdersPage() {
   // BDE Reassign Form
   const [newBdeId, setNewBdeId] = useState("");
 
-  const fetchOrders = useCallback(async () => {
+  const fetchOrders = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const params = {};
       if (filters.order_status !== "all") params.order_status = filters.order_status;
       if (filters.kit_type !== "all") params.kit_type = filters.kit_type;
@@ -63,15 +66,19 @@ export default function TrialKitOrdersPage() {
         setOrders(res.data || []);
       }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load orders.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load orders.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [filters]);
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
   }, [fetchOrders]);
+
+  useSmartAutoRefresh(["orders", "quotes", "warehouses", "accounts", "leads", "notifications"], () => {
+    fetchOrders(true);
+  });
 
   // Execute Delivery Action (Dispatch or Deliver)
   const handleDeliverySubmit = async (e) => {
@@ -260,7 +267,19 @@ export default function TrialKitOrdersPage() {
                         <div className="text-[11px] text-gray-500 font-mono">GSTIN: {o.gst_number}</div>
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-gray-800">{o.kit_type}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-gray-800">{o.kit_type}</span>
+                          {o.trial_source_order_type === "po_order" && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500 text-white whitespace-nowrap">
+                              For PO Order
+                            </span>
+                          )}
+                          {o.trial_source_order_type === "loose_order" && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-600 text-white whitespace-nowrap">
+                              For Loose Order
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] font-medium text-gray-600">
                           {o.warehouse_id?.warehouse_name || o.warehouse_name || "Ahmedabad Central Warehouse"}
                         </div>

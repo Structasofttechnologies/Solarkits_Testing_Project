@@ -1228,14 +1228,14 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
     }
   };
 
-  useSmartAutoRefresh(['orders', 'warehouses', 'bos'], () => {
-    fetchOrders();
+  useSmartAutoRefresh(['orders', 'warehouses', 'bos', 'notifications', 'accounts'], () => {
+    fetchOrders(true);
   });
 
   // Load orders
-  const fetchOrders = async () => {
+  const fetchOrders = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const params = {};
       if (selectedStatus !== 'all') params.status = selectedStatus;
       if (selectedState !== 'all') params.state = selectedState;
@@ -1257,9 +1257,9 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
       }
     } catch (err) {
       console.error('Failed to fetch delivery orders:', err);
-      dispatch(setAlert({ message: 'Failed to load delivery orders', type: 'error' }));
+      if (!silent) dispatch(setAlert({ message: 'Failed to load delivery orders', type: 'error' }));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 

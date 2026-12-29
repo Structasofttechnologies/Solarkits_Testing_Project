@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   FaBoxes,
   FaCheckCircle,
@@ -36,9 +36,105 @@ function KitsSelectorWidget({
     widget.data_source === 'govt_tender_configs' ||
     widget.config?.kit_source === 'govt_tender_configs' ||
     widget.widget_key === 'govt_tender_kits';
+  const maxSelect = Number(widget?.config?.max_select || widget?.max_select || 0);
 
-  const sourceList = isTenderSource ? tenderKits : kits;
-  const maxSelect = Number(widget.config?.max_select || 0);
+  const [kitSearch, setKitSearch] = useState('');
+  const [industryFilter, setIndustryFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [systemTypeFilter, setSystemTypeFilter] = useState('all');
+  const [capacityFilter, setCapacityFilter] = useState('all');
+  const [govtTenderFilter, setGovtTenderFilter] = useState(isTenderSource ? 'govt' : 'all');
+
+  const isKitGovtTender = (k) => Boolean(k?.is_govt_tender || k?.tender_name || k?.govt_tender_id || k?.target_state);
+
+  const mergedSourceList = useMemo(() => {
+    if (isTenderSource) return tenderKits || [];
+    const seen = new Set();
+    const combined = [];
+    const addList = (arr, forceGovt = false) => {
+      (arr || []).forEach((item) => {
+        const id = resolveKitId(item);
+        const key = `${id}-${forceGovt ? 'govt' : 'comm'}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          combined.push(forceGovt ? { ...item, is_govt_tender: true } : item);
+        }
+      });
+    };
+    addList(kits, false);
+    addList(tenderKits, true);
+    return combined;
+  }, [isTenderSource, kits, tenderKits]);
+
+  const sourceList = useMemo(() => {
+    if (govtTenderFilter === 'govt') {
+      if (Array.isArray(tenderKits) && tenderKits.length > 0) {
+        return tenderKits.map((k) => ({ ...k, is_govt_tender: true }));
+      }
+      return mergedSourceList.filter(isKitGovtTender);
+    }
+    if (govtTenderFilter === 'commercial') {
+      return (kits || []).filter((k) => !isKitGovtTender(k));
+    }
+    return mergedSourceList;
+  }, [govtTenderFilter, tenderKits, kits, mergedSourceList]);
+
+  const getKitIndustry = (k) => {
+    const raw = k?.industry_type_name || k?.industry_name || k?.industry_type || k?.industry;
+    if (raw) return String(raw);
+    if (Array.isArray(k?.industry_types) && k.industry_types.length > 0) {
+      const first = k.industry_types[0];
+      return typeof first === 'object' ? String(first.name || first.title || '') : String(first);
+    }
+    return '';
+  };
+  const getKitCategory = (k) => String(k?.category_name || k?.category || k?.project_category || '');
+  const getKitSystemType = (k) => String(k?.system_type || k?.kit_type || k?.inverter_type || '');
+  const getKitCapacity = (k) => {
+    const cap = k?.capacity ?? k?.kw ?? k?.system_capacity ?? k?.capacityKW;
+    return cap !== undefined && cap !== null && cap !== '' ? String(cap) : '';
+  };
+
+  const filterOptions = useMemo(() => {
+    const indCounts = new Map();
+    const catCounts = new Map();
+    const sysCounts = new Map();
+    const capCounts = new Map();
+    (sourceList || []).forEach((k) => {
+      const ind = getKitIndustry(k);
+      if (ind) indCounts.set(ind, (indCounts.get(ind) || 0) + 1);
+      const cat = getKitCategory(k);
+      if (cat) catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
+      const sys = getKitSystemType(k);
+      if (sys) sysCounts.set(sys, (sysCounts.get(sys) || 0) + 1);
+      const cap = getKitCapacity(k);
+      if (cap) capCounts.set(cap, (capCounts.get(cap) || 0) + 1);
+    });
+    return {
+      totalCount: (sourceList || []).length,
+      govtCount: (tenderKits || []).length || mergedSourceList.filter(isKitGovtTender).length,
+      commercialCount: (kits || []).filter((k) => !isKitGovtTender(k)).length,
+      industries: Array.from(indCounts.entries()).sort((a, b) => a[0].localeCompare(b[0])),
+      categories: Array.from(catCounts.entries()).sort((a, b) => a[0].localeCompare(b[0])),
+      systemTypes: Array.from(sysCounts.entries()).sort((a, b) => a[0].localeCompare(b[0])),
+      capacities: Array.from(capCounts.entries()).sort((a, b) => Number(a[0]) - Number(b[0]))
+    };
+  }, [sourceList, tenderKits, kits, mergedSourceList]);
+
+  const filteredKits = useMemo(() => {
+    const q = kitSearch.trim().toLowerCase();
+    return (sourceList || []).filter((k) => {
+      if (q) {
+        const hay = `${resolveKitName(k)} ${getKitCapacity(k)} ${getKitSystemType(k)} ${getKitIndustry(k)} ${k.target_state || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (industryFilter !== 'all' && getKitIndustry(k) !== industryFilter) return false;
+      if (categoryFilter !== 'all' && getKitCategory(k) !== categoryFilter) return false;
+      if (systemTypeFilter !== 'all' && getKitSystemType(k) !== systemTypeFilter) return false;
+      if (capacityFilter !== 'all' && getKitCapacity(k) !== capacityFilter) return false;
+      return true;
+    });
+  }, [sourceList, kitSearch, industryFilter, categoryFilter, systemTypeFilter, capacityFilter]);
 
   return (
     <div className="space-y-3 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/30">
@@ -71,13 +167,73 @@ function KitsSelectorWidget({
         </div>
       </div>
 
-      {sourceList.length === 0 ? (
+      {/* Live Kit Filters (Industry, Category, System Type, Capacity, Govt Tender) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+        <input
+          type="text"
+          value={kitSearch}
+          onChange={(e) => setKitSearch(e.target.value)}
+          placeholder="Search kit / kW..."
+          className="px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+        />
+        <select
+          value={industryFilter}
+          onChange={(e) => setIndustryFilter(e.target.value)}
+          className="px-2 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+        >
+          <option value="all">All Industry Types ({filterOptions.totalCount})</option>
+          {filterOptions.industries.map(([ind, cnt]) => (
+            <option key={ind} value={ind}>{ind} ({cnt})</option>
+          ))}
+        </select>
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className="px-2 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+        >
+          <option value="all">All Categories ({filterOptions.totalCount})</option>
+          {filterOptions.categories.map(([cat, cnt]) => (
+            <option key={cat} value={cat}>{cat} ({cnt})</option>
+          ))}
+        </select>
+        <select
+          value={systemTypeFilter}
+          onChange={(e) => setSystemTypeFilter(e.target.value)}
+          className="px-2 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+        >
+          <option value="all">All System Types ({filterOptions.totalCount})</option>
+          {filterOptions.systemTypes.map(([sys, cnt]) => (
+            <option key={sys} value={sys}>{sys} ({cnt})</option>
+          ))}
+        </select>
+        <select
+          value={capacityFilter}
+          onChange={(e) => setCapacityFilter(e.target.value)}
+          className="px-2 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+        >
+          <option value="all">All Capacities ({filterOptions.totalCount})</option>
+          {filterOptions.capacities.map(([cap, cnt]) => (
+            <option key={cap} value={cap}>{cap} kW ({cnt})</option>
+          ))}
+        </select>
+        <select
+          value={govtTenderFilter}
+          onChange={(e) => setGovtTenderFilter(e.target.value)}
+          className="px-2 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+        >
+          <option value="all">All (Commercial &amp; Govt) ({mergedSourceList.length})</option>
+          <option value="govt">Govt Tender Only ({filterOptions.govtCount})</option>
+          <option value="commercial">Commercial Only ({filterOptions.commercialCount})</option>
+        </select>
+      </div>
+
+      {filteredKits.length === 0 ? (
         <div className="p-5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-center text-xs text-slate-500">
           No matching {isTenderSource ? 'Government Tender' : 'Combo'} kits found in the live catalog for current filters.
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
-          {sourceList.map((kit) => {
+          {filteredKits.map((kit) => {
             const kitId = resolveKitId(kit);
             const isSelected = selectedKitIds.includes(kitId);
             const price = resolveKitPrice(kit);
@@ -116,6 +272,12 @@ function KitsSelectorWidget({
                             {kit.capacity} kW
                           </span>
                         ) : null}
+                        {(kit.warehouse_code || kit.warehouse_name || servingWarehouses[0]) && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 inline-flex items-center gap-1">
+                            <FaWarehouse className="text-[9px]" />
+                            {kit.warehouse_code || kit.warehouse_name || servingWarehouses[0]}
+                          </span>
+                        )}
                         {kit.primary_badge && (
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
                             {kit.primary_badge}

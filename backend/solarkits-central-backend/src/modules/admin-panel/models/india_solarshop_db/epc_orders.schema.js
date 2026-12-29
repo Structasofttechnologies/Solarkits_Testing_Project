@@ -23,6 +23,9 @@ const epcOrderItemSchema = new mongoose.Schema({
   total_price_paise:         { type: Number, required: true, min: 0 },
   is_trial_kit:              { type: Boolean, default: false },
   trial_kit_quantity:        { type: Number, default: null },
+  trial_source_order_type:   { type: String, enum: ['po_order', 'loose_order', null], default: null },
+  linked_po_quote_request_id:{ type: String, default: null },
+  order_type:                { type: String, enum: ['po_order', 'loose_order', 'trial_order', null], default: null },
 }, { _id: false });
 
 /**
@@ -434,6 +437,23 @@ const schema = new mongoose.Schema({
     contact_name:  { type: String, default: null },
     contact_phone: { type: String, default: null },
   },
+
+  // ── Plan B v2: Warehouse Lock, GST Snapshot & Universal Actor Audit ───────
+  locked_warehouse_id:   { type: mongoose.Schema.Types.ObjectId, ref: 'company_warehouses', default: null },
+  locked_warehouse_code: { type: String, default: null, trim: true },
+  locked_warehouse_name: { type: String, default: null, trim: true },
+  epc_profile_gst_state_snapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+  is_cross_state_delivery: { type: Boolean, default: false },
+  delivery_lock: {
+    is_locked:   { type: Boolean, default: false },
+    locked_at:   { type: Date, default: null },
+    locked_by:   { type: mongoose.Schema.Types.ObjectId, default: null },
+    lock_reason: { type: String, default: null, trim: true },
+  },
+  acted_by_type:       { type: String, enum: ['epc', 'bde', 'reseller', 'admin', null], default: null },
+  acted_by_id:         { type: mongoose.Schema.Types.ObjectId, default: null },
+  acted_by_name:       { type: String, default: null, trim: true },
+  on_behalf_of_epc_id: { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', default: null },
 
   reservation_expires_at: { type: Date, default: null },
   delivered_at:           { type: Date, default: null },

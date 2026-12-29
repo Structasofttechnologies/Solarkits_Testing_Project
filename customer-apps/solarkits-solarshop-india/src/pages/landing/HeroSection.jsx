@@ -33,8 +33,8 @@ export default function HeroSection({ heroConfig }) {
           s.buttonLabel && s.buttonLabel.trim()
             ? s.buttonLabel
             : s.isFranchise
-            ? "BECOME A FRANCHISEE"
-            : "BUY KITS",
+              ? "BECOME A FRANCHISEE"
+              : "BUY KITS",
       }))
       .filter((s) => s.url || s.title);
   }, [heroConfig]);
@@ -76,24 +76,23 @@ export default function HeroSection({ heroConfig }) {
   };
 
   // Direct Store / Franchisee Redirection
-  const handleCtaClick = () => {
-    const current = slides[currentIndex];
-    if (!current) return;
-    if (current.ctaUrl) {
-      window.open(current.ctaUrl, "_blank", "noopener,noreferrer");
-      return;
-    }
+  const resolveSlideCtaUrl = (slide) => {
+    if (!slide) return "#";
+    if (slide.ctaUrl) return slide.ctaUrl;
+
     const isLocal = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
     const storeBase = import.meta.env.VITE_STORE_URL || (isLocal ? "http://localhost:5179" : "https://store.solarkits.in");
     const franchiseBase = import.meta.env.VITE_FRANCHISE_URL || "https://franchise.solarkits.in";
 
-    if (current.isFranchise) {
-      window.open(franchiseBase, "_blank", "noopener,noreferrer");
-    } else if (current.kw) {
-      window.open(`${storeBase}/shop?kw=${current.kw}`, "_blank", "noopener,noreferrer");
-    } else {
-      window.open(`${storeBase}/shop`, "_blank", "noopener,noreferrer");
-    }
+    if (slide.isFranchise) return franchiseBase;
+    if (slide.kw) return `${storeBase}/shop?kw=${slide.kw}`;
+    return `${storeBase}/shop`;
+  };
+
+  const handleCtaClick = () => {
+    const current = slides[currentIndex];
+    if (!current) return;
+    window.open(resolveSlideCtaUrl(current), "_blank", "noopener,noreferrer");
   };
 
   // Autoplay Effect
@@ -135,7 +134,7 @@ export default function HeroSection({ heroConfig }) {
       <section id="hero" className="hero-section" style={{ minHeight: "320px", display: "flex", alignItems: "center", justifyContent: "center" }}>
         <div style={{ textAlign: "center", padding: "3rem 1.5rem", color: "#e2e8f0" }}>
           {heroConfig?.badge_text && <div style={{ fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.75rem", color: "#F49222" }}>{heroConfig.badge_text}</div>}
-          {heroConfig?.headline && <h1 style={{ fontSize: "2rem", fontWeight: 800, marginBottom: "0.5rem" }}>{heroConfig.headline}</h1>}
+          {heroConfig?.headline && <h2 style={{ fontSize: "2rem", fontWeight: 800, marginBottom: "0.5rem" }}>{heroConfig.headline}</h2>}
           {heroConfig?.subtitle && <p style={{ fontSize: "0.95rem", opacity: 0.85, maxWidth: "640px", margin: "0 auto" }}>{heroConfig.subtitle}</p>}
         </div>
       </section>
@@ -168,129 +167,139 @@ export default function HeroSection({ heroConfig }) {
           className="hero-base-img"
         />
 
-          {/* Cross-Fade Motion Layer */}
-          <div style={{ position: "absolute", inset: 0 }}>
-            <AnimatePresence initial={false}>
-              <motion.img
-                key={activeSlide.id}
-                src={activeSlide.url}
-                alt={activeSlide.alt}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.6, ease: "easeInOut" }}
+        {/* Cross-Fade Motion Layer */}
+        <div style={{ position: "absolute", inset: 0 }}>
+          <AnimatePresence initial={false}>
+            <motion.img
+              key={activeSlide.id}
+              src={activeSlide.url}
+              alt={activeSlide.alt}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.6, ease: "easeInOut" }}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                objectPosition: "center",
+                display: "block",
+              }}
+            />
+          </AnimatePresence>
+        </div>
+
+        {/* Floating Glassmorphic Left Arrow Button */}
+        <button
+          onClick={(e) => { e.stopPropagation(); handlePrev(); }}
+          aria-label="Previous Slide"
+          className="hero-arrow hero-arrow-left"
+          style={{
+            background: "rgba(15, 23, 42, 0.45)",
+            backdropFilter: "blur(12px)",
+            border: "1px solid rgba(255, 255, 255, 0.25)",
+            borderRadius: "50%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "#ffffff",
+            cursor: "pointer",
+            boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)",
+            transition: "all 0.3s ease",
+          }}
+          onMouseOver={(e) => {
+            e.currentTarget.style.background = "rgba(255, 255, 255, 0.25)";
+            e.currentTarget.style.scale = "1.1";
+          }}
+          onMouseOut={(e) => {
+            e.currentTarget.style.background = "rgba(15, 23, 42, 0.45)";
+            e.currentTarget.style.scale = "1";
+          }}
+        >
+          <FiChevronLeft size={22} />
+        </button>
+
+        {/* Floating Glassmorphic Right Arrow Button */}
+        <button
+          onClick={(e) => { e.stopPropagation(); handleNext(); }}
+          aria-label="Next Slide"
+          className="hero-arrow hero-arrow-right"
+          style={{
+            background: "rgba(15, 23, 42, 0.45)",
+            backdropFilter: "blur(12px)",
+            border: "1px solid rgba(255, 255, 255, 0.25)",
+            borderRadius: "50%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "#ffffff",
+            cursor: "pointer",
+            boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)",
+            transition: "all 0.3s ease",
+          }}
+          onMouseOver={(e) => {
+            e.currentTarget.style.background = "rgba(255, 255, 255, 0.25)";
+            e.currentTarget.style.scale = "1.1";
+          }}
+          onMouseOut={(e) => {
+            e.currentTarget.style.background = "rgba(15, 23, 42, 0.45)";
+            e.currentTarget.style.scale = "1";
+          }}
+        >
+          <FiChevronRight size={22} />
+        </button>
+        {/* Overlaid Interactive Action Links (Old Position over Banner) */}
+        {(activeSlide.buttonLabel || activeSlide.secondaryButtonLabel) && (
+          <div className="hero-cta-wrap" onClick={(e) => e.stopPropagation()}>
+            {activeSlide.buttonLabel && (
+              <motion.a
+                href={resolveSlideCtaUrl(activeSlide)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hero-cta-btn"
+                whileHover={{ scale: 1.05, boxShadow: "0 10px 25px rgba(244, 146, 34, 0.45)" }}
+                whileTap={{ scale: 0.96 }}
                 style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: "100%",
-                  objectFit: "contain",
-                  objectPosition: "center",
-                  display: "block",
+                  background: "linear-gradient(135deg, #F59E0B 0%, #EA580C 100%)",
+                  color: "#ffffff",
+                  borderRadius: "10px",
+                  fontWeight: 800,
+                  cursor: "pointer",
+                  border: "1px solid rgba(255, 255, 255, 0.25)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "10px",
+                  boxShadow: "0 6px 20px rgba(234, 88, 12, 0.4)",
+                  fontFamily: "inherit",
+                  letterSpacing: "0.4px",
+                  textDecoration: "none",
                 }}
-              />
-            </AnimatePresence>
-          </div>
-
-          {/* Floating Glassmorphic Left Arrow Button */}
-          <button
-            onClick={(e) => { e.stopPropagation(); handlePrev(); }}
-            aria-label="Previous Slide"
-            className="hero-arrow hero-arrow-left"
-            style={{
-              background: "rgba(15, 23, 42, 0.45)",
-              backdropFilter: "blur(12px)",
-              border: "1px solid rgba(255, 255, 255, 0.25)",
-              borderRadius: "50%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#ffffff",
-              cursor: "pointer",
-              boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)",
-              transition: "all 0.3s ease",
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.background = "rgba(255, 255, 255, 0.25)";
-              e.currentTarget.style.scale = "1.1";
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.background = "rgba(15, 23, 42, 0.45)";
-              e.currentTarget.style.scale = "1";
-            }}
-          >
-            <FiChevronLeft size={22} />
-          </button>
-
-          {/* Floating Glassmorphic Right Arrow Button */}
-          <button
-            onClick={(e) => { e.stopPropagation(); handleNext(); }}
-            aria-label="Next Slide"
-            className="hero-arrow hero-arrow-right"
-            style={{
-              background: "rgba(15, 23, 42, 0.45)",
-              backdropFilter: "blur(12px)",
-              border: "1px solid rgba(255, 255, 255, 0.25)",
-              borderRadius: "50%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#ffffff",
-              cursor: "pointer",
-              boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)",
-              transition: "all 0.3s ease",
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.background = "rgba(255, 255, 255, 0.25)";
-              e.currentTarget.style.scale = "1.1";
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.background = "rgba(15, 23, 42, 0.45)";
-              e.currentTarget.style.scale = "1";
-            }}
-          >
-            <FiChevronRight size={22} />
-          </button>
-          {/* Overlaid Interactive Action Buttons (Old Position over Banner) */}
-          {(activeSlide.buttonLabel || activeSlide.secondaryButtonLabel) && (
-            <div className="hero-cta-wrap" onClick={(e) => e.stopPropagation()}>
-              {activeSlide.buttonLabel && (
-                <motion.button
-                  onClick={handleCtaClick}
-                  className="hero-cta-btn"
-                  whileHover={{ scale: 1.05, boxShadow: "0 10px 25px rgba(244, 146, 34, 0.45)" }}
-                  whileTap={{ scale: 0.96 }}
-                  style={{
-                    background: "linear-gradient(135deg, #F59E0B 0%, #EA580C 100%)",
-                    color: "#ffffff",
-                    borderRadius: "10px",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    border: "1px solid rgba(255, 255, 255, 0.25)",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "10px",
-                    boxShadow: "0 6px 20px rgba(234, 88, 12, 0.4)",
-                    fontFamily: "inherit",
-                    letterSpacing: "0.4px",
-                  }}
-                >
-                  <span>{activeSlide.buttonLabel}</span>
-                  <FiArrowRight style={{ strokeWidth: 2.8 }} />
-                </motion.button>
-              )}
-              {activeSlide.secondaryButtonLabel && (
-                <motion.button
-                  onClick={() => {
-                    const target = activeSlide.secondaryButtonUrl;
-                    if (!target) return;
-                    if (target.startsWith("#")) {
-                      const el = document.querySelector(target);
-                      if (el) el.scrollIntoView({ behavior: "smooth" });
+              >
+                <span>{activeSlide.buttonLabel}</span>
+                <FiArrowRight style={{ strokeWidth: 2.8 }} />
+              </motion.a>
+            )}
+            {activeSlide.secondaryButtonLabel && (() => {
+              const target = activeSlide.secondaryButtonUrl || "#";
+              const isHash = target.startsWith("#");
+              return (
+                <motion.a
+                  href={isHash ? `/${target}` : target}
+                  target={isHash ? undefined : "_blank"}
+                  rel={isHash ? undefined : "noopener noreferrer"}
+                  onClick={(e) => {
+                    if (!activeSlide.secondaryButtonUrl) {
+                      e.preventDefault();
                       return;
                     }
-                    window.open(target, "_blank", "noopener,noreferrer");
+                    if (isHash) {
+                      e.preventDefault();
+                      const el = document.querySelector(target);
+                      if (el) el.scrollIntoView({ behavior: "smooth" });
+                    }
                   }}
                   className="hero-cta-btn"
                   whileHover={{ scale: 1.05 }}
@@ -308,98 +317,100 @@ export default function HeroSection({ heroConfig }) {
                     gap: "10px",
                     fontFamily: "inherit",
                     letterSpacing: "0.4px",
+                    textDecoration: "none",
                   }}
                 >
                   <span>{activeSlide.secondaryButtonLabel}</span>
                   <FiArrowRight style={{ strokeWidth: 2.8 }} />
-                </motion.button>
-              )}
-            </div>
-          )}
+                </motion.a>
+              );
+            })()}
+          </div>
+        )}
 
-          {/* Bottom Floating Control Bar (Dots + Play/Pause) */}
-          <div
-            className="hero-controls-bar"
-            onClick={(e) => e.stopPropagation()}
+        {/* Bottom Floating Control Bar (Dots + Play/Pause) */}
+        <div
+          className="hero-controls-bar"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(16px)",
+            border: "1px solid rgba(255, 255, 255, 0.2)",
+            borderRadius: "50px",
+            display: "flex",
+            alignItems: "center",
+            boxShadow: "0 10px 30px rgba(0, 0, 0, 0.4)",
+          }}
+        >
+          <button
+            onClick={() => setIsPlaying(!isPlaying)}
+            aria-label={isPlaying ? "Pause Auto Play" : "Start Auto Play"}
             style={{
-              background: "rgba(15, 23, 42, 0.65)",
-              backdropFilter: "blur(16px)",
-              border: "1px solid rgba(255, 255, 255, 0.2)",
-              borderRadius: "50px",
+              background: "transparent",
+              border: "none",
+              color: "#ffffff",
+              cursor: "pointer",
               display: "flex",
               alignItems: "center",
-              boxShadow: "0 10px 30px rgba(0, 0, 0, 0.4)",
+              justifyContent: "center",
+              padding: 0,
             }}
           >
-            <button
-              onClick={() => setIsPlaying(!isPlaying)}
-              aria-label={isPlaying ? "Pause Auto Play" : "Start Auto Play"}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "#ffffff",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: 0,
-              }}
-            >
-              {isPlaying ? <FiPause size={16} /> : <FiPlay size={16} />}
-            </button>
+            {isPlaying ? <FiPause size={16} /> : <FiPlay size={16} />}
+          </button>
 
-            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-              {slides.map((img, idx) => (
-                <button
-                  key={img.id}
-                  onClick={() => handleSelectSlide(idx)}
-                  aria-label={`Slide ${idx + 1}`}
-                  style={{
-                    width: idx === currentIndex ? "28px" : "10px",
-                    height: "10px",
-                    borderRadius: "6px",
-                    background: idx === currentIndex ? "#F49222" : "rgba(255, 255, 255, 0.35)",
-                    border: "none",
-                    cursor: "pointer",
-                    transition: "all 0.35s cubic-bezier(0.4, 0, 0.2, 1)",
-                    padding: 0,
-                  }}
-                />
-              ))}
-            </div>
-
-            <span style={{ fontSize: "11px", fontWeight: 700, color: "rgba(255,255,255,0.75)" }}>
-              {currentIndex + 1} / {slides.length}
-            </span>
-          </div>
-        </div>
-
-          {/* Top Auto-Slide Progress Bar */}
-          {isPlaying && (
-            <div
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                width: "100%",
-                height: "4px",
-                background: "rgba(255, 255, 255, 0.15)",
-                zIndex: 20,
-              }}
-            >
-              <motion.div
-                key={currentIndex}
-                initial={{ width: "0%" }}
-                animate={{ width: "100%" }}
-                transition={{ duration: AUTOPLAY_DURATION / 1000, ease: "linear" }}
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            {slides.map((img, idx) => (
+              <button
+                key={img.id}
+                onClick={() => handleSelectSlide(idx)}
+                aria-label={`Slide ${idx + 1}`}
                 style={{
-                  height: "100%",
-                  background: "#F49222",
-                  boxShadow: "0 0 10px #F49222",
+                  width: idx === currentIndex ? "28px" : "10px",
+                  height: "10px",
+                  borderRadius: "6px",
+                  background: idx === currentIndex ? "#F49222" : "rgba(255, 255, 255, 0.35)",
+                  border: "none",
+                  cursor: "pointer",
+                  transition: "all 0.35s cubic-bezier(0.4, 0, 0.2, 1)",
+                  padding: 0,
                 }}
               />
-            </div>
-          )}
-        </section>
-        );
+            ))}
+          </div>
+
+          <span style={{ fontSize: "11px", fontWeight: 700, color: "rgba(255,255,255,0.75)" }}>
+            {currentIndex + 1} / {slides.length}
+          </span>
+        </div>
+      </div>
+
+      {/* Top Auto-Slide Progress Bar */}
+      {isPlaying && (
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: "100%",
+            height: "4px",
+            background: "rgba(255, 255, 255, 0.15)",
+            zIndex: 20,
+          }}
+        >
+          <motion.div
+            key={currentIndex}
+            initial={{ width: "0%" }}
+            animate={{ width: "100%" }}
+            transition={{ duration: AUTOPLAY_DURATION / 1000, ease: "linear" }}
+            style={{
+              height: "100%",
+              background: "#F49222",
+              boxShadow: "0 0 10px #F49222",
+            }}
+          />
+        </div>
+      )}
+    </section>
+  );
 }

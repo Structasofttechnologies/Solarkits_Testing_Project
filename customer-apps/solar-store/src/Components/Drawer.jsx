@@ -8,10 +8,25 @@ import { motion, AnimatePresence } from "framer-motion";
 import Tooltip from "./Tooltip";
 import logo from "@/assets/images/logo.png";
 import { setShowAuthDialog } from "@/features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
+
+const TOUR_ATTR_BY_PATH = {
+  "/preconfigured-combo-kit": "nav-combo-kit",
+  "/know-my-margin": "nav-know-margin",
+  "/my-quotes": "nav-quotations",
+  "/po-orders": "nav-po-orders",
+  "/track-status": "nav-track-status",
+  "/my-offers": "nav-offers",
+  "/knowledge-center": "nav-knowledge",
+  "/cart": "nav-cart",
+};
+
+const renderLinkTourAttr = (path) => TOUR_ATTR_BY_PATH[path] || undefined;
 
 const MotionLink = motion.create(Link);
 
 export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
+  const { t } = useLanguage();
   const [openMenus, setOpenMenus] = useState({});
   const location = useLocation();
   const navigate = useNavigate();
@@ -98,7 +113,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
           <div className="flex items-center gap-1.5">
             {!isLocked && item?.isNew && (
               <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white leading-none">
-                New
+                {t("drawer_new_badge")}
               </span>
             )}
             {!isLocked && item?.badgeCount > 0 && (
@@ -129,6 +144,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
+                data-tour={renderLinkTourAttr(item.path)}
                 onClick={() => handleClick(item, depth, isLocked)}
                 className={linkClasses}
               >
@@ -142,6 +158,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
                 to={item.path}
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
+                data-tour={renderLinkTourAttr(item.path)}
                 onClick={() => {
                   if (isMobile) setIsOpen(false);
                 }}
@@ -160,7 +177,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
           <div key={item.name}>
             <li>
               {isLocked ? (
-                <Tooltip text="Sign In to use this functionality" position="right">
+                <Tooltip text={t("drawer_signin_tooltip")} position="right">
                   {itemContent}
                 </Tooltip>
               ) : (

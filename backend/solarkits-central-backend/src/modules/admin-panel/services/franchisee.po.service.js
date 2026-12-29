@@ -131,6 +131,19 @@ async function createPoDraft({
   payment_method = null,
   pay_full_amount = false,
   offline_payment = null,
+  warehouse_id = null,
+  warehouse_code = null,
+  locked_warehouse_id = null,
+  locked_warehouse_code = null,
+  locked_warehouse_name = null,
+  delivery_location = null,
+  epc_profile_gst_state_snapshot = null,
+  is_cross_state_delivery = null,
+  delivery_lock = null,
+  acted_by_type = null,
+  acted_by_id = null,
+  acted_by_name = null,
+  on_behalf_of_epc_id = null,
   actor_id,
   req,
 }) {
@@ -815,6 +828,21 @@ async function createPoDraft({
     // ── Price Lock — EPC PO Drawdown (locked to parent PO's unit price) ──
     price_lock: priceLockData,
 
+    // ── Plan B v2: Inherit or store immutable PO Warehouse Lock ──
+    warehouse_id: warehouse_id || parentPoDoc?.locked_warehouse_id || parentPoDoc?.warehouse_id || null,
+    warehouse_code: warehouse_code || parentPoDoc?.locked_warehouse_code || parentPoDoc?.warehouse_code || null,
+    locked_warehouse_id: locked_warehouse_id || parentPoDoc?.locked_warehouse_id || parentPoDoc?.warehouse_id || null,
+    locked_warehouse_code: locked_warehouse_code || parentPoDoc?.locked_warehouse_code || parentPoDoc?.warehouse_code || null,
+    locked_warehouse_name: locked_warehouse_name || parentPoDoc?.locked_warehouse_name || parentPoDoc?.delivery_location?.warehouse_name || null,
+    delivery_location: delivery_location || parentPoDoc?.delivery_location || null,
+    epc_profile_gst_state_snapshot: epc_profile_gst_state_snapshot || parentPoDoc?.epc_profile_gst_state_snapshot || null,
+    is_cross_state_delivery: is_cross_state_delivery != null ? Boolean(is_cross_state_delivery) : Boolean(parentPoDoc?.is_cross_state_delivery),
+    delivery_lock: delivery_lock || parentPoDoc?.delivery_lock || null,
+    acted_by_type: acted_by_type || (created_by_role === 'BDE' ? 'bde' : created_by_role === 'FRANCHISEE' ? 'reseller' : 'epc'),
+    acted_by_id: acted_by_id || actor_id || null,
+    acted_by_name: acted_by_name || creator_name || null,
+    on_behalf_of_epc_id: on_behalf_of_epc_id || epc_id || null,
+
     // ── PO Origin Tag — for Accounts and Warehouse display ──────────────
     po_origin: poOriginData,
 
@@ -921,7 +949,47 @@ async function rejectPo({ po_id, admin_id, reason, req }) {
 async function confirmPayment({ po_id, order_id, payment_reference, razorpay_payment_id, admin_id, req, milestone_number }) {
   const targetId = po_id || order_id;
   const orderDoc = await FpoOrder.findById(targetId);
-  if (!orderDoc) throw new Error(`PO "${targetId}" not found`);
+  if (!orderDoc) {
+    // Support EPC Loose Orders surfaced inside the unified Loose Orders admin view
+    const { EpcOrder } = require('../models/india_solarshop_db');
+    const epcDoc = await EpcOrder.findById(targetId).lean();
+    if (epcDoc) {
+      const { reviewEpcOfflinePayment } = require('./epc.offline.checkout.service');
+      const ref = payment_reference || razorpay_payment_id || '';
+      const updatedEpc = await reviewEpcOfflinePayment({
+        order_id: targetId,
+        admin_user_id: admin_id,
+        decision: 'approved',
+        notes: ref ? `Verified via Loose Orders (Ref: ${ref})` : 'Verified via Loose Orders',
+        milestone_number: milestone_number || null,
+        req,
+      });
+      if (updatedEpc?.epc_id) {
+        try {
+          const { notifyEpcTransaction } = require('../../solarshop-india/services/epc.notification.service');
+          const ordNum = updatedEpc.order_number || targetId;
+          notifyEpcTransaction({
+            epcId: updatedEpc.epc_id,
+            title: `Payment Approved — Order #${ordNum}`,
+            message: `Your payment${milestone_number ? ` (Milestone ${milestone_number})` : ''} for Order #${ordNum} has been verified & approved.${updatedEpc.invoice?.invoice_number ? ` Invoice #${updatedEpc.invoice.invoice_number} generated.` : ''}`,
+            type: 'payment_approved',
+            category: 'payment',
+            priority: 'high',
+            action_label: 'View Order',
+            action_path: '/po-orders',
+            metadata: { order_id: updatedEpc._id, order_number: ordNum, decision: 'approved', milestone_number: milestone_number || null },
+            sendWhatsapp: true,
+          }).catch(() => {});
+        } catch (_) {}
+      }
+      return {
+        _id: updatedEpc._id,
+        status: String(updatedEpc.order_status || 'confirmed').toUpperCase(),
+        source_model: 'epc_orders',
+      };
+    }
+    throw new Error(`PO "${targetId}" not found`);
+  }
 
   const ref = payment_reference || razorpay_payment_id;
   const isParentTokenPay = (orderDoc.order_type === 'po_order' || orderDoc.order_type === 'bulk_po') &&

@@ -1,6 +1,7 @@
 const EpcAccount = require('./EpcAccount.schema');
 const EpcSignupRequest = require('./EpcSignupRequest.schema');
 const EpcType = require('./epc_types.schema');
+const EpcTypeCategory = require('./epc_type_categories.schema');
 const EpcResellerRelationship = require('./epc_reseller_relationships.schema');
 const EpcTransferRequest = require('./epc_transfer_requests.schema');
 const WarehouseComboKit = require('./combo_kits.schema');
@@ -139,6 +140,7 @@ module.exports = {
   EpcAccount,
   EpcSignupRequest,
   EpcType,
+  EpcTypeCategory,
   EpcResellerRelationship,
   EpcTransferRequest,
   WarehouseComboKit,
@@ -268,6 +270,7 @@ module.exports = {
 
   // --- Website EPC Bulk Leads Module ---
   WebsiteEpcLead: require('./website_epc_leads.schema'),
+  SignupLead: require('./signup_leads.schema'),
   ArchiveRequest: require('./archive_requests.schema'),
 
   // --- EPC Buying Analytics Module ---
@@ -295,4 +298,8 @@ module.exports = {
   EpcPoQuoteRequest: require('./epc_po_quote_requests.schema'),
   EpcPoTokenTransaction: require('./epc_po_token_transactions.schema'),
   EpcPoQuoteAuditLog: require('./epc_po_quote_audit_logs.schema'),
+
+  // --- Plan B v2: Delivery Amendments & Address Change Requests ---
+  OrderAddressChangeRequest: require('./order_address_change_requests.schema'),
+  PoDeliveryAmendment: require('./po_delivery_amendments.schema'),
 };

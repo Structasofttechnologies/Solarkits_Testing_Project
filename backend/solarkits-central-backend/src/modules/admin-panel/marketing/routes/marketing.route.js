@@ -120,6 +120,7 @@ router.put('/platform-config', controller.updatePlatformConfig);
 router.get('/automations', controller.getAutomations);
 router.put('/automations', controller.updateAutomations);
 router.get('/automations/pipelines', controller.getAutomationPipelines);
+router.get('/automations/pipelines/:campaignId/step/:stepOrder/epcs', controller.getAutomationStepEpcs);
 
 router.get('/notifications-config', controller.getNotificationsConfig);
 router.put('/notifications-config', controller.updateNotificationsConfig);
@@ -149,6 +150,7 @@ router.get('/cookie-config', controller.getCookieConfig);
 router.put('/cookie-config', controller.updateCookieConfig);
 
 // Seasonal Coupons (Backed by OfferMaster)
+router.get('/coupon-catalog', controller.getCouponCatalogOptions);
 router.get('/coupons', controller.getCoupons);
 router.post('/coupons', controller.createCoupon);
 router.put('/coupons/:id', controller.updateCoupon);

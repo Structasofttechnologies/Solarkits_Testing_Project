@@ -112,13 +112,15 @@ export async function savePlatformConfig(payload) {
   return res.data?.data || null;
 }
 
-export async function fetchMarketingAutomations() {
-  const res = await marketingHttp.get('/automations');
+export async function fetchMarketingAutomations(panelMode = 'epc_marketing') {
+  const qs = panelMode === 'lead_marketing' ? '?panel=lead_marketing' : '';
+  const res = await marketingHttp.get(`/automations${qs}`);
   return res.data?.data || [];
 }
 
-export async function saveMarketingAutomations(rules) {
-  const res = await marketingHttp.put('/automations', { rules });
+export async function saveMarketingAutomations(rules, panelMode = 'epc_marketing') {
+  const payload = panelMode === 'lead_marketing' ? { rules, panel: 'lead_marketing' } : { rules };
+  const res = await marketingHttp.put('/automations', payload);
   return res.data?.data || [];
 }
 
@@ -274,12 +276,32 @@ export async function fetchLiveComboKits(forceRefresh = false) {
   }
 }
 
-export function fetchAreaKits(warehouseIds = [], catalog = []) {
+export function fetchAreaKits(warehouseIds = [], catalog = [], warehousesList = []) {
   const list = Array.isArray(catalog) ? catalog : [];
   if (!Array.isArray(warehouseIds) || warehouseIds.length === 0) {
     return list;
   }
-  const matching = list.filter((k) => k.warehouse_id && warehouseIds.includes(String(k.warehouse_id)));
+  const normalizedTargets = new Set(warehouseIds.map((id) => String(id).trim().toLowerCase()));
+  if (Array.isArray(warehousesList)) {
+    warehousesList.forEach((w) => {
+      const code = String(w.warehouse_code || w.code || '').trim().toLowerCase();
+      const wid = String(w.id || w._id || '').trim().toLowerCase();
+      if (normalizedTargets.has(code) || normalizedTargets.has(wid)) {
+        if (code) normalizedTargets.add(code);
+        if (wid) normalizedTargets.add(wid);
+      }
+    });
+  }
+  const matching = list.filter((k) => {
+    const kwid = k.warehouse_id ? String(k.warehouse_id).trim().toLowerCase() : '';
+    const kwcode = k.warehouse_code ? String(k.warehouse_code).trim().toLowerCase() : '';
+    const kwlist = Array.isArray(k.warehouse_ids) ? k.warehouse_ids.map((x) => String(x).trim().toLowerCase()) : [];
+    return (
+      (kwid && normalizedTargets.has(kwid)) ||
+      (kwcode && normalizedTargets.has(kwcode)) ||
+      kwlist.some((x) => normalizedTargets.has(x))
+    );
+  });
   return matching.length > 0 ? matching : list;
 }
 
@@ -322,9 +344,15 @@ export async function fetchLiveQueueStatus() {
   }
 }
 
-// ── Live MongoDB Coupons (OfferMaster) ──
-export async function fetchLiveCoupons() {
-  const res = await marketingHttp.get('/coupons');
+// ── Live MongoDB Campaign-Only Coupons (OfferMaster, Hidden from Main Store) ──
+export async function fetchCouponCatalog() {
+  const res = await marketingHttp.get('/coupon-catalog');
+  return res.data?.data || { states: [], warehouses: [], clusters: [], kits: [], variants: [] };
+}
+
+export async function fetchLiveCoupons(sourcePanel = '') {
+  const qs = sourcePanel ? `?source_panel=${encodeURIComponent(sourcePanel)}` : '';
+  const res = await marketingHttp.get(`/coupons${qs}`);
   return res.data?.data || [];
 }
 

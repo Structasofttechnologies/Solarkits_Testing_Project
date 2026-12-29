@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 import {
   FaFileAlt, FaPlus, FaSearch, FaEye, FaEdit, FaTrash,
   FaTag, FaMobileAlt, FaDesktop, FaTimes, FaPaperPlane, FaExclamationTriangle, FaCheckCircle,
@@ -13,6 +14,8 @@ import {
 import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 import { cachedGet, invalidateCachedGet } from '../../utils/cachedGet';
+
+const EMPTY_ARRAY = [];
 
 const REGION_LANGUAGES = [
   { code: 'en_US', label: 'English (Pan-India Default)' },
@@ -54,6 +57,7 @@ export default function EmailTemplatesPage() {
   const [platformProfile, setPlatformProfile] = useState(null);
   const [purposeFilter, setPurposeFilter] = useState('');
   const [subHeadingFilter, setSubHeadingFilter] = useState('');
+  const [languageFilter, setLanguageFilter] = useState('');
   const [autoFillOnSwitch, setAutoFillOnSwitch] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -310,8 +314,8 @@ export default function EmailTemplatesPage() {
     }
   };
 
-  const loadTemplates = async (force = false) => {
-    setLoading(true);
+  const loadTemplates = async (force = false, silent = false) => {
+    if (!silent) setLoading(true);
     if (force) invalidateCachedGet('/templates');
     try {
       const [resData, meta] = await Promise.all([
@@ -325,9 +329,9 @@ export default function EmailTemplatesPage() {
       if (Array.isArray(meta?.subHeadings)) setSubHeadingCatalog(meta.subHeadings);
       if (meta?.platformProfile) setPlatformProfile(meta.platformProfile);
     } catch (err) {
-      setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch email templates') });
+      if (!silent) setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch email templates') });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -343,30 +347,45 @@ export default function EmailTemplatesPage() {
     loadTemplates();
   }, []);
 
-  const availablePurposes = purposeConfigs.length > 0
-    ? purposeConfigs
-    : [{ purpose_id: 'product_promotion', label: 'Product Promotion' }];
-
-  const purposeLabelMap = Object.fromEntries(
-    availablePurposes.map((p) => [p.purpose_id, p.label])
-  );
-
-  const subHeadingOptions = Array.from(
-    new Set([
-      ...subHeadingCatalog.map((s) => s.label),
-      ...templates.map((t) => t.sub_heading).filter(Boolean)
-    ])
-  );
-
-  const filtered = templates.filter((t) => {
-    const matchesSearch =
-      (t.name || '').toLowerCase().includes(search.toLowerCase()) ||
-      (t.subject || '').toLowerCase().includes(search.toLowerCase()) ||
-      (t.sub_heading || '').toLowerCase().includes(search.toLowerCase());
-    const matchesPurpose = !purposeFilter || t.purpose === purposeFilter;
-    const matchesSub = !subHeadingFilter || t.sub_heading === subHeadingFilter;
-    return matchesSearch && matchesPurpose && matchesSub;
+  useSmartAutoRefresh(['campaigns'], () => {
+    loadTemplates(true, true);
   });
+
+  const availablePurposes = useMemo(
+    () => (purposeConfigs.length > 0 ? purposeConfigs : [{ purpose_id: 'product_promotion', label: 'Product Promotion' }]),
+    [purposeConfigs]
+  );
+
+  const purposeLabelMap = useMemo(
+    () => Object.fromEntries(availablePurposes.map((p) => [p.purpose_id, p.label])),
+    [availablePurposes]
+  );
+
+  const subHeadingOptions = useMemo(
+    () => Array.from(
+      new Set([
+        ...subHeadingCatalog.map((s) => s.label),
+        ...templates.map((t) => t.sub_heading).filter(Boolean)
+      ])
+    ),
+    [subHeadingCatalog, templates]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase();
+    return templates.filter((t) => {
+      const matchesSearch =
+        (t.name || '').toLowerCase().includes(q) ||
+        (t.subject || '').toLowerCase().includes(q) ||
+        (t.sub_heading || '').toLowerCase().includes(q);
+      const matchesPurpose = !purposeFilter || t.purpose === purposeFilter;
+      const matchesSub = !subHeadingFilter || t.sub_heading === subHeadingFilter;
+      const rawLang = String(t.language || t.blocks_json?.language || 'en_US').trim();
+      const tLang = rawLang === 'en' ? 'en_US' : rawLang;
+      const matchesLang = !languageFilter || tLang === languageFilter;
+      return matchesSearch && matchesPurpose && matchesSub && matchesLang;
+    });
+  }, [templates, search, purposeFilter, subHeadingFilter, languageFilter]);
 
   const applyContextualPreset = (nextPurpose, nextSubHeading, prevState, forceApply = false) => {
     const built = buildCreativeFromPurposeSubHeading(
@@ -687,6 +706,18 @@ export default function EmailTemplatesPage() {
             <option key={sh} value={sh}>{sh}</option>
           ))}
         </select>
+        <select
+          value={languageFilter}
+          onChange={(e) => setLanguageFilter(e.target.value)}
+          className="px-3 py-2.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs text-xs font-semibold cursor-pointer"
+        >
+          <option value="">All Languages</option>
+          <option value="en_US">English (en_US)</option>
+          <option value="hi">Hindi (hi)</option>
+          <option value="gu">Gujarati (gu)</option>
+          <option value="mr">Marathi (mr)</option>
+          <option value="te">Telugu (te)</option>
+        </select>
       </div>
       <div className="p-2.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center max-w-md">
         <input
@@ -960,7 +991,7 @@ export default function EmailTemplatesPage() {
             <EmailStudio
               formData={modalFormData}
               setFormData={setModalFormData}
-              selectedKitObjects={[]}
+              selectedKitObjects={EMPTY_ARRAY}
               campaignObjective={modalFormData.purpose}
               subHeading={modalFormData.sub_heading}
               purposeConfigs={purposeConfigs}

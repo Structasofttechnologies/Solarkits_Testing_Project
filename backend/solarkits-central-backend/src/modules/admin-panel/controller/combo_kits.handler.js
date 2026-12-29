@@ -6,6 +6,8 @@ const { CompanyWarehouse } = require('../models/company_warehouse_db');
 const { delete_uploaded_files } = require('../utils/upload.files');
 const { sendAdminNotification } = require('../services/admin.notification.service');
 const { getCombinedKitDatasheetData, generateCombinedDatasheetPdf } = require('../utils/datasheet.generator');
+const { cascadeKitLifecycle, getCanonicalComboKits } = require('../services/kit.lifecycle.service');
+const syncVersion = require('../../../utils/syncVersion.util');
 
 const parseJSON = (val, defaultVal = []) => {
     if (!val) return defaultVal;
@@ -132,6 +134,8 @@ const create_combo_kit = async (req, res) => {
         const allow_trial_kit = req.body.allow_trial_kit === 'true' || req.body.allow_trial_kit === true;
         const trial_kit_quantity = parseInt(req.body.trial_kit_quantity, 10) || 10;
         const trial_kit_max_orders_per_buyer = req.body.trial_kit_max_orders_per_buyer !== undefined ? Math.max(0, parseInt(req.body.trial_kit_max_orders_per_buyer, 10) || 0) : 1;
+        const trial_kit_for_po = req.body.trial_kit_for_po === undefined ? true : (req.body.trial_kit_for_po === 'true' || req.body.trial_kit_for_po === true);
+        const trial_kit_for_loose = req.body.trial_kit_for_loose === 'true' || req.body.trial_kit_for_loose === true;
         const base_components = parseJSON(req.body.base_components, []);
         const bos_kits = parseJSON(req.body.bos_kits, []);
         const solarKitIds = parseJSON(req.body.solar_kit_ids, []);
@@ -235,6 +239,8 @@ const create_combo_kit = async (req, res) => {
                 allow_trial_kit,
                 trial_kit_quantity,
                 trial_kit_max_orders_per_buyer,
+                trial_kit_for_po,
+                trial_kit_for_loose,
                 base_components: mappedBaseComponents,
                 bos_kits: mappedBosKits,
                 is_custom
@@ -253,6 +259,7 @@ const create_combo_kit = async (req, res) => {
             }).catch(err => console.warn('[ComboKit Notification Warning]:', err.message));
         }
 
+        syncVersion.bump(['kits', 'variants']);
         res.status(201).json({ status: 'success', message: 'Combo Kit configured successfully.', data: createdKits });
     } catch (error) {
         console.error("Error in create_combo_kit:", error);
@@ -533,6 +540,12 @@ const update_combo_kit = async (req, res) => {
         if (req.body.trial_kit_max_orders_per_buyer !== undefined) {
             existingKit.trial_kit_max_orders_per_buyer = Math.max(0, parseInt(req.body.trial_kit_max_orders_per_buyer, 10) || 0);
         }
+        if (req.body.trial_kit_for_po !== undefined) {
+            existingKit.trial_kit_for_po = req.body.trial_kit_for_po === 'true' || req.body.trial_kit_for_po === true;
+        }
+        if (req.body.trial_kit_for_loose !== undefined) {
+            existingKit.trial_kit_for_loose = req.body.trial_kit_for_loose === 'true' || req.body.trial_kit_for_loose === true;
+        }
         existingKit.capacity = capacity !== undefined ? capacity : existingKit.capacity;
         existingKit.inverter_tolerance = inverter_tolerance !== undefined ? inverter_tolerance : existingKit.inverter_tolerance;
         existingKit.inverter_mode = inverter_mode !== undefined ? inverter_mode : existingKit.inverter_mode;
@@ -577,6 +590,11 @@ const update_combo_kit = async (req, res) => {
 
         await existingKit.save();
 
+        if (req.body.is_active === false || req.body.is_active === 'false') {
+            await cascadeKitLifecycle(existingKit._id, { mode: 'deactivate' });
+        }
+
+        syncVersion.bump(['kits', 'variants']);
         res.status(200).json({ status: 'success', message: 'Combo Kit updated successfully.', data: existingKit });
     } catch (error) {
         console.error("Error in update_combo_kit:", error);
@@ -603,25 +621,9 @@ const delete_combo_kit = async (req, res) => {
         kit.deleted_at = new Date();
         await kit.save();
 
-        try {
-            const rawDb = mongoose.connection.db;
-            if (rawDb) {
-                await rawDb.collection('pc_combo_kits').updateOne(
-                    { _id: kit._id },
-                    { $set: { deleted_at: kit.deleted_at } }
-                );
-            }
-            const { WarehouseKitActivation } = require('../models/core_db');
-            const { KitDeliveryCostRule, ComboKitWeightMaster } = require('../models/india_solarshop_db');
-            await Promise.allSettled([
-                WarehouseKitActivation.updateMany({ combo_kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false, is_combokit_active: false } }),
-                KitDeliveryCostRule.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false } }),
-                ComboKitWeightMaster.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at } }),
-            ]);
-        } catch (e) {
-            console.warn('[delete_combo_kit] Cascade delete warning:', e.message);
-        }
+        await cascadeKitLifecycle(kit._id, { mode: 'delete' });
 
+        syncVersion.bump(['kits', 'variants']);
         res.status(200).json({ status: 'success', message: 'Combo Kit deleted successfully.' });
     } catch (error) {
         console.error("Error in delete_combo_kit:", error);
@@ -641,6 +643,8 @@ const create_combo_kit_india = async (req, res) => {
         const allow_trial_kit = req.body.allow_trial_kit === 'true' || req.body.allow_trial_kit === true;
         const trial_kit_quantity = parseInt(req.body.trial_kit_quantity, 10) || 10;
         const trial_kit_max_orders_per_buyer = req.body.trial_kit_max_orders_per_buyer !== undefined ? Math.max(0, parseInt(req.body.trial_kit_max_orders_per_buyer, 10) || 0) : 1;
+        const trial_kit_for_po = req.body.trial_kit_for_po === undefined ? true : (req.body.trial_kit_for_po === 'true' || req.body.trial_kit_for_po === true);
+        const trial_kit_for_loose = req.body.trial_kit_for_loose === 'true' || req.body.trial_kit_for_loose === true;
         const base_components = parseJSON(req.body.base_components, []);
         const bos_kits = parseJSON(req.body.bos_kits, []);
         const solarKitIds = parseJSON(req.body.solar_kit_ids, []);
@@ -745,6 +749,8 @@ const create_combo_kit_india = async (req, res) => {
                 allow_trial_kit,
                 trial_kit_quantity,
                 trial_kit_max_orders_per_buyer,
+                trial_kit_for_po,
+                trial_kit_for_loose,
                 base_components: mappedBaseComponents,
                 bos_kits: mappedBosKits,
                 is_custom
@@ -763,6 +769,7 @@ const create_combo_kit_india = async (req, res) => {
             }).catch(err => console.warn('[ComboKit Notification Warning]:', err.message));
         }
 
+        syncVersion.bump(['kits', 'variants']);
         res.status(201).json({ status: 'success', message: 'Combo Kit configured successfully.', data: createdKits });
     } catch (error) {
         console.error("Error in create_combo_kit_india:", error);
@@ -794,12 +801,7 @@ const get_combo_kits_india = async (req, res) => {
             const activeKitIds = activations.map(a => a.combo_kit_id).filter(Boolean);
             query._id = { $in: activeKitIds };
         }
-        const { WarehouseComboKit: IndiaComboKit } = require('../models/india_solarshop_db');
-        const kitsCore = await ComboKit.find(query).lean();
-        const kitsIndia = await IndiaComboKit.find(query).lean();
-        const kitsMap = new Map();
-        [...kitsCore, ...kitsIndia].forEach(k => kitsMap.set(k._id.toString(), k));
-        const kits = Array.from(kitsMap.values());
+        const kits = await getCanonicalComboKits(query);
 
         // Fetch cross-database references from solarkits_core_db
         const solarKitIds = normalizeObjectIds(kits.map(k => k.solar_kit_id));
@@ -1103,6 +1105,12 @@ const update_combo_kit_india = async (req, res) => {
         if (req.body.trial_kit_max_orders_per_buyer !== undefined) {
             existingKit.trial_kit_max_orders_per_buyer = Math.max(0, parseInt(req.body.trial_kit_max_orders_per_buyer, 10) || 0);
         }
+        if (req.body.trial_kit_for_po !== undefined) {
+            existingKit.trial_kit_for_po = req.body.trial_kit_for_po === 'true' || req.body.trial_kit_for_po === true;
+        }
+        if (req.body.trial_kit_for_loose !== undefined) {
+            existingKit.trial_kit_for_loose = req.body.trial_kit_for_loose === 'true' || req.body.trial_kit_for_loose === true;
+        }
         existingKit.capacity = capacity !== undefined ? capacity : existingKit.capacity;
         existingKit.inverter_tolerance = inverter_tolerance !== undefined ? inverter_tolerance : existingKit.inverter_tolerance;
         existingKit.inverter_mode = inverter_mode !== undefined ? inverter_mode : existingKit.inverter_mode;
@@ -1147,7 +1155,19 @@ const update_combo_kit_india = async (req, res) => {
 
         await existingKit.save();
 
-        if (req.body.order_quantities !== undefined || req.body.loose_order_quantities !== undefined || req.body.allow_trial_kit !== undefined || req.body.trial_kit_quantity !== undefined || req.body.trial_kit_max_orders_per_buyer !== undefined) {
+        if (req.body.is_active === false || req.body.is_active === 'false') {
+            await cascadeKitLifecycle(existingKit._id, { mode: 'deactivate' });
+        }
+
+        if (
+            req.body.order_quantities !== undefined ||
+            req.body.loose_order_quantities !== undefined ||
+            req.body.allow_trial_kit !== undefined ||
+            req.body.trial_kit_quantity !== undefined ||
+            req.body.trial_kit_max_orders_per_buyer !== undefined ||
+            req.body.trial_kit_for_po !== undefined ||
+            req.body.trial_kit_for_loose !== undefined
+        ) {
             try {
                 const otherModel = existingKit.constructor.modelName === 'pc_combo_kits' ? ComboKitIndia : IndiaComboKit;
                 const syncData = {};
@@ -1156,6 +1176,8 @@ const update_combo_kit_india = async (req, res) => {
                 if (req.body.allow_trial_kit !== undefined) syncData.allow_trial_kit = existingKit.allow_trial_kit;
                 if (req.body.trial_kit_quantity !== undefined) syncData.trial_kit_quantity = existingKit.trial_kit_quantity;
                 if (req.body.trial_kit_max_orders_per_buyer !== undefined) syncData.trial_kit_max_orders_per_buyer = existingKit.trial_kit_max_orders_per_buyer;
+                if (req.body.trial_kit_for_po !== undefined) syncData.trial_kit_for_po = existingKit.trial_kit_for_po;
+                if (req.body.trial_kit_for_loose !== undefined) syncData.trial_kit_for_loose = existingKit.trial_kit_for_loose;
                 await otherModel.updateMany(
                     { name: { $regex: new RegExp(`^${existingKit.name.trim()}$`, 'i') }, deleted_at: null },
                     { $set: syncData }
@@ -1165,6 +1187,7 @@ const update_combo_kit_india = async (req, res) => {
             }
         }
 
+        syncVersion.bump(['kits', 'variants']);
         res.status(200).json({ status: 'success', message: 'Combo Kit updated successfully.', data: existingKit });
     } catch (error) {
         console.error("Error in update_combo_kit_india:", error);
@@ -1191,25 +1214,9 @@ const delete_combo_kit_india = async (req, res) => {
         kit.deleted_at = new Date();
         await kit.save();
 
-        try {
-            const rawDb = mongoose.connection.db;
-            if (rawDb) {
-                await rawDb.collection('pc_combo_kits').updateOne(
-                    { _id: kit._id },
-                    { $set: { deleted_at: kit.deleted_at } }
-                );
-            }
-            const { WarehouseKitActivation } = require('../models/core_db');
-            const { KitDeliveryCostRule, ComboKitWeightMaster } = require('../models/india_solarshop_db');
-            await Promise.allSettled([
-                WarehouseKitActivation.updateMany({ combo_kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false, is_combokit_active: false } }),
-                KitDeliveryCostRule.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false } }),
-                ComboKitWeightMaster.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at } }),
-            ]);
-        } catch (e) {
-            console.warn('[delete_combo_kit_india] Cascade delete warning:', e.message);
-        }
+        await cascadeKitLifecycle(kit._id, { mode: 'delete' });
 
+        syncVersion.bump(['kits', 'variants']);
         res.status(200).json({ status: 'success', message: 'Combo Kit deleted successfully.' });
     } catch (error) {
         console.error("Error in delete_combo_kit_india:", error);

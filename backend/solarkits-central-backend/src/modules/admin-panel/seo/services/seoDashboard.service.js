@@ -4,10 +4,12 @@ const {
   SeoPage,
   SeoGoal,
   SeoPageAnalytics,
+  SeoStateAnalytics,
   SeoHealthScore,
   SeoIntegration,
 } = require('../models');
 const { calculateGoalProgress, roundPct } = require('./seoGoalCalculator.service');
+const { INDIA_STATES, normalizeIndiaStateName } = require('../utils/seoNormalize.util');
 
 function buildDateWindow({ period = '30d', startDate, endDate }) {
   const end = endDate ? new Date(endDate) : new Date();
@@ -84,7 +86,24 @@ async function aggregateMetrics(matchQuery) {
   return base;
 }
 
-async function getOverviewDashboard({ websiteId, countryCode, period = '30d', granularity = 'daily', startDate, endDate }) {
+async function aggregateStateMetrics(matchQuery) {
+  const [agg] = await SeoStateAnalytics.aggregate([
+    { $match: matchQuery },
+    {
+      $group: {
+        _id: null,
+        organicVisitors: { $sum: '$organicVisitors' },
+        sessions: { $sum: '$sessions' },
+        enquiries: { $sum: '$enquiries' },
+      },
+    },
+  ]);
+  const base = agg || { organicVisitors: 0, sessions: 0, enquiries: 0 };
+  base.totalConversions = base.enquiries;
+  return base;
+}
+
+async function getOverviewDashboard({ websiteId, countryCode, stateName, period = '30d', granularity = 'daily', startDate, endDate }) {
   const { start, end, prevStart, prevEnd } = buildDateWindow({ period, startDate, endDate });
 
   const baseFilter = {};
@@ -95,8 +114,17 @@ async function getOverviewDashboard({ websiteId, countryCode, period = '30d', gr
     baseFilter.countryCode = countryCode.toUpperCase();
   }
 
+  const isIndiaScope = !countryCode || countryCode === 'ALL' || countryCode.toUpperCase() === 'IN';
+  const normalizedState =
+    stateName && stateName !== 'ALL' && isIndiaScope ? normalizeIndiaStateName(stateName) : null;
+
   const currentMatch = { ...baseFilter, date: { $gte: start, $lte: end } };
   const prevMatch = { ...baseFilter, date: { $gte: prevStart, $lte: prevEnd } };
+
+  const stateBaseMatch = {
+    ...(baseFilter.websiteId ? { websiteId: baseFilter.websiteId } : {}),
+    countryCode: 'IN',
+  };
 
   const goalFilter = { isActive: true, goalScope: 'website' };
   if (baseFilter.websiteId) goalFilter.websiteId = baseFilter.websiteId;
@@ -157,6 +185,89 @@ async function getOverviewDashboard({ websiteId, countryCode, period = '30d', gr
     { $sort: { visitors: -1 } },
     { $project: { _id: 0, countryCode: '$_id', visitors: 1, clicks: 1, conversions: 1 } },
   ]);
+
+  // Visitors by India State (GA4 region data)
+  const byState = isIndiaScope
+    ? await SeoStateAnalytics.aggregate([
+        { $match: { ...stateBaseMatch, date: { $gte: start, $lte: end } } },
+        {
+          $group: {
+            _id: '$stateName',
+            visitors: { $sum: '$organicVisitors' },
+            sessions: { $sum: '$sessions' },
+            conversions: { $sum: '$enquiries' },
+          },
+        },
+        { $sort: { visitors: -1, sessions: -1 } },
+        { $project: { _id: 0, stateName: '$_id', visitors: 1, sessions: 1, conversions: 1 } },
+      ])
+    : [];
+
+  const syncedStateSet = new Set(byState.map((s) => s.stateName));
+  const availableStates = isIndiaScope
+    ? [
+        ...INDIA_STATES,
+        ...Array.from(syncedStateSet).filter((s) => !INDIA_STATES.includes(s) && s !== '(not set)'),
+        ...(syncedStateSet.has('(not set)') ? ['(not set)'] : []),
+      ]
+    : [];
+
+  let activeTrend = trend;
+  let activeCurrent = current;
+  let activePrevious = previous;
+
+  if (normalizedState) {
+    const [stateCur, statePrev, stateTrend] = await Promise.all([
+      aggregateStateMetrics({ ...stateBaseMatch, stateName: normalizedState, date: { $gte: start, $lte: end } }),
+      aggregateStateMetrics({ ...stateBaseMatch, stateName: normalizedState, date: { $gte: prevStart, $lte: prevEnd } }),
+      SeoStateAnalytics.aggregate([
+        { $match: { ...stateBaseMatch, stateName: normalizedState, date: { $gte: start, $lte: end } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: dateFormat, date: '$date' } },
+            visitors: { $sum: '$organicVisitors' },
+            sessions: { $sum: '$sessions' },
+            conversions: { $sum: '$enquiries' },
+          },
+        },
+        { $sort: { _id: 1 } },
+        { $project: { _id: 0, label: '$_id', visitors: 1, sessions: 1, conversions: 1 } },
+      ]),
+    ]);
+
+    activeCurrent = {
+      ...current,
+      organicVisitors: stateCur.organicVisitors,
+      sessions: stateCur.sessions,
+      enquiries: stateCur.enquiries,
+      registrations: 0,
+      quotations: 0,
+      orders: 0,
+      totalConversions: stateCur.totalConversions,
+    };
+    activePrevious = {
+      ...previous,
+      organicVisitors: statePrev.organicVisitors,
+      sessions: statePrev.sessions,
+      enquiries: statePrev.enquiries,
+      totalConversions: statePrev.totalConversions,
+    };
+
+    const gscByLabel = new Map(trend.map((t) => [t.label, t]));
+    const stateByLabel = new Map(stateTrend.map((t) => [t.label, t]));
+    const allLabels = Array.from(new Set([...gscByLabel.keys(), ...stateByLabel.keys()])).sort();
+    activeTrend = allLabels.map((label) => {
+      const g = gscByLabel.get(label) || {};
+      const st = stateByLabel.get(label) || {};
+      return {
+        label,
+        visitors: st.visitors || 0,
+        clicks: g.clicks || 0,
+        impressions: g.impressions || 0,
+        conversions: st.conversions || 0,
+      };
+    });
+  }
 
   // Page-wise performance & goal achievement
   const pageAgg = await SeoPageAnalytics.aggregate([
@@ -223,11 +334,11 @@ async function getOverviewDashboard({ websiteId, countryCode, period = '30d', gr
     totalTrackedPages: totalPages,
     kpis: {
       organicVisitors: {
-        actual: current.organicVisitors,
+        actual: activeCurrent.organicVisitors,
         target: targetVisitors,
-        achievementPct: targetVisitors > 0 ? roundPct((current.organicVisitors / targetVisitors) * 100) : null,
-        previous: previous.organicVisitors,
-        deltaPct: pctDelta(current.organicVisitors, previous.organicVisitors),
+        achievementPct: targetVisitors > 0 ? roundPct((activeCurrent.organicVisitors / targetVisitors) * 100) : null,
+        previous: activePrevious.organicVisitors,
+        deltaPct: pctDelta(activeCurrent.organicVisitors, activePrevious.organicVisitors),
       },
       seoHealthScore: {
         actual: healthScoreValue,
@@ -237,23 +348,23 @@ async function getOverviewDashboard({ websiteId, countryCode, period = '30d', gr
         delta: latestHealth?.scoreDelta ?? 0,
       },
       keywordsTop10: {
-        actual: current.keywordsTop10,
+        actual: activeCurrent.keywordsTop10,
         target: targetTop10,
-        achievementPct: targetTop10 > 0 ? roundPct((current.keywordsTop10 / targetTop10) * 100) : null,
-        previous: previous.keywordsTop10,
-        deltaPct: pctDelta(current.keywordsTop10, previous.keywordsTop10),
+        achievementPct: targetTop10 > 0 ? roundPct((activeCurrent.keywordsTop10 / targetTop10) * 100) : null,
+        previous: activePrevious.keywordsTop10,
+        deltaPct: pctDelta(activeCurrent.keywordsTop10, activePrevious.keywordsTop10),
       },
       organicConversions: {
-        actual: current.totalConversions,
+        actual: activeCurrent.totalConversions,
         target: targetConversions,
-        achievementPct: targetConversions > 0 ? roundPct((current.totalConversions / targetConversions) * 100) : null,
-        previous: previous.totalConversions,
-        deltaPct: pctDelta(current.totalConversions, previous.totalConversions),
+        achievementPct: targetConversions > 0 ? roundPct((activeCurrent.totalConversions / targetConversions) * 100) : null,
+        previous: activePrevious.totalConversions,
+        deltaPct: pctDelta(activeCurrent.totalConversions, activePrevious.totalConversions),
         breakdown: {
-          enquiries: current.enquiries,
-          registrations: current.registrations,
-          quotations: current.quotations,
-          orders: current.orders,
+          enquiries: activeCurrent.enquiries,
+          registrations: activeCurrent.registrations,
+          quotations: activeCurrent.quotations,
+          orders: activeCurrent.orders,
         },
       },
       seoTasksPending: {
@@ -272,8 +383,11 @@ async function getOverviewDashboard({ websiteId, countryCode, period = '30d', gr
       ctr: current.ctr,
       avgPosition: current.avgPosition,
     },
-    trend,
+    trend: activeTrend,
     byCountry,
+    byState,
+    availableStates,
+    selectedState: normalizedState,
     byDevice: [
       { name: 'Mobile', value: current.mobile },
       { name: 'Desktop', value: current.desktop },

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   MdSearch,
   MdRefresh,
@@ -130,8 +131,8 @@ export default function CustomerPaymentFollowup() {
   });
 
   // ── Fetch Follow-up Orders ───────────────────────────────────────────────
-  const fetchFollowups = useCallback(async () => {
-    setLoading(true);
+  const fetchFollowups = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = {
         page,
@@ -154,13 +155,17 @@ export default function CustomerPaymentFollowup() {
     } catch (err) {
       console.error("Error fetching customer payment followups:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [page, activeTab, followUpStatusFilter, stageFilter, delaySignalFilter, searchQuery]);
 
   useEffect(() => {
-    fetchFollowups();
+    fetchFollowups(false);
   }, [fetchFollowups]);
+
+  useSmartAutoRefresh(["orders", "accounts", "quotes", "notifications"], () => {
+    fetchFollowups(true);
+  });
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();

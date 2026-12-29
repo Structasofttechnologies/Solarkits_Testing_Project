@@ -23,11 +23,14 @@ const VALID_ORDER_TYPES = ['po_order', 'loose_order', 'trial_order'];
  */
 function normalizeOrderType(rawType, items = []) {
   if (!rawType && Array.isArray(items)) {
-    if (items.some(it => it && (it.is_trial_kit || (it.item_name && /trial/i.test(it.item_name))))) {
+    if (items.some(it => it && (it.is_trial_kit || it.order_type === 'trial_order' || (it.item_name && /trial/i.test(it.item_name))))) {
       return 'trial_order';
     }
-    if (items.some(it => it && (it.order_type === 'loose' || it.is_loose_order || it.order_type === 'loose_kit_order'))) {
+    if (items.some(it => it && (it.order_type === 'loose' || it.order_type === 'loose_order' || it.is_loose_order || it.order_type === 'loose_kit_order'))) {
       return 'loose_order';
+    }
+    if (items.some(it => it && (it.order_type === 'po' || it.order_type === 'po_order' || it.order_type === 'bulk_po'))) {
+      return 'po_order';
     }
   }
 
@@ -44,10 +47,10 @@ function normalizeOrderType(rawType, items = []) {
 
   // Check items as fallback
   if (Array.isArray(items) && items.length > 0) {
-    if (items.some(it => it && (it.is_trial_kit || (it.item_name && /trial/i.test(it.item_name))))) {
+    if (items.some(it => it && (it.is_trial_kit || it.order_type === 'trial_order' || (it.item_name && /trial/i.test(it.item_name))))) {
       return 'trial_order';
     }
-    if (items.some(it => it && (it.order_type === 'loose' || it.is_loose_order))) {
+    if (items.some(it => it && (it.order_type === 'loose' || it.order_type === 'loose_order' || it.is_loose_order || it.order_type === 'loose_kit_order'))) {
       return 'loose_order';
     }
   }

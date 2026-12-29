@@ -36,6 +36,29 @@ const update_settings = async (req, res) => {
     if (updatedData.combokit_bulk_panels_limit !== undefined) settings.combokit_bulk_panels_limit = updatedData.combokit_bulk_panels_limit;
     if (updatedData.gst_rate !== undefined) settings.gst_rate = updatedData.gst_rate;
 
+    // Boss Decision Points & Cart / Coupon / Dashboard Rules
+    if (updatedData.epc_cart_approval_validity_hours !== undefined) {
+      settings.epc_cart_approval_validity_hours = Math.max(1, Math.min(720, Number(updatedData.epc_cart_approval_validity_hours) || 48));
+    }
+    if (['super_admin_with_reason', 'strict_block'].includes(updatedData.duplicate_coupon_override_mode)) {
+      settings.duplicate_coupon_override_mode = updatedData.duplicate_coupon_override_mode;
+    }
+    if (updatedData.high_value_cart_threshold !== undefined) {
+      settings.high_value_cart_threshold = Math.max(0, Number(updatedData.high_value_cart_threshold) || 0);
+    }
+    if (updatedData.abandoned_cart_hours !== undefined) {
+      settings.abandoned_cart_hours = Math.max(1, Math.min(720, Number(updatedData.abandoned_cart_hours) || 24));
+    }
+    if (['transactional_all_promo_consent', 'marketing_consent_only'].includes(updatedData.cart_reminder_consent_mode)) {
+      settings.cart_reminder_consent_mode = updatedData.cart_reminder_consent_mode;
+    }
+    if (['phase1_core_only', 'all_sections'].includes(updatedData.dashboard_phase_mode)) {
+      settings.dashboard_phase_mode = updatedData.dashboard_phase_mode;
+    }
+    if (['admin_assign_only', 'auto_visible_to_bde'].includes(updatedData.cart_leads_bde_visibility_mode)) {
+      settings.cart_leads_bde_visibility_mode = updatedData.cart_leads_bde_visibility_mode;
+    }
+
     settings.updated_at = new Date();
     await settings.save();
 

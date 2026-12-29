@@ -168,8 +168,13 @@ const ensureVerifiedEpcRecords = async ({
     companyDoc = await EpcCompany.findById(candidateCompanyId);
   }
   const companyEmail = cleanEmail || normalizeEmail(accountDoc?.email) || (cleanPhone10 ? `${cleanPhone10}@epc.solarkits.in` : `verified_${Date.now()}@epc.solarkits.in`);
-  if (!companyDoc && companyEmail) {
-    companyDoc = await EpcCompany.findOne({ email: companyEmail, deleted_at: null });
+  if (!companyDoc) {
+    const { findExistingEpcCompany } = require('../../../solarshop-india/utils/epcDedup.util');
+    companyDoc = await findExistingEpcCompany(EpcCompany, {
+      email: companyEmail,
+      phone: cleanPhone10 || accountDoc?.whatsapp || accountDoc?.mobile,
+      gstin: finalGst,
+    });
   }
 
   if (!companyDoc && (finalGst || accountDoc)) {
@@ -178,6 +183,8 @@ const ensureVerifiedEpcRecords = async ({
       legal_name: legalName || accountDoc?.gstin_legal_name || accountDoc?.name || contactName || null,
       brand_name: tradeName || accountDoc?.gstin_trade_name || null,
       email: companyEmail,
+      mobile_number: cleanPhone10 || accountDoc?.whatsapp || null,
+      gst_number: finalGst || null,
       source: 'verified',
       working_states: geo.resolvedStateId ? [geo.resolvedStateId] : []
     });

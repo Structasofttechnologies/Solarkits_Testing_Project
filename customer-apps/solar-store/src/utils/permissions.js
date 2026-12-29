@@ -53,8 +53,8 @@ export const PERMISSION_PRESETS = [
   {
     id: "add_to_cart_only",
     name: "Add to Cart Only (Shopper)",
-    desc: "Allowed to browse products and build the cart, but cannot place or checkout orders",
-    permissions: ["can_view_catalog", "can_add_to_cart", "can_view_orders"],
+    desc: "Allowed to browse products and build the cart, but cannot place or view orders",
+    permissions: ["can_view_catalog", "can_add_to_cart"],
   },
   {
     id: "accountant",
