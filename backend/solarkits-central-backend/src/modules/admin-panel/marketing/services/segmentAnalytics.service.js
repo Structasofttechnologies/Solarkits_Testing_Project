@@ -3,6 +3,7 @@ const {
   MarketingSegment,
   MarketingSegmentContact,
   MarketingCampaign,
+  MarketingCampaignRecipient,
   UtmVisit
 } = require('../models');
 const {
@@ -102,7 +103,7 @@ const computeDynamicSegmentAnalytics = async (filters = {}) => {
       .select(
         '_id campaign_name campaign_code campaign_type campaign_objective purpose status ' +
         'segment_ids segment_state_filter segment_district_filter start_date end_date created_at ' +
-        'total_recipients stats recipients utm_campaign tracking_short_code'
+        'recipients_storage total_recipients stats recipients utm_campaign tracking_short_code'
       )
       .sort({ created_at: -1 })
       .lean(),
@@ -206,6 +207,25 @@ const computeDynamicSegmentAnalytics = async (filters = {}) => {
     if (u.epc_id) bucket.epc_ids.add(String(u.epc_id));
   }
 
+  // Hydrate externalized recipients for segment analytics (indexed, lean projection)
+  const extCampIds = allCampaigns.filter((c) => c.recipients_storage === 'external').map((c) => c._id);
+  const extRecipsByCamp = new Map();
+  if (extCampIds.length > 0 && MarketingCampaignRecipient && segmentIdList.length > 0) {
+    const extRows = await MarketingCampaignRecipient.find({
+      campaign_id: { $in: extCampIds },
+      segment_id: { $in: segmentIdList }
+    })
+      .select('campaign_id segment_id segment_contact_id email phone status sent_at delivered_at read_at clicked_at converted_at')
+      .lean()
+      .catch(() => []);
+    for (const r of extRows) {
+      const k = String(r.campaign_id);
+      if (!extRecipsByCamp.has(k)) extRecipsByCamp.set(k, []);
+      extRecipsByCamp.get(k).push(r);
+    }
+  }
+  const getCampRecs = (c) => (c.recipients_storage === 'external' ? (extRecipsByCamp.get(String(c._id)) || []) : (c.recipients || []));
+
   // Index campaigns per segment & per recipient identity
   const campaignsBySegmentId = new Map();
   const campaignRecipientIndex = new Map(); // campaignId -> { byContactId, byEmail, byPhone }
@@ -213,7 +233,7 @@ const computeDynamicSegmentAnalytics = async (filters = {}) => {
   const getCampaignStartMs = (c) => {
     if (c.start_date) return toDateMs(c.start_date);
     let minSent = null;
-    for (const r of c.recipients || []) {
+    for (const r of getCampRecs(c)) {
       const s = toDateMs(r.sent_at || r.delivered_at);
       if (s && (!minSent || s < minSent)) minSent = s;
     }
@@ -227,7 +247,7 @@ const computeDynamicSegmentAnalytics = async (filters = {}) => {
     const byEmail = new Map();
     const byPhone = new Map();
 
-    for (const r of c.recipients || []) {
+    for (const r of getCampRecs(c)) {
       if (r.segment_id) segSet.add(String(r.segment_id));
       if (r.segment_contact_id) byContactId.set(String(r.segment_contact_id), r);
       const em = normalizeEmail(r.email);

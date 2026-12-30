@@ -1,29 +1,67 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE_URL } from './services/marketingDataService';
 import {
   FaBullhorn, FaPlus, FaTrash, FaCopy,
   FaEnvelope, FaWhatsapp, FaFilter, FaSearch, FaCheckCircle,
   FaClock, FaBan, FaListAlt, FaTimes, FaExclamationTriangle, FaMousePointer,
-  FaTrophy, FaCoins, FaRedo, FaDownload
+  FaTrophy, FaCoins, FaRedo, FaDownload, FaArchive, FaCalendarAlt
 } from 'react-icons/fa';
 import { marketingHttp, buildShortTrackingUrl, extractApiError } from './services/marketingApi';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
 import CampaignFullDetailModal from './components/CampaignFullDetailModal';
 import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
-export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
+const getIstDateKey = (val = new Date()) => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(val));
+  } catch {
+    return '';
+  }
+};
+
+const formatIstDateTime = (val) => {
+  if (!val) return '—';
+  try {
+    return `${new Date(val).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    })} IST`;
+  } catch {
+    return '—';
+  }
+};
+
+export default function CampaignsListPage({ panelMode = 'epc_marketing', initialView = 'active' }) {
   const isLeadMode = panelMode === 'lead_marketing';
+  const panelQueryKey = isLeadMode ? 'lead_marketing' : 'epc_marketing';
   const panelPrefix = isLeadMode
     ? '/lead-marketing-panel'
     : window.location.pathname.startsWith('/admin-panel')
       ? '/admin-panel/marketing'
       : '/marketing-panel';
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab');
+  const isInitialScheduled = urlTab === 'scheduled' || initialView === 'scheduled';
+  const [activeView, setActiveView] = useState(
+    urlTab === 'archived' || initialView === 'archived' ? 'archived' : 'active'
+  ); // 'active' | 'archived'
   const [loading, setLoading] = useState(true);
   const [campaigns, setCampaigns] = useState([]);
+  const [archivedCampaigns, setArchivedCampaigns] = useState([]);
   const [filterType, setFilterType] = useState('all');
-  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterStatus, setFilterStatus] = useState(isInitialScheduled ? 'scheduled' : 'all');
   const [filterObjective, setFilterObjective] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState(null);
@@ -34,6 +72,34 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
   const [logsLoading, setLogsLoading] = useState(false);
   const [requestingCreditsId, setRequestingCreditsId] = useState(null);
   const [exportingCsvId, setExportingCsvId] = useState(null);
+  const [archiveModalCamp, setArchiveModalCamp] = useState(null);
+  const [archiveReason, setArchiveReason] = useState('');
+  const [archiveSubmitting, setArchiveSubmitting] = useState(false);
+  const [rerunModalCamp, setRerunModalCamp] = useState(null);
+
+  useEffect(() => {
+    if (urlTab === 'archived' || initialView === 'archived') {
+      setActiveView('archived');
+    } else if (urlTab === 'scheduled' || initialView === 'scheduled') {
+      setActiveView('active');
+      setFilterStatus('scheduled');
+    } else {
+      setActiveView('active');
+    }
+  }, [urlTab, initialView]);
+
+  const switchView = (nextView) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextView === 'archived') {
+      setActiveView('archived');
+      nextParams.set('tab', 'archived');
+    } else {
+      setActiveView('active');
+      nextParams.delete('tab');
+      if (nextView === 'all') setFilterStatus('all');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
 
   const handleExportClickedCsv = async (campaign) => {
     setExportingCsvId(campaign._id);
@@ -116,13 +182,42 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
     }
   };
 
+  const handleSubmitArchiveRequest = async () => {
+    if (!archiveModalCamp) return;
+    setArchiveSubmitting(true);
+    setBanner(null);
+    try {
+      const res = await marketingHttp.post(`/campaigns/${archiveModalCamp._id}/request-archive`, {
+        reason: archiveReason.trim() || `Completed campaign archived from ${isLeadMode ? 'Lead Marketing' : 'EPC Marketing'} panel`
+      });
+      setBanner({
+        type: 'success',
+        text: res.data?.message || 'Archive request submitted for Admin approval in Admin Login.'
+      });
+      setArchiveModalCamp(null);
+      setArchiveReason('');
+      await fetchCampaigns({ silent: true });
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to request campaign archive') });
+    } finally {
+      setArchiveSubmitting(false);
+    }
+  };
+
   const fetchCampaigns = async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
-      const res = await marketingHttp.get(isLeadMode ? '/campaigns?panel=lead_marketing' : '/campaigns');
-      if (res.data?.success) {
-        const list = res.data.data || [];
-        setCampaigns(isLeadMode ? list : list.filter((c) => c.panel !== 'lead_marketing'));
+      const [activeRes, archivedRes] = await Promise.all([
+        marketingHttp.get(`/campaigns?panel=${panelQueryKey}`),
+        marketingHttp.get(`/campaigns?panel=${panelQueryKey}&archived=true`).catch(() => ({ data: { data: [] } }))
+      ]);
+      if (activeRes.data?.success) {
+        const list = activeRes.data.data || [];
+        setCampaigns(isLeadMode ? list.filter((c) => c.panel === 'lead_marketing') : list.filter((c) => c.panel !== 'lead_marketing'));
+      }
+      if (archivedRes.data?.success) {
+        const archList = archivedRes.data.data || [];
+        setArchivedCampaigns(isLeadMode ? archList.filter((c) => c.panel === 'lead_marketing') : archList.filter((c) => c.panel !== 'lead_marketing'));
       }
     } catch (err) {
       if (!silent) setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch campaigns') });
@@ -142,7 +237,11 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
       navigate(`${panelPrefix}/create-campaign?edit=${id}`);
       return;
     }
-    if (action === 'rerun' && !window.confirm('Rerun this campaign to all eligible recipients now?')) return;
+    if (action === 'rerun') {
+      const targetCamp = [...campaigns, ...archivedCampaigns].find((item) => item._id === id) || { _id: id };
+      setRerunModalCamp(targetCamp);
+      return;
+    }
     if (action === 'delete' && !window.confirm('Delete this campaign?')) return;
     setActingId(id);
     setBanner(null);
@@ -162,6 +261,23 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
       await fetchCampaigns();
     } catch (err) {
       setBanner({ type: 'error', text: extractApiError(err, `Failed to ${action} campaign`) });
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const handleConfirmRerun = async () => {
+    if (!rerunModalCamp?._id) return;
+    const id = rerunModalCamp._id;
+    setRerunModalCamp(null);
+    setActingId(id);
+    setBanner(null);
+    try {
+      const res = await marketingHttp.post(`/campaigns/${id}/rerun`);
+      setBanner({ type: 'success', text: res?.data?.message || 'Campaign rerun started.' });
+      await fetchCampaigns();
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to rerun campaign') });
     } finally {
       setActingId(null);
     }
@@ -191,9 +307,37 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
     setTimeout(() => setCopiedId(null), 2500);
   };
 
-  const filtered = campaigns.filter((c) => {
+  const scheduledCampaignsSorted = useMemo(() => {
+    const todayKey = getIstDateKey(new Date());
+    return campaigns
+      .filter((c) => c.status === 'scheduled')
+      .map((c) => {
+        const nextDt = c.next_run_at || c.scheduled_at || c.start_date || null;
+        const dtKey = nextDt ? getIstDateKey(nextDt) : '';
+        return {
+          ...c,
+          _nextRunAt: nextDt,
+          _isToday: dtKey === todayKey,
+          _sortMs: nextDt ? new Date(nextDt).getTime() : Number.MAX_SAFE_INTEGER
+        };
+      })
+      .sort((a, b) => {
+        if (a._isToday !== b._isToday) return a._isToday ? -1 : 1;
+        return a._sortMs - b._sortMs;
+      });
+  }, [campaigns]);
+
+  const isScheduledView = activeView === 'active' && filterStatus === 'scheduled';
+
+  const sourceListForView = activeView === 'archived'
+    ? archivedCampaigns
+    : isScheduledView
+      ? scheduledCampaignsSorted
+      : campaigns;
+
+  const filtered = sourceListForView.filter((c) => {
     if (filterType !== 'all' && c.campaign_type !== filterType) return false;
-    if (filterStatus !== 'all' && c.status !== filterStatus) return false;
+    if (activeView === 'active' && !isScheduledView && filterStatus !== 'all' && c.status !== filterStatus) return false;
     if (filterObjective !== 'all' && c.campaign_objective !== filterObjective) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
@@ -303,39 +447,63 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
 
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
           <div className="text-[11px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
-            <FaEnvelope className="text-violet-500" /> Emails Used
+            <FaBullhorn className="text-violet-500" /> Messages Sent
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">
             {kpiSummary.totalEmailsUsed.toLocaleString('en-IN')}
           </div>
-          <div className="text-[11px] text-slate-400">Total messages sent</div>
+          <div className="text-[11px] text-slate-400">Email &amp; WhatsApp combined</div>
         </div>
       </div>
 
-      {/* Live Status Summary Filter Strip */}
-      <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+      {/* Primary View Tabs: Active | Archived Campaigns (Scheduled lives right inside status filter below — zero duplication) */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
         {[
-          { id: 'all', label: `All Campaigns (${campaigns.length})` },
-          { id: 'running', label: `Running (${campaigns.filter((c) => c.status === 'running').length})` },
-          { id: 'scheduled', label: `Scheduled (${campaigns.filter((c) => c.status === 'scheduled').length})` },
-          { id: 'paused', label: `Paused (${campaigns.filter((c) => c.status === 'paused').length})` },
-          { id: 'draft', label: `Draft (${campaigns.filter((c) => c.status === 'draft').length})` },
-          { id: 'completed', label: `Completed (${campaigns.filter((c) => c.status === 'completed').length})` },
-          { id: 'cancelled', label: `Stopped / Cancelled (${campaigns.filter((c) => c.status === 'cancelled').length})` }
-        ].map((st) => (
+          { id: 'active', label: `All Active Campaigns (${campaigns.length})`, icon: FaBullhorn, activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-sm' },
+          { id: 'archived', label: `Archived Campaigns (${archivedCampaigns.length})`, icon: FaArchive, activeCls: 'bg-slate-800 text-white border-slate-800 shadow-sm' }
+        ].map((tab) => (
           <button
-            key={st.id}
+            key={tab.id}
             type="button"
-            onClick={() => setFilterStatus(st.id)}
-            className={`px-3 py-1.5 rounded-full border cursor-pointer transition ${filterStatus === st.id
-              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
-              }`}
+            onClick={() => switchView(tab.id)}
+            className={`px-4 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-2 cursor-pointer transition ${
+              activeView === tab.id
+                ? tab.activeCls
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+            }`}
           >
-            {st.label}
+            <tab.icon className="w-3.5 h-3.5" />
+            <span>{tab.label}</span>
           </button>
         ))}
       </div>
+
+      {/* Live Status Summary Filter Strip (Active View) */}
+      {activeView === 'active' && (
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+          {[
+            { id: 'all', label: `All Campaigns (${campaigns.length})` },
+            { id: 'running', label: `Running (${campaigns.filter((c) => c.status === 'running').length})` },
+            { id: 'scheduled', label: `Scheduled (${scheduledCampaignsSorted.length})` },
+            { id: 'paused', label: `Paused (${campaigns.filter((c) => c.status === 'paused').length})` },
+            { id: 'draft', label: `Draft (${campaigns.filter((c) => c.status === 'draft').length})` },
+            { id: 'completed', label: `Completed (${campaigns.filter((c) => c.status === 'completed').length})` },
+            { id: 'cancelled', label: `Stopped / Cancelled (${campaigns.filter((c) => c.status === 'cancelled').length})` }
+          ].map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              onClick={() => setFilterStatus(st.id)}
+              className={`px-3 py-1.5 rounded-full border cursor-pointer transition ${filterStatus === st.id
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs flex flex-wrap items-center justify-between gap-3">
@@ -406,8 +574,8 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
                   <th className="py-3.5 px-4">Campaign Name & ID</th>
                   <th className="py-3.5 px-4">Channel</th>
                   <th className="py-3.5 px-4">Audience / Sent / Failed</th>
-                  <th className="py-3.5 px-4">Schedule</th>
-                  <th className="py-3.5 px-4">Emails Used</th>
+                  <th className="py-3.5 px-4">{isScheduledView ? 'Next Run (IST)' : activeView === 'archived' ? 'Archived Info' : 'Schedule'}</th>
+                  <th className="py-3.5 px-4">Messages Sent</th>
                   <th className="py-3.5 px-4">Owner</th>
                   <th className="py-3.5 px-4">Status &amp; Goal</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
@@ -460,11 +628,24 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
 
                     <td className="py-3.5 px-4 text-xs">
                       <div className="font-bold text-slate-800 dark:text-slate-200">{c.total_recipients || 0} targeted</div>
-                      <div className="text-[11px] space-x-2">
-                        <span className="text-emerald-600">{c.stats?.messages_sent || 0} sent</span>
-                        <span className="text-rose-600">{c.stats?.failed || 0} failed</span>
+                      <div className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="text-emerald-600 font-semibold">{c.stats?.messages_sent || 0} sent</span>
+                        {Number(c.queued_count || 0) > 0 && ['running', 'paused', 'scheduled'].includes(c.status) && (
+                          <span className="text-amber-600 font-semibold">{c.queued_count} queued</span>
+                        )}
+                        <span className="text-rose-600 font-semibold">{c.stats?.failed || 0} failed</span>
                         <span className="text-indigo-600 font-bold">{c.stats?.link_clicks || 0} clicks</span>
                       </div>
+                      {(Number(c.conversion_ratios?.read_count || 0) > 0 || Number(c.unique_clickers || 0) > 0) && (
+                        <div className="mt-1">
+                          <span
+                            className="inline-flex items-center px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-[10px] font-bold text-violet-700 dark:text-violet-300"
+                            title={`Unique Read → CTA: ${c.conversion_ratios?.unique_clickers || 0}/${c.conversion_ratios?.read_count || 0} | Total clicks/read: ${c.conversion_ratios?.read_to_cta_total_pct || 0}%`}
+                          >
+                            Read → CTA: {c.conversion_ratios?.read_to_cta_unique_pct ?? 0}%
+                          </span>
+                        </div>
+                      )}
                       {Array.isArray(c.top_ctas) && c.top_ctas.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1">
                           {c.top_ctas.slice(0, 2).map((cta, cIdx) => (
@@ -480,16 +661,56 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
                     </td>
 
                     <td className="py-3.5 px-4 text-xs">
-                      <div>{c.start_date ? new Date(c.start_date).toLocaleDateString('en-IN') : 'Immediate'}</div>
-                      <div className="text-slate-400 text-[10px]">to {c.end_date ? new Date(c.end_date).toLocaleDateString('en-IN') : 'No End'}</div>
+                      {isScheduledView ? (
+                        <div className="space-y-1">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {formatIstDateTime(c.next_run_at || c.scheduled_at || c.start_date)}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {c._isToday && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black">
+                                TODAY
+                              </span>
+                            )}
+                            <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[10px] font-bold uppercase">
+                              {c.send_mode === 'recurring'
+                                ? `${c.repeat_frequency || 'daily'} @ ${c.send_time || '10:00'} IST`
+                                : 'ONE-TIME'}
+                            </span>
+                          </div>
+                        </div>
+                      ) : activeView === 'archived' ? (
+                        <div className="space-y-0.5">
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {formatIstDateTime(c.archived_at)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            By: {c.archived_by_name || 'Admin'}
+                          </div>
+                          {c.archive_reason && (
+                            <div className="text-[10px] text-slate-400 line-clamp-1" title={c.archive_reason}>
+                              {c.archive_reason}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div>{c.start_date ? new Date(c.start_date).toLocaleDateString('en-IN') : 'Immediate'}</div>
+                          <div className="text-slate-400 text-[10px]">
+                            {c.send_mode === 'recurring'
+                              ? `${c.repeat_frequency || 'daily'} @ ${c.send_time || '10:00'} IST`
+                              : `to ${c.end_date ? new Date(c.end_date).toLocaleDateString('en-IN') : 'No End'}`}
+                          </div>
+                        </>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-4 text-xs">
                       <div className="font-bold text-slate-800 dark:text-slate-200">
-                        {Number(c.stats?.messages_sent || 0).toLocaleString('en-IN')} used
+                        {Number(c.stats?.messages_sent || 0).toLocaleString('en-IN')} sent
                       </div>
                       <div className="text-[10px] text-slate-400">
-                        {Number(c.stats?.delivered || 0).toLocaleString('en-IN')} delivered
+                        {Number(c.stats?.delivered || 0).toLocaleString('en-IN')} delivered • {Number(c.stats?.opened_or_read || 0).toLocaleString('en-IN')} read
                       </div>
                     </td>
 
@@ -514,12 +735,34 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
 
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        <CampaignLifecycleButtons
-                          campaignId={c._id}
-                          status={c.status}
-                          disabled={actingId === c._id}
-                          onAction={handleLifecycleAction}
-                        />
+                        {!c.is_archived && (
+                          <CampaignLifecycleButtons
+                            campaignId={c._id}
+                            status={c.status}
+                            disabled={actingId === c._id}
+                            onAction={handleLifecycleAction}
+                          />
+                        )}
+                        {!c.is_archived && c.pending_archive_request && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-[10.5px] font-bold"
+                            title={`Requested by ${c.pending_archive_request.requested_by_name}: ${c.pending_archive_request.reason || ''}`}
+                          >
+                            <FaClock className="w-2.5 h-2.5 shrink-0" />
+                            <span>Archive Pending Approval</span>
+                          </span>
+                        )}
+                        {!c.is_archived && !c.pending_archive_request && c.can_request_archive && (
+                          <button
+                            type="button"
+                            onClick={() => { setArchiveModalCamp(c); setArchiveReason(''); }}
+                            title="Submit archive request for Admin approval in Admin Login"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 text-[11px] font-bold transition-colors cursor-pointer"
+                          >
+                            <FaArchive className="w-2.5 h-2.5 shrink-0" />
+                            <span>Archive</span>
+                          </button>
+                        )}
                         {(isGoalAchieved(c) || Number(c.stats?.link_clicks || 0) > 0 || Number(c.stats?.conversions || 0) > 0) && (
                           <button
                             type="button"
@@ -606,6 +849,116 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
           onClose={() => setLogsModal(null)}
           initialTab={logsModalTab || 'journey'}
         />
+      )}
+
+      {/* Request Campaign Archive Modal (Requires Admin Login Approval) */}
+      {archiveModalCamp && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 w-full max-w-md shadow-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <FaArchive className="text-amber-600" /> Request Campaign Archive
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Campaign stays active until approved by Admin in <strong>Admin Login → Archived Users → Campaigns</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArchiveModalCamp(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                <FaTimes />
+              </button>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 text-xs">
+              <div className="font-bold text-slate-900 dark:text-white">{archiveModalCamp.campaign_name}</div>
+              <div className="text-[11px] text-slate-500 font-mono mt-0.5">{archiveModalCamp.campaign_code} • {archiveModalCamp.status?.toUpperCase()}</div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-300 mb-1">
+                Reason for archiving
+              </label>
+              <textarea
+                rows={3}
+                value={archiveReason}
+                onChange={(e) => setArchiveReason(e.target.value)}
+                placeholder="e.g., Completed campaign — move out of active dashboard"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setArchiveModalCamp(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={archiveSubmitting}
+                onClick={handleSubmitArchiveRequest}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <FaArchive className="w-3 h-3" />
+                {archiveSubmitting ? 'Submitting...' : 'Submit for Admin Approval'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* High-Visibility Rerun Double-Send Warning Modal */}
+      {rerunModalCamp && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 border-2 border-rose-300 dark:border-rose-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-rose-700 dark:text-rose-400 flex items-center gap-2">
+                  <FaExclamationTriangle className="shrink-0" /> Double Message Warning!
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  Campaign: <strong>{rerunModalCamp.campaign_name || rerunModalCamp.campaign_code}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRerunModalCamp(null)}
+                className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-500 flex items-center justify-center cursor-pointer"
+              >
+                <FaTimes className="w-3 h-3" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 space-y-2 leading-relaxed">
+              <p>
+                <strong>Rerun</strong> karne se is campaign ke <strong>ALL {rerunModalCamp.total_recipients || 0} recipients</strong> — jin <strong>{rerunModalCamp.stats?.messages_sent || 0} logon ko pehle msg ja chuka hai unko bhi</strong> — reset hokar <strong>DOBARA message chala jaayega</strong>, aur purane stats (`sent`, `delivered`, `read`, `failed`) reset hokar <strong>0</strong> ho jaayenge!
+              </p>
+              <p className="font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2.5 py-2">
+                💡 Sirf ruke hue ({rerunModalCamp.queued_count || 0} queued) logon ko bhejna hai? To <strong>Cancel</strong> karke <strong>Pause → Resume</strong> button use karein.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRerunModalCamp(null)}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Cancel (Safe)
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRerun}
+                className="px-4 py-2 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-700 text-xs font-bold cursor-pointer transition-colors"
+              >
+                Haan, Sabko Dobara Bhejein (Rerun)
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

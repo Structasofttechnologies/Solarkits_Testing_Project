@@ -9,7 +9,9 @@ const fieldDefinitionSchema = new mongoose.Schema(
       type: String,
       enum: ['email', 'name', 'phone', 'state', 'district', 'cluster', 'custom'],
       default: 'custom'
-    }
+    },
+    sample_value: { type: String, default: '' },
+    fill_rate: { type: Number, default: 0 }
   },
   { _id: false }
 );

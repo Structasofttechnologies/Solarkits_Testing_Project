@@ -237,7 +237,7 @@ export default function WhatsAppQuotaPage({ panelLabel = 'EPC Marketing' }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {[1000, 5000, 10000, 25000].map((amt) => (
+            {[1000, 5000, 10000, 25000, 45000].map((amt) => (
               <button
                 key={amt}
                 type="button"

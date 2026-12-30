@@ -1,7 +1,21 @@
 const axios = require('axios');
+const https = require('https');
 const crypto = require('crypto');
-const { MarketingSender, MarketingDeliveryLog, MarketingUnsubscribe, MarketingTemplate, MarketingPlatformConfig, MarketingCampaign } = require('../models');
+const { MarketingSender, MarketingDeliveryLog, MarketingUnsubscribe, MarketingTemplate, MarketingPlatformConfig, MarketingCampaign, MarketingCampaignRecipient } = require('../models');
 const { decryptSecret } = require('../utils/crypto.util');
+const { canAdvanceRecipientStatus, computeRecipientStats, recomputeCampaignStatsViaAgg } = require('../utils/campaignHelpers');
+const syncVersion = require('../../../../utils/syncVersion.util');
+
+// Shared Keep-Alive HTTPS agent so 45,000+ Meta Cloud API calls reuse TLS sockets cleanly.
+const metaHttpsAgent = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 30000,
+  maxSockets: 50,
+  maxFreeSockets: 20
+});
+
+// Throttle heavy stats recomputation during massive webhook bursts (at most 1x per 10s per campaign).
+const _webhookReconcileAt = new Map();
 
 const META_BASE_URL = 'https://graph.facebook.com';
 const META_VERSION = process.env.META_GRAPH_API_VERSION || 'v19.0';
@@ -18,17 +32,40 @@ const persistWhatsAppLog = async (payload) => {
       ...payload
     });
   } catch (err) {
+    if (err?.code === 11000 && payload?.unique_send_key) {
+      return; // Idempotent unique_send_key already logged
+    }
     console.warn('⚠️ [WA_LOG] Failed to persist MarketingDeliveryLog:', err.message);
   }
 };
 
 /**
- * Normalize a phone number for Meta WhatsApp Cloud API (digits only, default 91 for 10-digit Indian numbers).
+ * Normalize a phone number for Meta WhatsApp Cloud API (digits only, handles Indian
+ * bulk-upload formats like 09898685419, 00919898685419, 9109898685419, +91-98986-85419).
  */
 const normalizePhone = (to) => {
   let cleanTo = String(to || '').replace(/[^0-9]/g, '');
+  if (cleanTo.startsWith('0091') && cleanTo.length === 14) cleanTo = cleanTo.slice(2);
+  if (cleanTo.startsWith('910') && cleanTo.length === 13) cleanTo = `91${cleanTo.slice(3)}`;
+  if (cleanTo.startsWith('0') && cleanTo.length === 11) cleanTo = cleanTo.slice(1);
   if (cleanTo.length === 10) cleanTo = `91${cleanTo}`;
   return cleanTo;
+};
+
+let _waControlsCache = { val: null, expiresAt: 0 };
+const getCachedWaControls = async () => {
+  const now = Date.now();
+  if (_waControlsCache.expiresAt > now) return _waControlsCache.val;
+  const platformCfg = await MarketingPlatformConfig.findOne({ config_key: 'global' }).select('wa_controls').lean().catch(() => null);
+  const waControls = platformCfg?.wa_controls || {};
+  _waControlsCache = { val: waControls, expiresAt: now + 15000 };
+  return waControls;
+};
+
+const getPhoneLookupVariants = (cleanTo) => {
+  const last10 = String(cleanTo || '').replace(/\D/g, '').slice(-10);
+  if (last10.length !== 10) return [String(cleanTo || '')].filter(Boolean);
+  return [...new Set([cleanTo, `91${last10}`, `+91${last10}`, last10, `0${last10}`])];
 };
 
 /**
@@ -154,7 +191,8 @@ const getIstDayStartUtc = (date = new Date()) => {
  */
 const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
   const last10 = cleanTo.slice(-10);
-  const isOptedOut = await MarketingUnsubscribe.findOne({ phone: last10, is_active: { $ne: false } }).select('_id').lean().catch(() => null);
+  const phoneVariants = getPhoneLookupVariants(cleanTo);
+  const isOptedOut = await MarketingUnsubscribe.findOne({ phone: { $in: phoneVariants }, is_active: { $ne: false } }).select('_id').lean().catch(() => null);
   if (isOptedOut) {
     return {
       success: false,
@@ -165,8 +203,7 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
     };
   }
 
-  const platformCfg = await MarketingPlatformConfig.findOne({ config_key: 'global' }).select('wa_controls').lean().catch(() => null);
-  const waControls = platformCfg?.wa_controls || {};
+  const waControls = await getCachedWaControls();
   if (waControls.quiet_hours_enabled) {
     const istHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: waControls.timezone || 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(new Date()));
     const qStart = Number(waControls.quiet_start_hour ?? 21);
@@ -183,12 +220,11 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
     }
   }
 
-  // Respect Meta per-user frequency cap (error 131049) with a 24h backoff.
-  // Ignore test sends and clear backoff automatically if a newer message was delivered.
+  // Respect Meta per-user frequency cap (error 131049) with a 24h backoff using indexed phone variants.
   const twentyFourHoursAgo = new Date(Date.now() - 86400000);
   const metaCapHit = await MarketingDeliveryLog.findOne({
     channel: 'whatsapp',
-    recipient_phone: { $regex: `${last10}$` },
+    recipient_phone: { $in: phoneVariants },
     source_type: { $nin: ['campaign_test', 'template_test'] },
     error_code: { $in: ['131049', 'META_131049'] },
     dispatched_at: { $gte: twentyFourHoursAgo }
@@ -196,7 +232,7 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
   if (metaCapHit) {
     const newerDelivered = await MarketingDeliveryLog.findOne({
       channel: 'whatsapp',
-      recipient_phone: { $regex: `${last10}$` },
+      recipient_phone: { $in: phoneVariants },
       status: 'delivered',
       dispatched_at: { $gt: metaCapHit.dispatched_at }
     }).select('_id').lean().catch(() => null);
@@ -221,7 +257,7 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
     const istTodayStart = new Date(istNow.getTime() - 5.5 * 3600000);
     const sentTodayCount = await MarketingDeliveryLog.countDocuments({
       channel: 'whatsapp',
-      recipient_phone: { $regex: `${last10}$` },
+      recipient_phone: { $in: phoneVariants },
       status: { $in: ['sent', 'delivered'] },
       dispatched_at: { $gte: istTodayStart }
     }).catch(() => 0);
@@ -378,6 +414,7 @@ const sendTemplateMessage = async ({
   try {
     const response = await axios.post(url, payload, {
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      httpsAgent: metaHttpsAgent,
       timeout: 15000
     });
     const messageId = response.data?.messages?.[0]?.id || `wa_${Date.now()}`;
@@ -488,7 +525,12 @@ const sendTemplateMessage = async ({
     }
 
     const metaError = metaErr?.message || error.message;
-    const errorCode = metaErr?.code ? `META_${metaErr.code}` : 'META_API_ERROR';
+    const httpStatus = error.response?.status;
+    const errorCode = metaErr?.code ? `META_${metaErr.code}` : (httpStatus === 429 ? 'HTTP_429' : (error.code || 'META_API_ERROR'));
+    const retryAfterRaw = error.response?.headers?.['retry-after'];
+    const retryAfterSec = retryAfterRaw
+      ? Math.max(5, parseInt(String(retryAfterRaw), 10) || 0)
+      : ([130429, 80007, 131056].includes(metaErr?.code) || httpStatus === 429 ? 30 : null);
     console.error(`❌ [WA_TEMPLATE_ERROR] To: ${cleanTo} | Code: ${errorCode} | Error: ${metaError}`);
     return finalize({
       success: false,
@@ -496,6 +538,7 @@ const sendTemplateMessage = async ({
       simulated: false,
       errorCode,
       error: metaError,
+      retryAfterSec,
       details: metaErr || null
     }, sender);
   }
@@ -624,6 +667,7 @@ const sendTextMessage = async ({
   try {
     const response = await axios.post(url, payload, {
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      httpsAgent: metaHttpsAgent,
       timeout: 15000
     });
     const messageId = response.data?.messages?.[0]?.id || `wa_txt_${Date.now()}`;
@@ -654,8 +698,12 @@ const sendTextMessage = async ({
 /**
  * Build Meta Cloud API template body parameters from {{1}}, {{2}} or named {{key}} tokens.
  */
-const buildWhatsAppComponents = (waTemplate, vars = {}) => {
+const buildWhatsAppComponents = (waTemplate, vars = {}, options = {}) => {
   const result = [];
+  const sanitizeMetaParam = (val, fallback = 'SolarKits') => {
+    const clean = String(val ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    return (clean || String(fallback || 'SolarKits')).slice(0, 900);
+  };
 
   // Prepend Header media parameter when template has IMAGE or DOCUMENT header
   const headerType = String(waTemplate?.header_type || 'NONE').toUpperCase();
@@ -706,17 +754,28 @@ const buildWhatsAppComponents = (waTemplate, vars = {}) => {
     resolvedExpiry
   ];
 
+  const dynamicConfig = options.dynamicConfig || waTemplate?.dynamic_data_config || null;
+  const waMappings = (dynamicConfig?.enabled && Array.isArray(dynamicConfig.wa_variable_mappings) && dynamicConfig.wa_variable_mappings.length > 0)
+    ? dynamicConfig.wa_variable_mappings
+    : [];
+
   const tokens = bodyText.match(/\{\{[^}]+\}\}/g) || [];
   if (tokens.length > 0) {
     const parameters = tokens.map((rawToken, idx) => {
-      const key = rawToken.replace(/[{}]/g, '').trim();
+      const key = rawToken.replace(/[{}]/g, '').split('|')[0].trim();
+      const inlineFallback = rawToken.includes('|') ? rawToken.replace(/[{}]/g, '').split('|')[1].trim() : '';
+      const mappedCfg = waMappings.find((m) => Number(m.position) === (/^\d+$/.test(key) ? parseInt(key, 10) : idx + 1));
+      if (mappedCfg && mappedCfg.key) {
+        const mv = vars[mappedCfg.key];
+        return { type: 'text', text: sanitizeMetaParam(mv, mappedCfg.fallback || inlineFallback || 'SolarKits') };
+      }
       if (/^\d+$/.test(key)) {
         const nIdx = parseInt(key, 10) - 1;
-        const val = vars[key] || orderedFallback[nIdx] || orderedFallback[idx] || `SolarKits_${key}`;
-        return { type: 'text', text: String(val) };
+        const val = vars[key] || orderedFallback[nIdx] || orderedFallback[idx] || inlineFallback || `SolarKits_${key}`;
+        return { type: 'text', text: sanitizeMetaParam(val, inlineFallback || 'SolarKits') };
       }
-      const mapped = vars[key] ?? namedLookup[key] ?? orderedFallback[idx] ?? `SolarKits_${key}`;
-      return { type: 'text', text: String(mapped || 'SolarKits') };
+      const mapped = vars[key] ?? namedLookup[key] ?? orderedFallback[idx] ?? inlineFallback ?? `SolarKits_${key}`;
+      return { type: 'text', text: sanitizeMetaParam(mapped, inlineFallback || 'SolarKits') };
     });
     result.push({ type: 'body', parameters });
   }
@@ -809,42 +868,131 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
         const logRes = await MarketingDeliveryLog.updateMany({ message_id: msgId }, { $set: updateDoc });
         statusesUpdated += logRes.modifiedCount || 0;
 
-        // Sync directly to EPC MarketingCampaign.recipients & recompute stats
+        // Sync directly to externalized MarketingCampaignRecipient (45k+ scale) or legacy embedded recipients[]
         if (MarketingCampaign) {
           const recStatus = rawStatus === 'read' ? 'read' : rawStatus === 'delivered' ? 'delivered' : rawStatus === 'failed' ? 'failed' : 'sent';
-          const recUpdate = {
-            'recipients.$.status': recStatus,
-            ...(rawStatus === 'delivered' ? { 'recipients.$.delivered_at': new Date() } : {}),
-            ...(rawStatus === 'read' ? { 'recipients.$.read_at': new Date(), 'recipients.$.delivered_at': new Date() } : {}),
-            ...(errObj ? { 'recipients.$.error_code': errCode, 'recipients.$.error_message': errReason } : {})
-          };
-          const matchedCamp = await MarketingCampaign.findOneAndUpdate(
-            { 'recipients.wa_message_id': msgId },
-            { $set: recUpdate },
-            { new: true }
-          ).select('recipients stats').catch(() => null);
+          const nowTs = new Date();
+          let targetCampId = null;
+          let targetIsExternal = false;
+          let shouldReconcile = false;
 
-          if (matchedCamp && Array.isArray(matchedCamp.recipients)) {
-            let sent = 0; let delivered = 0; let read = 0; let failed = 0; let unsubscribed = 0;
-            for (const r of matchedCamp.recipients) {
-              if (['sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'].includes(r.status)) sent += 1;
-              if (['delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'].includes(r.status)) delivered += 1;
-              if (['read', 'opened'].includes(r.status)) read += 1;
-              if (r.status === 'failed') failed += 1;
-              if (['unsubscribed', 'skipped_unsubscribed'].includes(r.status)) unsubscribed += 1;
+          const extRec = MarketingCampaignRecipient
+            ? await MarketingCampaignRecipient.findOne({ wa_message_id: msgId })
+              .select('_id campaign_id status delivered_at read_at')
+              .lean()
+              .catch(() => null)
+            : null;
+
+          if (extRec) {
+            targetCampId = extRec.campaign_id;
+            targetIsExternal = true;
+            const extSet = {};
+            const allowStatusMove = canAdvanceRecipientStatus(extRec.status, recStatus);
+            if (allowStatusMove && extRec.status !== recStatus) {
+              extSet.status = recStatus;
             }
-            await MarketingCampaign.updateOne(
-              { _id: matchedCamp._id },
-              {
-                $set: {
-                  'stats.sent': sent,
-                  'stats.delivered': delivered,
-                  'stats.read': read,
-                  'stats.failed': failed,
-                  'stats.unsubscribed': unsubscribed
-                }
+            const incCamp = {};
+            if (rawStatus === 'delivered' && !extRec.delivered_at) {
+              extSet.delivered_at = nowTs;
+              incCamp['stats.delivered'] = 1;
+            }
+            if (rawStatus === 'read') {
+              if (!extRec.read_at) {
+                extSet.read_at = nowTs;
+                incCamp['stats.opened_or_read'] = 1;
               }
-            ).catch(() => {});
+              if (!extRec.delivered_at) {
+                extSet.delivered_at = nowTs;
+                incCamp['stats.delivered'] = 1;
+              }
+            }
+            if (rawStatus === 'failed' && allowStatusMove && extRec.status !== 'failed') {
+              incCamp['stats.failed'] = 1;
+              incCamp['delivery_summary.wa_failed'] = 1;
+            }
+            if (errObj && allowStatusMove) {
+              extSet.error_code = errCode;
+              extSet.error_message = errReason;
+            }
+            if (Object.keys(extSet).length > 0) {
+              await MarketingCampaignRecipient.updateOne({ _id: extRec._id }, { $set: extSet }).catch(() => null);
+              if (Object.keys(incCamp).length > 0 || (rawStatus === 'failed' && errReason)) {
+                await MarketingCampaign.updateOne(
+                  { _id: targetCampId },
+                  {
+                    ...(Object.keys(incCamp).length > 0 ? { $inc: incCamp } : {}),
+                    ...(rawStatus === 'failed' && errReason ? { $set: { last_error: errReason } } : {})
+                  }
+                ).catch(() => {});
+                syncVersion.bump('campaigns');
+              }
+              shouldReconcile = true;
+            }
+          } else {
+            const existingCamp = await MarketingCampaign.findOne(
+              { 'recipients.wa_message_id': msgId },
+              { _id: 1, recipients: { $elemMatch: { wa_message_id: msgId } } }
+            ).lean().catch(() => null);
+            const existingRec = existingCamp?.recipients?.[0] || null;
+
+            if (existingCamp && existingRec) {
+              targetCampId = existingCamp._id;
+              const recUpdate = {};
+              const allowStatusMove = canAdvanceRecipientStatus(existingRec.status, recStatus);
+              if (allowStatusMove) {
+                recUpdate['recipients.$.status'] = recStatus;
+              }
+              if (rawStatus === 'delivered' && !existingRec.delivered_at) {
+                recUpdate['recipients.$.delivered_at'] = nowTs;
+              }
+              if (rawStatus === 'read') {
+                recUpdate['recipients.$.read_at'] = existingRec.read_at || nowTs;
+                if (!existingRec.delivered_at) recUpdate['recipients.$.delivered_at'] = nowTs;
+              }
+              if (errObj && allowStatusMove) {
+                recUpdate['recipients.$.error_code'] = errCode;
+                recUpdate['recipients.$.error_message'] = errReason;
+              }
+
+              if (Object.keys(recUpdate).length > 0) {
+                await MarketingCampaign.updateOne(
+                  { _id: existingCamp._id, 'recipients._id': existingRec._id },
+                  { $set: recUpdate }
+                ).catch(() => null);
+                shouldReconcile = true;
+              }
+            }
+          }
+
+          if (targetCampId && shouldReconcile) {
+            const campKey = String(targetCampId);
+            const lastAt = _webhookReconcileAt.get(campKey) || 0;
+            if (!targetIsExternal || Date.now() - lastAt >= 10000) {
+              _webhookReconcileAt.set(campKey, Date.now());
+              const recomputed = await recomputeCampaignStatsViaAgg(
+                MarketingCampaign,
+                targetCampId,
+                MarketingCampaignRecipient,
+                targetIsExternal
+              );
+              if (recomputed) {
+                await MarketingCampaign.updateOne(
+                  { _id: targetCampId },
+                  {
+                    $set: {
+                      'stats.messages_sent': recomputed.messages_sent,
+                      'stats.delivered': recomputed.delivered,
+                      'stats.opened_or_read': recomputed.opened_or_read,
+                      'stats.failed': recomputed.failed,
+                      'stats.unsubscribed': recomputed.unsubscribed,
+                      delivery_summary: recomputed.delivery_summary,
+                      ...(rawStatus === 'failed' && errReason ? { last_error: errReason } : {})
+                    }
+                  }
+                ).catch(() => {});
+                syncVersion.bump('campaigns');
+              }
+            }
           }
         }
 
@@ -1389,6 +1537,8 @@ const resolveRegionalTemplateVersion = async ({
 };
 
 module.exports = {
+  normalizePhone,
+  getPhoneLookupVariants,
   getWhatsAppSender,
   verifyWhatsAppConnection,
   sendTemplateMessage,

@@ -5,6 +5,7 @@ import {
   FaSync, FaCloudUploadAlt, FaDownload, FaUpload
 } from 'react-icons/fa';
 import WhatsAppStudio from './components/WhatsAppStudio';
+import DynamicGroupDataPanel, { DEFAULT_DYNAMIC_DATA_CONFIG } from './components/DynamicGroupDataPanel';
 import { buildCreativeFromPurposeSubHeading } from './services/emailTemplateGenerator';
 import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
@@ -23,6 +24,11 @@ const DEFAULT_WA_MODAL = {
   couponCode: '',
   discountValue: 0,
   destinationUrl: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_whatsapp',
+  dynamic_data_config: {
+    ...DEFAULT_DYNAMIC_DATA_CONFIG,
+    include_in_email: false,
+    include_in_whatsapp: true
+  },
   customCreative: {
     whatsapp: {
       body: 'Hello {{name}},\n\nExplore wholesale pricing on {{kit_name}} from SolarKits India.\n\nWhatsApp Desk: +91 77779 39842\nVisit: {{tracking_url}}',
@@ -185,6 +191,9 @@ export default function WhatsAppTemplatesPage() {
       language: tmpl.language || 'en',
       category: tmpl.category || 'MARKETING',
       waStatus: tmpl.wa_status || 'APPROVED',
+      dynamic_data_config: tmpl.dynamic_data_config && typeof tmpl.dynamic_data_config === 'object'
+        ? { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: false, include_in_whatsapp: true, ...tmpl.dynamic_data_config }
+        : { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: false, include_in_whatsapp: true },
       customCreative: {
         whatsapp: {
           body: tmpl.body_text || '',
@@ -275,7 +284,8 @@ export default function WhatsAppTemplatesPage() {
           url: b.type === 'url' ? (b.url || undefined) : undefined,
           phone_number: b.type === 'call' ? (b.phone || undefined) : undefined
         })),
-        blocks_json: modalFormData
+        blocks_json: modalFormData,
+        dynamic_data_config: modalFormData.dynamic_data_config || { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: false, include_in_whatsapp: true }
       };
 
       if (editingId) {
@@ -854,6 +864,24 @@ export default function WhatsAppTemplatesPage() {
                 Auto-load matching banner media, copy &amp; WhatsApp buttons when Purpose or Sub-Heading changes
               </label>
             </div>
+
+            <DynamicGroupDataPanel
+              panelMode={typeof window !== 'undefined' && window.location.pathname.includes('lead-marketing') ? 'lead_marketing' : 'epc_marketing'}
+              channel="whatsapp"
+              value={modalFormData.dynamic_data_config}
+              onChange={(nextCfg) => setModalFormData((prev) => ({ ...prev, dynamic_data_config: nextCfg }))}
+              waTemplateBody={modalFormData.customCreative?.whatsapp?.body || ''}
+              onApplyTitle={(titleText) => setModalFormData((prev) => {
+                const prevWa = prev.customCreative?.whatsapp || {};
+                const curBody = prevWa.body || '';
+                const nextBody = curBody.startsWith(`*${titleText}*`) ? curBody : `*${titleText}*\n\n${curBody}`;
+                return {
+                  ...prev,
+                  customCreative: { ...(prev.customCreative || {}), whatsapp: { ...prevWa, body: nextBody } }
+                };
+              })}
+              onInsertToken={(tok) => setBanner({ type: 'info', text: `Copied token ${tok} — paste where needed (use {{1}}, {{2}} for Meta-approved templates).` })}
+            />
 
             <WhatsAppStudio
               formData={modalFormData}

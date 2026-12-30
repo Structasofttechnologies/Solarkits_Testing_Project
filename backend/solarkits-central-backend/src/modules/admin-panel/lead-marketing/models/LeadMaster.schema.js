@@ -150,7 +150,7 @@ const leadMasterSchema = new mongoose.Schema(
     },
     primary_segment_key: {
       type: String,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'],
       required: true,
       index: true
     },

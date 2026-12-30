@@ -48,6 +48,9 @@ const schema = new mongoose.Schema(
     version: { type: Number, default: 1 },
     sample_values: { type: mongoose.Schema.Types.Mixed, default: {} },
 
+    // Optional Dynamic Group Title & Uploaded Column Controls (default OFF -> legacy behavior untouched)
+    dynamic_data_config: { type: mongoose.Schema.Types.Mixed, default: { enabled: false } },
+
     // Dynamic variable tokens: e.g. ['{{name}}', '{{company}}', '{{kit_name}}', '{{price}}']
     dynamic_variables: [{ type: String }],
     blocks_json: { type: mongoose.Schema.Types.Mixed, default: null },

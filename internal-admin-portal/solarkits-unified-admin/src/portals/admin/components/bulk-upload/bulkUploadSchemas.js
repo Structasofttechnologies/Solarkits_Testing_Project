@@ -562,7 +562,7 @@ export const LEAD_MARKETING_FIELD_OPTIONS = [
     required: false,
     category: 'Contact',
     sample: '+91',
-    aliases: ['dial_code', 'isd', 'phone_code', 'code'],
+    aliases: ['dial_code', 'isd', 'isd_code', 'phone_code', 'calling_code'],
   },
   {
     key: 'gst_number',
@@ -733,7 +733,7 @@ export const FRANCHISEE_CLUSTER_FIELD_OPTIONS = [
     required: false,
     category: 'Identity',
     sample: 'MH-01',
-    aliases: ['code', 'cluster_id'],
+    aliases: ['cluster_code', 'cluster_id'],
   },
   {
     key: 'color_code',

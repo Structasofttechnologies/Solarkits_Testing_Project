@@ -383,7 +383,7 @@ export default function CentralLeadDatabasePage() {
     if (!filters.state_name || filters.state_name === 'ALL') return meta.districts;
     const stObj = meta.states.find((s) => s.name?.toLowerCase() === filters.state_name.toLowerCase());
     if (!stObj) return meta.districts;
-    return meta.districts.filter((d) => String(d.state_id) === String(stObj._id));
+    return meta.districts.filter((d) => String(d.level_1 || d.state_id) === String(stObj._id));
   }, [filters.state_name, meta.states, meta.districts]);
 
   const newLeadSubgroups = useMemo(
@@ -421,7 +421,7 @@ export default function CentralLeadDatabasePage() {
       (s) => s.name?.toLowerCase() === newLead.state_name.toLowerCase()
     );
     if (!stObj) return [];
-    return (meta.districts || []).filter((d) => String(d.state_id) === String(stObj._id));
+    return (meta.districts || []).filter((d) => String(d.level_1 || d.state_id) === String(stObj._id));
   }, [newLead.cluster_name, newLead.state_name, newLeadClusters, meta.states, meta.districts]);
 
   const openLeadDetail = async (id) => {

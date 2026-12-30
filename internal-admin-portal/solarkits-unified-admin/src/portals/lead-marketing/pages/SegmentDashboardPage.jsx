@@ -27,7 +27,8 @@ import LeadMarketingBulkUploadModal from '../components/LeadMarketingBulkUploadM
 const SEGMENT_ICON = {
   franchisee_leads: FaStore,
   epc_signup_leads: FaUserPlus,
-  epc_sales_leads: FaShoppingCart
+  epc_sales_leads: FaShoppingCart,
+  custom_segment: FaLayerGroup
 };
 
 const norm = (v) => String(v || '').trim().toLowerCase();

@@ -28,6 +28,7 @@ const ENTITY_TABS = [
   { key: 'bde_lead', label: 'Franchisee Leads' },
   { key: 'epc_lead', label: 'EPC Leads' },
   { key: 'marketing_lead', label: 'Marketing Leads' },
+  { key: 'marketing_campaign', label: 'Campaigns' },
 ];
 
 const formatDate = (val) => {

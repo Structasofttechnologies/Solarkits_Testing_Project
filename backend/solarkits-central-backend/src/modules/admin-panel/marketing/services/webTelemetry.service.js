@@ -6,6 +6,7 @@ const {
   UtmVisit,
   MarketingVisitorProfile,
   MarketingCampaign,
+  MarketingCampaignRecipient,
   MarketingCookieConfig
 } = require('../models');
 const { EpcAccount, Reseller, FranchiseeCluster } = require('../../models/india_solarshop_db');
@@ -811,13 +812,21 @@ const resolveSilentVisitorIdentity = async (req = {}, signedAttr = null) => {
     mongoose.Types.ObjectId.isValid(String(signedAttr.cid)) &&
     mongoose.Types.ObjectId.isValid(String(signedAttr.rid))
   ) {
-    const camp = await MarketingCampaign.findOne(
-      { _id: signedAttr.cid, 'recipients._id': signedAttr.rid },
-      { 'recipients.$': 1 }
-    )
-      .lean()
-      .catch(() => null);
-    const rec = camp?.recipients?.[0];
+    let rec = MarketingCampaignRecipient
+      ? await MarketingCampaignRecipient.findOne({ _id: signedAttr.rid, campaign_id: signedAttr.cid })
+        .select('email phone name')
+        .lean()
+        .catch(() => null)
+      : null;
+    if (!rec) {
+      const camp = await MarketingCampaign.findOne(
+        { _id: signedAttr.cid, 'recipients._id': signedAttr.rid },
+        { 'recipients.$': 1 }
+      )
+        .lean()
+        .catch(() => null);
+      rec = camp?.recipients?.[0];
+    }
     if (rec && (rec.email || rec.phone)) {
       return {
         contactEmail: cleanString(rec.email, 160)?.toLowerCase() || null,

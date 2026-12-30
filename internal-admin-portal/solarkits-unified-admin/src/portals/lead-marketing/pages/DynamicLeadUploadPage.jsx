@@ -48,10 +48,17 @@ const HEADER_ALIAS_RULES = [
 
 const autoSuggestField = (header) => {
   const clean = String(header || '').toLowerCase().trim();
+  // Avoid mapping columns like "Scheme Name", "Bank Name", "Project Name" into contact_person
+  const isNonPersonName = /\b(scheme|project|bank|product|kit|model|city|district|state|group|subsidy|area|village|branch|tariff|discom|plan|offer)\b/.test(clean);
   for (const rule of HEADER_ALIAS_RULES) {
+    if (rule.field === 'contact_person' && isNonPersonName && !/\b(contact|owner|director)\b/.test(clean)) {
+      continue;
+    }
     if (rule.patterns.some((p) => clean.includes(p))) return rule.field;
   }
-  return '__ignore__';
+  // Automatically keep all extra Excel/CSV columns as Custom Fields so they are
+  // immediately available in Email & WhatsApp templates (user can still Ignore manually).
+  return '__custom__';
 };
 
 export default function DynamicLeadUploadPage() {

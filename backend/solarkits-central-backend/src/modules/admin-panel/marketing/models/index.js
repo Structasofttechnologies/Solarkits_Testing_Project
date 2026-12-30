@@ -1,5 +1,6 @@
 module.exports = {
   MarketingCampaign: require('./MarketingCampaign.schema'),
+  MarketingCampaignRecipient: require('./MarketingCampaignRecipient.schema'),
   MarketingSender: require('./MarketingSender.schema'),
   MarketingTemplate: require('./MarketingTemplate.schema'),
   WebsiteFormMapping: require('./WebsiteFormMapping.schema'),
@@ -14,5 +15,6 @@ module.exports = {
   MarketingPurposeConfig: require('./MarketingPurposeConfig.schema'),
   MarketingPlatformConfig: require('./MarketingPlatformConfig.schema'),
   MarketingVisitorProfile: require('./MarketingVisitorProfile.schema'),
-  MarketingCookieConfig: require('./MarketingCookieConfig.schema')
+  MarketingCookieConfig: require('./MarketingCookieConfig.schema'),
+  MarketingQueueJob: require('./MarketingQueueJob.schema')
 };

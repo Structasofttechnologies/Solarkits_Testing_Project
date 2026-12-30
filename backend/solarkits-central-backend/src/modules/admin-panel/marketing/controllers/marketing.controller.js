@@ -72,6 +72,7 @@ const ensureUnlinkedWaTemplatesDrafted = async () => {
 const { validateLeadEmail, validateLeadPhone } = require('../../../../utils/leadValidation');
 const {
   MarketingCampaign,
+  MarketingCampaignRecipient,
   MarketingSender,
   MarketingTemplate,
   WebsiteFormMapping,
@@ -142,6 +143,36 @@ const { buildGeoAndClusterResolver, cleanStateToken, cleanGeoToken } = require('
 const { computeDynamicSegmentAnalytics } = require('../services/segmentAnalytics.service');
 const segmentGroupsController = require('./segmentGroups.controller');
 const { sendAdminNotification } = require('../../services/admin.notification.service');
+const {
+  MAX_CAMPAIGN_RECIPIENTS,
+  ARCHIVABLE_CAMPAIGN_STATUSES,
+  buildPanelFilter,
+  getPanelMeta,
+  normalizePanelKey,
+  parseIstDateTime,
+  computeNextRunAtUtc,
+  mapCampaignRecipientDocs,
+  replaceExternalRecipients,
+  recomputeCampaignStatsViaAgg,
+  computeConversionRatios
+} = require('../utils/campaignHelpers');
+const {
+  slugifyFieldKey,
+  humanizeFieldKey,
+  isNonEmptyVal,
+  compactCustomFields,
+  normalizeCustomFields
+} = require('../utils/dynamicFields.util');
+
+const flushMarketingCampaignCaches = () => {
+  try {
+    campaignsListCache.flushAll();
+    marketingAnalyticsCache.flushAll();
+    marketingGeoAnalyticsCache.flushAll();
+    campaignCtasCache.flushAll();
+    syncVersion.bump('campaigns');
+  } catch (_) {}
+};
 
 const isPdfDestination = (url = '') => /\.pdf(\?|$)/i.test(String(url || ''));
 
@@ -155,13 +186,15 @@ const aggregateCtaVisits = (campaigns = [], ctaVisits = []) => {
   const globalUniqueUsers = new Set();
   let pdfDownloadsCount = 0;
 
-  const recentClicks = ctaVisits.slice(0, 50).map((v) => {
+  const recentClicks = ctaVisits.slice(0, 100).map((v) => {
     const camp = campaignById.get(String(v.campaign_id));
     return {
       _id: v._id,
       campaign_id: v.campaign_id,
       campaign_name: camp?.campaign_name || 'Campaign',
       campaign_code: camp?.campaign_code || '',
+      campaign_type: camp?.campaign_type || '',
+      channel: v.channel || camp?.campaign_type || '',
       recipient_id: v.recipient_id || null,
       recipient_name: v.recipient_name || 'Unknown Partner',
       recipient_email: v.recipient_email || '',
@@ -682,11 +715,69 @@ const getMarketingResources = async (req, res) => {
 // ── 1. Dashboard Analytics (100% Real MongoDB Aggregation) ─────────────────
 const getDashboardAnalytics = async (req, res) => {
   try {
-    const cacheKey = 'mkt_dashboard_analytics_v1';
-    if (req.query.refresh !== 'true') {
+    const requestedPanel = normalizePanelKey(req.query?.panel || req.query?.scope || '');
+    const ctaCampaignId = req.query?.cta_campaign_id && mongoose.Types.ObjectId.isValid(String(req.query.cta_campaign_id))
+      ? String(req.query.cta_campaign_id)
+      : '';
+    const ctaChannel = String(req.query?.cta_channel || '').trim().toLowerCase();
+    const ctaClickType = String(req.query?.cta_click_type || '').trim().toLowerCase();
+    const ctaDatePreset = String(req.query?.cta_date_preset || '').trim().toLowerCase();
+    const ctaStartDate = String(req.query?.cta_start_date || '').trim();
+    const ctaEndDate = String(req.query?.cta_end_date || '').trim();
+    const ctaSearch = String(req.query?.cta_search || '').trim();
+    const hasCtaFilter = Boolean(
+      ctaCampaignId ||
+      (ctaChannel && ctaChannel !== 'all') ||
+      (ctaClickType && ctaClickType !== 'all') ||
+      (ctaDatePreset && ctaDatePreset !== 'all') ||
+      ctaStartDate ||
+      ctaEndDate ||
+      ctaSearch
+    );
+
+    const cacheKey = `mkt_dashboard_analytics_v2:${requestedPanel || 'all'}:${syncVersion.getSnapshot().campaigns || 0}`;
+    if (!hasCtaFilter && req.query.refresh !== 'true') {
       const cached = marketingAnalyticsCache.get(cacheKey);
       if (cached) return res.json(cached);
     }
+
+    const ctaVisitDbQuery = {
+      cta_label: { $nin: [null, ''] },
+      is_test_click: { $ne: true },
+      is_suspected_bot_prefetch: { $ne: true }
+    };
+    if (ctaCampaignId) {
+      ctaVisitDbQuery.campaign_id = new mongoose.Types.ObjectId(ctaCampaignId);
+    }
+    if (ctaDatePreset && ctaDatePreset !== 'all') {
+      const now = new Date();
+      if (ctaDatePreset === 'today') {
+        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        ctaVisitDbQuery.created_at = { $gte: start };
+      } else if (ctaDatePreset === '7d') {
+        ctaVisitDbQuery.created_at = { $gte: new Date(Date.now() - 7 * 86400000) };
+      } else if (ctaDatePreset === '30d') {
+        ctaVisitDbQuery.created_at = { $gte: new Date(Date.now() - 30 * 86400000) };
+      } else if (ctaDatePreset === 'custom') {
+        const range = {};
+        if (ctaStartDate) {
+          const sd = new Date(ctaStartDate);
+          if (!Number.isNaN(sd.getTime())) range.$gte = sd;
+        }
+        if (ctaEndDate) {
+          const ed = new Date(ctaEndDate);
+          if (!Number.isNaN(ed.getTime())) {
+            ed.setHours(23, 59, 59, 999);
+            range.$lte = ed;
+          }
+        }
+        if (Object.keys(range).length > 0) ctaVisitDbQuery.created_at = range;
+      }
+    }
+    const campBaseFilter = {
+      ...buildPanelFilter(requestedPanel),
+      is_archived: { $ne: true }
+    };
     const [
       campaigns,
       epcs,
@@ -699,7 +790,7 @@ const getDashboardAnalytics = async (req, res) => {
       segmentAnalytics,
       ctaVisits
     ] = await Promise.all([
-      MarketingCampaign.find({}).select('-recipients').sort({ created_at: -1 }).lean(),
+      MarketingCampaign.find(campBaseFilter).select('-recipients').sort({ created_at: -1 }).lean(),
       EpcAccount.find({ deleted_at: null })
         .select('_id email whatsapp gstin gst_verification_status is_gstin_active states districts state_name district_name')
         .lean()
@@ -747,18 +838,43 @@ const getDashboardAnalytics = async (req, res) => {
         summary: { total_segments: 0, total_leads_uploaded: 0, total_registered: 0, total_verified: 0, total_buyers: 0, total_revenue_inr: 0 },
         segments: []
       })),
-      UtmVisit.find({
-        cta_label: { $nin: [null, ''] },
-        is_test_click: { $ne: true },
-        is_suspected_bot_prefetch: { $ne: true }
-      })
+      UtmVisit.find(ctaVisitDbQuery)
         .sort({ created_at: -1 })
-        .limit(2000)
+        .limit(hasCtaFilter ? 5000 : 2000)
         .lean()
         .catch(() => [])
     ]);
 
-    const ctaAgg = aggregateCtaVisits(campaigns, ctaVisits);
+    const campaignTypeById = new Map(campaigns.map((c) => [String(c._id), String(c.campaign_type || '').toLowerCase()]));
+    const allowedCampIdSet = new Set(campaigns.map((c) => String(c._id)));
+    let scopedCtaVisits = requestedPanel
+      ? ctaVisits.filter((v) => allowedCampIdSet.has(String(v.campaign_id)))
+      : ctaVisits;
+    if (ctaChannel && ctaChannel !== 'all') {
+      scopedCtaVisits = scopedCtaVisits.filter((v) => {
+        const cType = campaignTypeById.get(String(v.campaign_id)) || String(v.channel || '').toLowerCase();
+        if (ctaChannel === 'email') return cType === 'email' || cType === 'both';
+        if (ctaChannel === 'whatsapp') return cType === 'whatsapp' || cType === 'both';
+        return cType === ctaChannel;
+      });
+    }
+    if (ctaClickType === 'pdf') {
+      scopedCtaVisits = scopedCtaVisits.filter((v) => isPdfDestination(v.target_url || v.landing_url));
+    } else if (ctaClickType === 'cta') {
+      scopedCtaVisits = scopedCtaVisits.filter((v) => !isPdfDestination(v.target_url || v.landing_url));
+    }
+    if (ctaSearch) {
+      const qLower = ctaSearch.toLowerCase();
+      const campLabelById = new Map(campaigns.map((c) => [String(c._id), `${c.campaign_name || ''} ${c.campaign_code || ''}`.toLowerCase()]));
+      scopedCtaVisits = scopedCtaVisits.filter((v) => (
+        String(v.recipient_name || '').toLowerCase().includes(qLower) ||
+        String(v.recipient_email || '').toLowerCase().includes(qLower) ||
+        String(v.recipient_phone || '').toLowerCase().includes(qLower) ||
+        String(v.cta_label || '').toLowerCase().includes(qLower) ||
+        (campLabelById.get(String(v.campaign_id)) || '').includes(qLower)
+      ));
+    }
+    const ctaAgg = aggregateCtaVisits(campaigns, scopedCtaVisits);
 
     const totalCampaigns = campaigns.length;
     const activeCampaigns = campaigns.filter((c) => ['running', 'scheduled'].includes(c.status)).length;
@@ -844,6 +960,8 @@ const getDashboardAnalytics = async (req, res) => {
       }
     }
 
+    const readToCtaUniqueRate = totalRead > 0 ? ((ctaAgg.uniqueClickers / totalRead) * 100).toFixed(1) : '0.0';
+    const readToCtaTotalRate = totalRead > 0 ? ((ctaAgg.totalCtaClicks / totalRead) * 100).toFixed(1) : '0.0';
     const deliveryRate = totalSent > 0 ? (((totalSent - totalFailed) / totalSent) * 100).toFixed(1) : '0.0';
     const clickRate = totalSent > 0 ? ((totalClicks / totalSent) * 100).toFixed(1) : '0.0';
     const leadConversionRate = totalVisits > 0 ? ((totalLeads / totalVisits) * 100).toFixed(1) : '0.0';
@@ -868,14 +986,30 @@ const getDashboardAnalytics = async (req, res) => {
           topCta: null,
           ctaBreakdown: []
         };
+        const readCount = Number(s.opened_or_read || 0);
+        const ratios = computeConversionRatios({
+          sent,
+          delivered: del,
+          read: readCount,
+          uniqueClickers: ctaInfo.uniqueClickers,
+          totalClicks: ctaInfo.totalCtaClicks || Number(s.link_clicks || 0),
+          leads: Number(s.form_submissions || 0),
+          conversions: Number(s.conversions || 0)
+        });
 
         return {
           _id: c._id,
+          panel: c.panel || 'epc_marketing',
           name: c.campaign_name,
           code: c.campaign_code,
           channel: c.campaign_type,
           objective: c.campaign_objective,
           status: c.status,
+          send_mode: c.send_mode || 'one_time',
+          repeat_frequency: c.repeat_frequency || 'daily',
+          send_time: c.send_time || '10:00',
+          next_run_at: c.next_run_at || (c.status === 'scheduled' ? c.start_date : null),
+          is_archived: Boolean(c.is_archived),
           run_count: Number(c.run_count || (sent > 0 ? 1 : 0)),
           last_run_at: c.last_run_at || c.start_date || c.created_at,
           created_at: c.created_at,
@@ -886,6 +1020,7 @@ const getDashboardAnalytics = async (req, res) => {
           cluster_names: c.cluster_names || [],
           sent,
           delivered: del,
+          read: readCount,
           failed: Number(s.failed || 0),
           clicks: Number(s.link_clicks || 0),
           visits: Number(s.website_visits || 0),
@@ -897,6 +1032,8 @@ const getDashboardAnalytics = async (req, res) => {
           buyers_count: Number(s.conversions || 0),
           revenue: rev,
           conversionRate: `${convRate}%`,
+          conversion_ratios: ratios,
+          readToCtaPct: `${ratios.read_to_cta_unique_pct}%`,
           deliveryRate: `${delRate}%`,
           roi: `${roiVal}%`
         };
@@ -1202,6 +1339,8 @@ const getDashboardAnalytics = async (req, res) => {
           totalCost: Math.round(totalCost),
           deliveryRate,
           clickRate,
+          readToCtaUniqueRate,
+          readToCtaTotalRate,
           leadConversionRate,
           qualifiedLeadRate,
           salesConversionRate,
@@ -1248,7 +1387,9 @@ const getDashboardAnalytics = async (req, res) => {
         campaignAttributedLeads
       }
     };
-    marketingAnalyticsCache.set(cacheKey, payload);
+    if (!hasCtaFilter) {
+      marketingAnalyticsCache.set(cacheKey, payload);
+    }
     res.json(payload);
   } catch (error) {
     console.error('❌ [Marketing] getDashboardAnalytics error:', error);
@@ -1299,7 +1440,10 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
         ? normalizeGroupTokenSet([], [filterGroup])
         : new Set();
 
-    const campQuery = {};
+    const campQuery = {
+      ...buildPanelFilter(req.query?.panel || req.query?.scope || ''),
+      is_archived: { $ne: true }
+    };
     if (type && type !== 'ALL' && type !== 'all') campQuery.campaign_type = type;
     if (objective && objective !== 'ALL' && objective !== 'all') {
       campQuery.$or = [{ campaign_objective: objective }, { purpose: objective }];
@@ -1898,20 +2042,34 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
 // ── 2. Campaigns CRUD & Lifecycle ──────────────────────────────────────────
 const getCampaigns = async (req, res) => {
   try {
-    const { type, objective, status, manager, panel } = req.query;
-    const filter = {};
+    const { type, objective, status, manager, panel, archived, view } = req.query;
+    const filter = {
+      ...buildPanelFilter(panel)
+    };
+    if (archived === 'true' || archived === '1' || view === 'archived') {
+      filter.is_archived = true;
+    } else if (archived !== 'all') {
+      filter.is_archived = { $ne: true };
+    }
     if (type) filter.campaign_type = type;
     if (objective) filter.campaign_objective = objective;
-    if (status) filter.status = status;
+    if (view === 'scheduled') {
+      filter.status = 'scheduled';
+    } else if (status) {
+      filter.status = status;
+    }
     if (manager) filter.assigned_manager = manager;
-    if (panel) filter.panel = panel;
 
     const ver = syncVersion.getSnapshot().campaigns || 0;
-    const cacheKey = `${ver}:${JSON.stringify(filter)}`;
+    const cacheKey = `${ver}:${view || ''}:${archived || ''}:${JSON.stringify(filter)}`;
     const cachedList = campaignsListCache.get(cacheKey);
     if (cachedList) {
       return res.json({ success: true, count: cachedList.length, data: cachedList });
     }
+
+    const sortSpec = view === 'scheduled'
+      ? { next_run_at: 1, start_date: 1, created_at: -1 }
+      : { created_at: -1 };
 
     const campaigns = await MarketingCampaign.find(filter)
       .select('-recipients -email_html_content -email_html_override')
@@ -1920,19 +2078,22 @@ const getCampaigns = async (req, res) => {
       .populate('whatsapp_sender_id', 'name wa_business_name wa_number status')
       .populate('email_template_id', 'name subject')
       .populate('whatsapp_template_id', 'name wa_template_name wa_status')
-      .sort({ created_at: -1 })
+      .sort(sortSpec)
       .maxTimeMS(15000)
       .lean();
 
     let ctaGroups = [];
+    let recipientRollups = [];
+    let pendingArchiveMap = new Map();
+
     if (campaigns.length > 0) {
-      const ctaCacheKey = `${ver}:${campaigns.length}`;
-      const cachedCtas = campaignCtasCache.get(ctaCacheKey);
-      if (cachedCtas) {
-        ctaGroups = cachedCtas;
-      } else {
-        const campaignIds = campaigns.map((c) => c._id);
-        ctaGroups = await UtmVisit.aggregate([
+      const campaignIds = campaigns.map((c) => c._id);
+      const extCampaignIds = campaigns.filter((c) => c.recipients_storage === 'external').map((c) => c._id);
+      const embCampaignIds = campaigns.filter((c) => c.recipients_storage !== 'external').map((c) => c._id);
+      const { ArchiveRequest } = require('../../models/india_solarshop_db');
+
+      const [ctaAggRows, extAggRows, embAggRows, pendingReqs] = await Promise.all([
+        UtmVisit.aggregate([
           {
             $match: {
               campaign_id: { $in: campaignIds },
@@ -1944,28 +2105,181 @@ const getCampaigns = async (req, res) => {
           {
             $group: {
               _id: { campaign_id: '$campaign_id', cta_label: '$cta_label' },
-              clicks: { $sum: 1 }
+              clicks: { $sum: 1 },
+              users: { $addToSet: { $ifNull: ['$recipient_id', { $ifNull: ['$recipient_email', '$ip_address'] }] } }
             }
           },
           { $sort: { clicks: -1 } }
         ])
-          .option({ maxTimeMS: 3000 })
-          .catch(() => []);
-        campaignCtasCache.set(ctaCacheKey, ctaGroups);
+          .option({ maxTimeMS: 4000 })
+          .catch(() => []),
+        extCampaignIds.length > 0 && MarketingCampaignRecipient
+          ? MarketingCampaignRecipient.aggregate([
+            { $match: { campaign_id: { $in: extCampaignIds } } },
+            {
+              $group: {
+                _id: '$campaign_id',
+                queued_count: { $sum: { $cond: [{ $eq: ['$status', 'queued'] }, 1, 0] } },
+                read_count: {
+                  $sum: {
+                    $cond: [
+                      { $or: [{ $in: ['$status', ['read', 'opened']] }, { $ne: [{ $ifNull: ['$read_at', null] }, null] }] },
+                      1,
+                      0
+                    ]
+                  }
+                },
+                sent_count: {
+                  $sum: {
+                    $cond: [
+                      { $in: ['$status', ['sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted']] },
+                      1,
+                      0
+                    ]
+                  }
+                },
+                delivered_count: {
+                  $sum: {
+                    $cond: [
+                      { $or: [{ $in: ['$status', ['delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted']] }, { $ne: [{ $ifNull: ['$delivered_at', null] }, null] }] },
+                      1,
+                      0
+                    ]
+                  }
+                },
+                failed_count: { $sum: { $cond: [{ $eq: ['$status', 'failed'] }, 1, 0] } }
+              }
+            }
+          ])
+            .option({ maxTimeMS: 8000 })
+            .catch(() => [])
+          : [],
+        embCampaignIds.length > 0
+          ? MarketingCampaign.aggregate([
+            { $match: { _id: { $in: embCampaignIds } } },
+            {
+              $project: {
+                queued_count: {
+                  $size: {
+                    $filter: { input: { $ifNull: ['$recipients', []] }, as: 'r', cond: { $eq: ['$$r.status', 'queued'] } }
+                  }
+                },
+                read_count: {
+                  $size: {
+                    $filter: {
+                      input: { $ifNull: ['$recipients', []] },
+                      as: 'r',
+                      cond: { $or: [{ $in: ['$$r.status', ['read', 'opened']] }, { $ne: [{ $ifNull: ['$$r.read_at', null] }, null] }] }
+                    }
+                  }
+                },
+                sent_count: {
+                  $size: {
+                    $filter: {
+                      input: { $ifNull: ['$recipients', []] },
+                      as: 'r',
+                      cond: { $in: ['$$r.status', ['sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted']] }
+                    }
+                  }
+                },
+                delivered_count: {
+                  $size: {
+                    $filter: {
+                      input: { $ifNull: ['$recipients', []] },
+                      as: 'r',
+                      cond: { $or: [{ $in: ['$$r.status', ['delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted']] }, { $ne: [{ $ifNull: ['$$r.delivered_at', null] }, null] }] }
+                    }
+                  }
+                },
+                failed_count: {
+                  $size: {
+                    $filter: { input: { $ifNull: ['$recipients', []] }, as: 'r', cond: { $eq: ['$$r.status', 'failed'] } }
+                  }
+                }
+              }
+            }
+          ])
+            .option({ maxTimeMS: 5000 })
+            .catch(() => [])
+          : [],
+        ArchiveRequest
+          ? ArchiveRequest.find({
+              entity_type: 'marketing_campaign',
+              entity_id: { $in: campaignIds },
+              status: 'pending'
+            })
+              .select('_id entity_id requested_by_name reason created_at')
+              .lean()
+              .catch(() => [])
+          : []
+      ]);
+
+      ctaGroups = ctaAggRows || [];
+      recipientRollups = [...(extAggRows || []), ...(embAggRows || [])];
+      for (const reqDoc of pendingReqs || []) {
+        pendingArchiveMap.set(String(reqDoc.entity_id), {
+          _id: reqDoc._id,
+          requested_by_name: reqDoc.requested_by_name,
+          reason: reqDoc.reason,
+          created_at: reqDoc.created_at
+        });
       }
     }
 
     const ctasByCampaign = new Map();
+    const uniqueClickersByCamp = new Map();
+    const totalClicksByCamp = new Map();
     for (const row of ctaGroups) {
       const cid = String(row._id.campaign_id);
       if (!ctasByCampaign.has(cid)) ctasByCampaign.set(cid, []);
       ctasByCampaign.get(cid).push({ cta_label: row._id.cta_label, clicks: row.clicks });
+      if (!uniqueClickersByCamp.has(cid)) uniqueClickersByCamp.set(cid, new Set());
+      for (const u of row.users || []) {
+        if (u != null) uniqueClickersByCamp.get(cid).add(String(u));
+      }
+      totalClicksByCamp.set(cid, (totalClicksByCamp.get(cid) || 0) + Number(row.clicks || 0));
     }
 
-    const enriched = campaigns.map((c) => ({
-      ...c,
-      top_ctas: (ctasByCampaign.get(String(c._id)) || []).slice(0, 5)
-    }));
+    const rollupByCamp = new Map(recipientRollups.map((r) => [String(r._id), r]));
+
+    const enriched = campaigns.map((c) => {
+      const cid = String(c._id);
+      const roll = rollupByCamp.get(cid);
+      const s = c.stats || {};
+      const liveSent = Math.max(Number(s.messages_sent || 0), Number(roll?.sent_count || 0));
+      const liveDelivered = Math.max(Number(s.delivered || 0), Number(roll?.delivered_count || 0));
+      const liveRead = Math.max(Number(s.opened_or_read || 0), Number(roll?.read_count || 0));
+      const liveFailed = Math.max(Number(s.failed || 0), Number(roll?.failed_count || 0));
+      const uniqueClickers = uniqueClickersByCamp.get(cid)?.size || 0;
+      const totalCtaClicks = totalClicksByCamp.get(cid) || Number(s.link_clicks || 0);
+      const ratios = computeConversionRatios({
+        sent: liveSent,
+        delivered: liveDelivered,
+        read: liveRead,
+        uniqueClickers,
+        totalClicks: totalCtaClicks,
+        leads: Number(s.form_submissions || 0),
+        conversions: Number(s.conversions || 0)
+      });
+
+      return {
+        ...c,
+        stats: {
+          ...s,
+          messages_sent: liveSent,
+          delivered: liveDelivered,
+          opened_or_read: liveRead,
+          failed: liveFailed
+        },
+        queued_count: Number(roll?.queued_count || 0),
+        unique_clickers: uniqueClickers,
+        conversion_ratios: ratios,
+        next_run_at: c.next_run_at || (c.status === 'scheduled' ? c.start_date : null),
+        pending_archive_request: pendingArchiveMap.get(cid) || null,
+        can_request_archive: !c.is_archived && ARCHIVABLE_CAMPAIGN_STATUSES.includes(c.status),
+        top_ctas: (ctasByCampaign.get(cid) || []).slice(0, 5)
+      };
+    });
 
     safeBoundedSet(campaignsListCache, 30, cacheKey, enriched);
     res.json({ success: true, count: enriched.length, data: enriched });
@@ -1981,10 +2295,20 @@ const getCampaignById = async (req, res) => {
       .populate('email_sender_id', 'name sender_name sender_email email_provider status')
       .populate('whatsapp_sender_id', 'name wa_business_name wa_number status')
       .populate('email_template_id')
-      .populate('whatsapp_template_id');
+      .populate('whatsapp_template_id')
+      .lean();
 
     if (!campaign) {
       return res.status(404).json({ success: false, message: 'Campaign not found' });
+    }
+    if (campaign.recipients_storage === 'external') {
+      const previewLimit = Math.min(500, Math.max(50, parseInt(req.query.recipients_limit || '200', 10) || 200));
+      const extRecs = await MarketingCampaignRecipient.find({ campaign_id: campaign._id })
+        .sort({ _id: 1 })
+        .limit(previewLimit)
+        .lean()
+        .catch(() => []);
+      campaign.recipients = extRecs;
     }
     res.json({ success: true, data: campaign });
   } catch (error) {
@@ -2165,20 +2489,17 @@ const createCampaign = async (req, res) => {
       data.audience_refresh_on_send = false;
     }
 
-    data.total_recipients = audience.total_eligible;
-    data.recipients = audience.recipients.map((r) => ({
-      epc_id: r.epc_id || null,
-      lead_id: r.lead_id || null,
-      segment_id: r.segment_id || null,
-      segment_contact_id: r.segment_contact_id || null,
-      custom_fields: r.custom_fields || {},
-      source_type: r.source_type || 'epc_account',
-      name: r.name,
-      phone: r.phone,
-      email: r.email,
-      channel: data.campaign_type || 'both',
-      status: 'queued'
-    }));
+    if (audience.recipients.length > MAX_CAMPAIGN_RECIPIENTS) {
+      return res.status(400).json({
+        success: false,
+        message: `Audience size (${audience.recipients.length.toLocaleString('en-IN')}) exceeds the max single-campaign limit of ${MAX_CAMPAIGN_RECIPIENTS.toLocaleString('en-IN')} recipients. Please apply filters or set a recipient limit.`
+      });
+    }
+
+    data.total_recipients = audience.recipients.length;
+    data.recipients_storage = 'external';
+    data.recipients = [];
+    const pendingRecipientList = audience.recipients;
 
     // Auto-sync any custom coupon / voucher code into OfferMaster so EPCs can redeem it at Store Checkout
     if (data.coupon_code && String(data.coupon_code).trim()) {
@@ -2198,7 +2519,42 @@ const createCampaign = async (req, res) => {
       if (data[k] !== undefined) data[k] = sanitizeObjIdArr(data[k]);
     });
 
+    // Ensure scheduled_at / next_run_at use explicit IST math when scheduled or recurring
+    if (data.status === 'scheduled') {
+      let schedDate = data.scheduled_at ? new Date(data.scheduled_at) : (data.start_date ? new Date(data.start_date) : null);
+      if ((!schedDate || Number.isNaN(schedDate.getTime())) && data.scheduled_date) {
+        schedDate = parseIstDateTime(data.scheduled_date, data.send_time || '10:00');
+      }
+      if (!schedDate || Number.isNaN(schedDate.getTime())) {
+        schedDate = computeNextRunAtUtc({
+          repeatFrequency: data.repeat_frequency || 'daily',
+          repeatDay: data.repeat_day || 'Monday',
+          sendTime: data.send_time || '10:00',
+          baseDate: new Date(),
+          allowSameDay: true
+        });
+      }
+      data.scheduled_at = schedDate;
+      data.next_run_at = schedDate;
+      data.start_date = schedDate;
+    } else if (data.send_mode === 'recurring' && !launch_immediately) {
+      const nextRun = computeNextRunAtUtc({
+        repeatFrequency: data.repeat_frequency || 'daily',
+        repeatDay: data.repeat_day || 'Monday',
+        sendTime: data.send_time || '10:00',
+        baseDate: new Date(),
+        allowSameDay: true
+      });
+      data.next_run_at = nextRun;
+    }
+
     const campaign = await MarketingCampaign.create(data);
+
+    // Store up to 45,000+ recipients in externalized collection (chunked insertMany, zero 16MB limit!)
+    const mappedRecDocs = mapCampaignRecipientDocs(campaign._id, pendingRecipientList, data.campaign_type || 'both', compactCustomFields);
+    if (mappedRecDocs.length > 0) {
+      await replaceExternalRecipients(MarketingCampaignRecipient, campaign._id, mappedRecDocs, 1000);
+    }
 
     // Ensure tracking_full_url uses campaign code + UTM parameters without re-saving all recipients
     if (!campaign.tracking_full_url) {
@@ -2215,16 +2571,18 @@ const createCampaign = async (req, res) => {
     if (launch_immediately === true) {
       launchResult = await campaignService.launchCampaign(campaign._id, { req, skipInitialAudienceRefresh: true });
     }
+    flushMarketingCampaignCaches();
 
     const fresh = await MarketingCampaign.findById(campaign._id).select('-recipients').lean();
+    const pMeta = getPanelMeta(fresh.panel);
     sendAdminNotification({
-      title: `EPC Campaign Created: ${fresh.campaign_name}`,
-      message: `${req.user?.name || 'Admin'} created "${fresh.campaign_name}" (${fresh.campaign_code || ''}) for ${fresh.total_recipients || 0} EPC/lead recipients [${fresh.status}].`,
+      title: `${pMeta.label} Created: ${fresh.campaign_name}`,
+      message: `${req.user?.name || 'Admin'} created "${fresh.campaign_name}" (${fresh.campaign_code || ''}) for ${fresh.total_recipients || 0} recipients [${fresh.status}].`,
       category: 'marketing',
       priority: 'normal',
-      action_url: '/marketing-panel/campaigns',
+      action_url: pMeta.campaignsUrl,
       metadata: {
-        panel: 'epc_marketing',
+        panel: pMeta.panelKey,
         event: 'campaign_created',
         campaign_id: String(fresh._id),
         campaign_code: fresh.campaign_code,
@@ -2305,20 +2663,36 @@ const updateCampaign = async (req, res) => {
         selected_recipient_emails: campaign.selected_recipient_emails || []
       });
 
-      campaign.total_recipients = audience.total_eligible;
-      campaign.recipients = audience.recipients.map((r) => ({
-        epc_id: r.epc_id || null,
-        lead_id: r.lead_id || null,
-        segment_id: r.segment_id || null,
-        segment_contact_id: r.segment_contact_id || null,
-        custom_fields: r.custom_fields || {},
-        source_type: r.source_type || 'epc_account',
-        name: r.name,
-        phone: r.phone,
-        email: r.email,
-        channel: campaign.campaign_type || 'both',
-        status: 'queued'
-      }));
+      if (audience.recipients.length > MAX_CAMPAIGN_RECIPIENTS) {
+        return res.status(400).json({
+          success: false,
+          message: `Audience size (${audience.recipients.length.toLocaleString('en-IN')}) exceeds the max single-campaign limit of ${MAX_CAMPAIGN_RECIPIENTS.toLocaleString('en-IN')} recipients.`
+        });
+      }
+      const mappedRecDocs = mapCampaignRecipientDocs(campaign._id, audience.recipients, campaign.campaign_type || 'both', compactCustomFields);
+      await replaceExternalRecipients(MarketingCampaignRecipient, campaign._id, mappedRecDocs, 1000);
+      campaign.total_recipients = mappedRecDocs.length;
+      campaign.recipients_storage = 'external';
+      campaign.recipients = [];
+    }
+
+    if (campaign.status === 'scheduled' && (updateFields.start_date || updateFields.scheduled_at || updateFields.send_time || updateFields.repeat_frequency)) {
+      const parsed = updateFields.scheduled_at
+        ? new Date(updateFields.scheduled_at)
+        : updateFields.start_date
+          ? new Date(updateFields.start_date)
+          : computeNextRunAtUtc({
+              repeatFrequency: campaign.repeat_frequency || 'daily',
+              repeatDay: campaign.repeat_day || 'Monday',
+              sendTime: campaign.send_time || '10:00',
+              baseDate: new Date(),
+              allowSameDay: true
+            });
+      if (parsed && !Number.isNaN(parsed.getTime())) {
+        campaign.scheduled_at = parsed;
+        campaign.next_run_at = parsed;
+        campaign.start_date = parsed;
+      }
     }
 
     await campaign.save();
@@ -2327,6 +2701,7 @@ const updateCampaign = async (req, res) => {
     if (launch_immediately === true) {
       launchResult = await campaignService.launchCampaign(campaign._id, { req });
     }
+    flushMarketingCampaignCaches();
 
     const fresh = await MarketingCampaign.findById(campaign._id).select('-recipients').lean();
     res.json({ success: true, data: fresh, launchResult, message: launch_immediately ? 'Campaign updated and launched' : 'Campaign updated' });
@@ -2351,14 +2726,17 @@ const deleteCampaign = async (req, res) => {
     }
 
     emailQueueService.clearCampaignJobs(campaign._id);
+    await MarketingCampaignRecipient.deleteMany({ campaign_id: campaign._id }).catch(() => {});
     await MarketingCampaign.deleteOne({ _id: campaign._id });
+    flushMarketingCampaignCaches();
+    const pMeta = getPanelMeta(campaign.panel);
     sendAdminNotification({
-      title: `EPC Campaign Deleted: ${campaign.campaign_name}`,
-      message: `${req.user?.name || 'Admin'} deleted EPC campaign "${campaign.campaign_name}" (${campaign.campaign_code || ''}).`,
+      title: `${pMeta.label} Deleted: ${campaign.campaign_name}`,
+      message: `${req.user?.name || 'Admin'} deleted "${campaign.campaign_name}" (${campaign.campaign_code || ''}).`,
       category: 'marketing',
       priority: 'normal',
-      action_url: '/marketing-panel/campaigns',
-      metadata: { panel: 'epc_marketing', event: 'campaign_deleted', campaign_id: String(campaign._id) }
+      action_url: pMeta.campaignsUrl,
+      metadata: { panel: pMeta.panelKey, event: 'campaign_deleted', campaign_id: String(campaign._id) }
     }).catch(() => { });
     res.json({ success: true, message: 'Campaign deleted successfully' });
   } catch (error) {
@@ -2421,13 +2799,15 @@ const pauseCampaign = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Only running or scheduled campaigns can be paused.' });
     }
     emailQueueService.clearCampaignJobs(campaign._id);
+    flushMarketingCampaignCaches();
+    const pMeta = getPanelMeta(campaign.panel);
     sendAdminNotification({
-      title: `EPC Campaign Paused: ${campaign.campaign_name}`,
-      message: `${req.user?.name || 'Admin'} paused EPC campaign "${campaign.campaign_name}" (${campaign.campaign_code || ''}).`,
+      title: `${pMeta.label} Paused: ${campaign.campaign_name}`,
+      message: `${req.user?.name || 'Admin'} paused "${campaign.campaign_name}" (${campaign.campaign_code || ''}).`,
       category: 'marketing',
       priority: 'normal',
-      action_url: '/marketing-panel/campaigns',
-      metadata: { panel: 'epc_marketing', event: 'campaign_paused', campaign_id: String(campaign._id) }
+      action_url: pMeta.campaignsUrl,
+      metadata: { panel: pMeta.panelKey, event: 'campaign_paused', campaign_id: String(campaign._id) }
     }).catch(() => { });
     res.json({ success: true, message: 'Campaign paused', data: campaign });
   } catch (error) {
@@ -2439,20 +2819,22 @@ const cancelCampaign = async (req, res) => {
   try {
     const campaign = await MarketingCampaign.findOneAndUpdate(
       { _id: req.params.id, status: { $in: ['draft', 'scheduled', 'running', 'paused'] } },
-      { $set: { status: 'cancelled', cancelled_at: new Date(), end_date: new Date() } },
+      { $set: { status: 'cancelled', cancelled_at: new Date(), end_date: new Date(), next_run_at: null } },
       { new: true }
     ).select('-recipients');
     if (!campaign) {
       return res.status(400).json({ success: false, message: 'Campaign cannot be cancelled (already completed or cancelled).' });
     }
     emailQueueService.clearCampaignJobs(campaign._id);
+    flushMarketingCampaignCaches();
+    const pMeta = getPanelMeta(campaign.panel);
     sendAdminNotification({
-      title: `EPC Campaign Stopped/Cancelled: ${campaign.campaign_name}`,
-      message: `${req.user?.name || 'Admin'} stopped/cancelled EPC campaign "${campaign.campaign_name}" (${campaign.campaign_code || ''}).`,
+      title: `${pMeta.label} Stopped/Cancelled: ${campaign.campaign_name}`,
+      message: `${req.user?.name || 'Admin'} stopped/cancelled "${campaign.campaign_name}" (${campaign.campaign_code || ''}).`,
       category: 'marketing',
       priority: 'high',
-      action_url: '/marketing-panel/campaigns',
-      metadata: { panel: 'epc_marketing', event: 'campaign_cancelled', campaign_id: String(campaign._id) }
+      action_url: pMeta.campaignsUrl,
+      metadata: { panel: pMeta.panelKey, event: 'campaign_cancelled', campaign_id: String(campaign._id) }
     }).catch(() => { });
     res.json({ success: true, message: 'Campaign stopped/cancelled', data: campaign });
   } catch (error) {
@@ -2462,7 +2844,7 @@ const cancelCampaign = async (req, res) => {
 
 const draftCampaign = async (req, res) => {
   try {
-    const existing = await MarketingCampaign.findById(req.params.id).select('_id campaign_name campaign_code status').lean();
+    const existing = await MarketingCampaign.findById(req.params.id).select('_id campaign_name campaign_code status panel').lean();
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Campaign not found' });
     }
@@ -2472,13 +2854,15 @@ const draftCampaign = async (req, res) => {
       { $set: { status: 'draft', paused_at: null, cancelled_at: null } },
       { new: true }
     ).select('-recipients');
+    flushMarketingCampaignCaches();
+    const pMeta = getPanelMeta(campaign.panel);
     sendAdminNotification({
-      title: `EPC Campaign Moved to Draft: ${campaign.campaign_name}`,
-      message: `${req.user?.name || 'Admin'} moved EPC campaign "${campaign.campaign_name}" (${campaign.campaign_code || ''}) to Draft.`,
+      title: `${pMeta.label} Moved to Draft: ${campaign.campaign_name}`,
+      message: `${req.user?.name || 'Admin'} moved "${campaign.campaign_name}" (${campaign.campaign_code || ''}) to Draft.`,
       category: 'marketing',
       priority: 'normal',
-      action_url: '/marketing-panel/campaigns',
-      metadata: { panel: 'epc_marketing', event: 'campaign_drafted', campaign_id: String(campaign._id) }
+      action_url: pMeta.campaignsUrl,
+      metadata: { panel: pMeta.panelKey, event: 'campaign_drafted', campaign_id: String(campaign._id) }
     }).catch(() => { });
     res.json({ success: true, message: 'Campaign saved as Draft', data: campaign });
   } catch (error) {
@@ -2486,33 +2870,137 @@ const draftCampaign = async (req, res) => {
   }
 };
 
+/**
+ * Submit a campaign archive request requiring Admin approval in Admin Login.
+ * POST /api/marketing/campaigns/:id/request-archive
+ */
+const requestArchiveCampaign = async (req, res) => {
+  try {
+    const campaignId = req.params.id;
+    const { reason } = req.body || {};
+    const campaign = await MarketingCampaign.findById(campaignId).select('_id campaign_name campaign_code panel status is_archived').lean();
+    if (!campaign) {
+      return res.status(404).json({ success: false, message: 'Campaign not found' });
+    }
+    if (campaign.is_archived) {
+      return res.status(400).json({ success: false, message: 'Campaign is already archived.' });
+    }
+    if (!ARCHIVABLE_CAMPAIGN_STATUSES.includes(String(campaign.status || '').toLowerCase())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Running or scheduled campaigns cannot be archived. Pause or stop the campaign first.'
+      });
+    }
+
+    const { createArchiveRequestForEntity } = require('../../controller/archive.management.handler');
+    const pMeta = getPanelMeta(campaign.panel);
+    const result = await createArchiveRequestForEntity({
+      entityType: 'marketing_campaign',
+      id: campaign._id,
+      requestedById: req.user?.id || null,
+      requestedByRole: pMeta.panelKey === 'lead_marketing' ? 'lead_marketing' : 'epc_marketing',
+      requestedByName: req.user?.name || req.user?.email || pMeta.shortLabel,
+      reason: reason ? String(reason).trim() : `Archive requested for ${campaign.campaign_code || campaign.campaign_name}`
+    });
+
+    flushMarketingCampaignCaches();
+    if (!result.alreadyPending) {
+      sendAdminNotification({
+        title: `Archive Approval Needed: ${campaign.campaign_name}`,
+        message: `${req.user?.name || pMeta.shortLabel} requested to archive "${campaign.campaign_name}" (${campaign.campaign_code || ''}) [${pMeta.shortLabel}]. Approve or reject in Admin Login → Archived Users → Archive Requests.`,
+        category: 'marketing',
+        priority: 'high',
+        action_url: '/admin-panel/manage-users/archived',
+        metadata: {
+          panel: pMeta.panelKey,
+          event: 'campaign_archive_requested',
+          campaign_id: String(campaign._id),
+          request_id: String(result.request?._id || '')
+        }
+      }).catch(() => {});
+    }
+
+    return res.status(200).json({
+      success: true,
+      already_pending: result.alreadyPending,
+      data: result.request,
+      message: result.alreadyPending
+        ? 'An archive request for this campaign is already pending Admin approval.'
+        : 'Archive request submitted for Admin approval in Admin Login.'
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.message || 'Failed to submit campaign archive request'
+    });
+  }
+};
+
 const rerunCampaign = async (req, res) => {
   try {
-    const campaign = await MarketingCampaign.findById(req.params.id);
+    const campaign = await MarketingCampaign.findById(req.params.id).select('_id campaign_name recipients_storage');
     if (!campaign) {
       return res.status(404).json({ success: false, message: 'Campaign not found' });
     }
     emailQueueService.clearCampaignJobs(campaign._id);
-    const updatedRecipients = (campaign.recipients || []).map((r) => ({
-      ...r.toObject(),
-      status: 'queued',
-      sent_at: null,
-      delivered_at: null,
-      error_code: null,
-      error_message: null
-    }));
-    await MarketingCampaign.findByIdAndUpdate(campaign._id, {
-      $set: {
-        status: 'draft',
-        paused_at: null,
-        cancelled_at: null,
-        end_date: null,
-        last_error: null,
-        recipients: updatedRecipients,
-        'stats.messages_sent': 0,
-        'stats.failed': 0
-      }
-    });
+
+    if (campaign.recipients_storage === 'external') {
+      await MarketingCampaignRecipient.updateMany(
+        { campaign_id: campaign._id },
+        {
+          $set: {
+            status: 'queued',
+            sent_at: null,
+            delivered_at: null,
+            read_at: null,
+            wa_message_id: null,
+            email_message_id: null,
+            error_code: null,
+            error_message: null
+          }
+        }
+      );
+      await MarketingCampaign.findByIdAndUpdate(campaign._id, {
+        $set: {
+          status: 'draft',
+          paused_at: null,
+          cancelled_at: null,
+          end_date: null,
+          next_run_at: null,
+          last_error: null,
+          'stats.messages_sent': 0,
+          'stats.delivered': 0,
+          'stats.opened_or_read': 0,
+          'stats.failed': 0
+        }
+      });
+    } else {
+      const embCamp = await MarketingCampaign.findById(campaign._id);
+      const updatedRecipients = (embCamp?.recipients || []).map((r) => ({
+        ...r.toObject(),
+        status: 'queued',
+        sent_at: null,
+        delivered_at: null,
+        error_code: null,
+        error_message: null
+      }));
+      await MarketingCampaign.findByIdAndUpdate(campaign._id, {
+        $set: {
+          status: 'draft',
+          paused_at: null,
+          cancelled_at: null,
+          end_date: null,
+          next_run_at: null,
+          last_error: null,
+          recipients: updatedRecipients,
+          'stats.messages_sent': 0,
+          'stats.delivered': 0,
+          'stats.opened_or_read': 0,
+          'stats.failed': 0
+        }
+      });
+    }
+    flushMarketingCampaignCaches();
     const result = await campaignService.launchCampaign(campaign._id, { req, isRerun: true });
     res.json({ ...result, message: `Campaign "${campaign.campaign_name}" rerun started.` });
   } catch (error) {
@@ -2645,7 +3133,7 @@ const getCampaignLogs = async (req, res) => {
   try {
     const [campaign, logs, allVisits] = await Promise.all([
       MarketingCampaign.findById(req.params.id)
-        .select('campaign_name campaign_code campaign_type campaign_objective coupon_code status stats delivery_summary last_error total_recipients recipients run_count last_run_at run_history owner_name owner_email sender_email state_names cluster_names start_date end_date created_at')
+        .select('campaign_name campaign_code panel campaign_type campaign_objective coupon_code status send_mode repeat_frequency send_time scheduled_at next_run_at is_archived recipients_storage stats delivery_summary last_error total_recipients recipients run_count last_run_at run_history owner_name owner_email sender_email state_names cluster_names start_date end_date created_at')
         .lean(),
       MarketingDeliveryLog.find({ campaign_id: req.params.id })
         .sort({ dispatched_at: -1 })
@@ -2670,8 +3158,15 @@ const getCampaignLogs = async (req, res) => {
     const ctaAgg = aggregateCtaVisits([campaign], ctaVisits);
     const campBreakdown = ctaAgg.campaignBreakdownMap.get(String(campaign._id))?.ctaBreakdown || [];
 
-    // Collect recipient identifiers for parallel real-DB order, cart, and quote lookups
-    const recipients = Array.isArray(campaign.recipients) ? campaign.recipients : [];
+    // Load bounded recipient window (500) for externalized 45k campaigns so logs never blow RAM
+    const isExtCamp = campaign.recipients_storage === 'external';
+    const recipients = isExtCamp
+      ? await MarketingCampaignRecipient.find({ campaign_id: campaign._id })
+        .sort({ click_count: -1, last_clicked_at: -1, sent_at: -1, _id: 1 })
+        .limit(500)
+        .lean()
+        .catch(() => [])
+      : (Array.isArray(campaign.recipients) ? campaign.recipients : []);
     const objective = String(campaign.campaign_objective || '').toLowerCase();
     const epcIds = Array.from(new Set(recipients.map((r) => r.epc_id).filter((id) => id && mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)))));
     const phones10 = Array.from(new Set(recipients.map((r) => String(r.phone || '').replace(/\D/g, '').slice(-10)).filter((p) => p.length === 10)));
@@ -2872,8 +3367,10 @@ const getCampaignLogs = async (req, res) => {
       const hasFormSubmit = r.status === 'submitted_form' || visitsList.some((v) => v.lead_id || v.form_submitted);
 
       const actionsTaken = [];
-      if (['sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'].includes(r.status)) {
+      if (r.delivered_at || ['delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'].includes(r.status)) {
         actionsTaken.push('Message Delivered');
+      } else if (r.status === 'sent') {
+        actionsTaken.push('Message Sent');
       }
       if (r.read_at || ['read', 'opened'].includes(r.status)) actionsTaken.push('Opened / Read');
       if (ctaClickCount > 0) actionsTaken.push(`Clicked CTA (${ctaClickCount}×)`);
@@ -3010,16 +3507,49 @@ const getCampaignLogs = async (req, res) => {
       (a, b) => new Date(b.last_clicked_at || 0) - new Date(a.last_clicked_at || 0)
     );
 
+    const extStatsAgg = isExtCamp
+      ? await recomputeCampaignStatsViaAgg(MarketingCampaign, campaign._id, MarketingCampaignRecipient, true).catch(() => null)
+      : null;
+
+    const sentCount = isExtCamp
+      ? Math.max(Number(extStatsAgg?.messages_sent || 0), Number(campaign.stats?.messages_sent || 0))
+      : userJourneys.filter((u) => !['queued', 'failed', 'unsubscribed', 'skipped_unsubscribed'].includes(u.delivery_status)).length;
+    const deliveredCount = isExtCamp
+      ? Math.max(Number(extStatsAgg?.delivered || 0), Number(campaign.stats?.delivered || 0))
+      : userJourneys.filter((u) => ['Delivered', 'Opened / Read', 'Clicked CTA', 'Visited Site', 'Cart / Quote', 'Purchased'].includes(u.journey_stage)).length;
+    const readCount = isExtCamp
+      ? Math.max(Number(extStatsAgg?.opened_or_read || 0), Number(campaign.stats?.opened_or_read || 0))
+      : userJourneys.filter((u) => Boolean(u.read_at) || ['read', 'opened'].includes(u.delivery_status)).length;
+    const clickedUsersCount = userJourneys.filter((u) => u.cta_click_count > 0).length;
+    const totalCtaClicksCount = ctaVisits.length || campaign.stats?.link_clicks || 0;
+    const buyersCount = userJourneys.filter((u) => u.purchased).length;
+    const leadsCount = userJourneys.filter((u) => u.actions_taken?.includes('Submitted Form')).length;
+
+    const conversionRatios = computeConversionRatios({
+      sent: sentCount,
+      delivered: deliveredCount,
+      read: readCount,
+      uniqueClickers: clickedUsersCount,
+      totalClicks: totalCtaClicksCount,
+      leads: leadsCount,
+      conversions: buyersCount
+    });
+
     const journeySummary = {
-      total_recipients: userJourneys.length,
-      delivered: userJourneys.filter((u) => ['Delivered', 'Opened / Read', 'Clicked CTA', 'Visited Site', 'Cart / Quote', 'Purchased'].includes(u.journey_stage)).length,
-      clicked_users: userJourneys.filter((u) => u.cta_click_count > 0).length,
-      total_cta_clicks: ctaVisits.length || campaign.stats?.link_clicks || 0,
+      total_recipients: isExtCamp ? Math.max(Number(campaign.total_recipients || 0), userJourneys.length) : userJourneys.length,
+      sent: sentCount,
+      delivered: deliveredCount,
+      read: readCount,
+      queued: isExtCamp ? Number(extStatsAgg?.queued || 0) : userJourneys.filter((u) => u.delivery_status === 'queued').length,
+      preview_capped: isExtCamp && Number(campaign.total_recipients || 0) > recipients.length,
+      clicked_users: clickedUsersCount,
+      total_cta_clicks: totalCtaClicksCount,
+      conversion_ratios: conversionRatios,
       visited_users: userJourneys.filter((u) => u.visit_count > 0 || ['Visited Site', 'Cart / Quote', 'Purchased'].includes(u.journey_stage)).length,
-      buyers_count: userJourneys.filter((u) => u.purchased).length,
+      buyers_count: buyersCount,
       non_buyers_count: userJourneys.filter((u) => !u.purchased).length,
       total_revenue_inr: userJourneys.reduce((acc, u) => acc + u.total_revenue_inr, 0),
-      epc_signups_count: objective === 'epc_onboarding' ? userJourneys.filter((u) => u.purchased).length : 0,
+      epc_signups_count: objective === 'epc_onboarding' ? buyersCount : 0,
       verified_epcs_count: objective === 'epc_onboarding'
         ? matchedEpcAccounts.filter((acc) =>
             acc.status === 'approved' &&
@@ -3030,8 +3560,8 @@ const getCampaignLogs = async (req, res) => {
         : 0,
       coupon_redemptions_count: objective === 'seasonal_coupon' && campaign.coupon_code
         ? matchedOrders.filter((o) => String(o.applied_coupon_code || '').toUpperCase() === String(campaign.coupon_code).toUpperCase()).length
-        : userJourneys.filter((u) => u.purchased).length,
-      leads_submitted_count: userJourneys.filter((u) => u.actions_taken?.includes('Submitted Form')).length
+        : buyersCount,
+      leads_submitted_count: leadsCount
     };
 
     res.json({
@@ -3039,12 +3569,14 @@ const getCampaignLogs = async (req, res) => {
       data: {
         campaign: {
           _id: campaign._id,
+          panel: campaign.panel || 'epc_marketing',
           campaign_name: campaign.campaign_name,
           campaign_code: campaign.campaign_code,
           campaign_type: campaign.campaign_type,
           campaign_objective: campaign.campaign_objective,
           status: campaign.status,
           stats: campaign.stats,
+          conversion_ratios: conversionRatios,
           delivery_summary: campaign.delivery_summary,
           last_error: campaign.last_error,
           total_recipients: campaign.total_recipients,
@@ -4237,7 +4769,7 @@ const getAutomationStepEpcs = async (req, res) => {
     const isLeadPanel = panelParam === 'lead_marketing';
     const stageNum = Number(stepOrder || 1);
     const camp = await MarketingCampaign.findById(campaignId)
-      .select('campaign_name campaign_code panel recipients')
+      .select('campaign_name campaign_code panel recipients_storage recipients')
       .lean();
     if (!camp) {
       return res.status(404).json({ success: false, message: 'Campaign not found.' });
@@ -4248,14 +4780,20 @@ const getAutomationStepEpcs = async (req, res) => {
     if (panelParam === 'epc_marketing' && camp.panel === 'lead_marketing') {
       return res.status(404).json({ success: false, message: 'EPC Marketing campaign not found.' });
     }
-    const recs = Array.isArray(camp.recipients) ? camp.recipients : [];
-    const matched = recs.filter((r) => {
-      if (stageNum <= 1) return true;
-      const curr = Number(r.current_step || 1);
-      if (curr >= stageNum) return true;
-      const evs = Array.isArray(r.completed_events) ? r.completed_events : [];
-      return evs.some((ev) => Number(ev?.step_order) === stageNum);
-    });
+    const matched = camp.recipients_storage === 'external'
+      ? await MarketingCampaignRecipient.find({
+        campaign_id: camp._id,
+        ...(stageNum > 1 ? { current_step: { $gte: stageNum } } : {})
+      })
+        .limit(500)
+        .lean()
+      : (Array.isArray(camp.recipients) ? camp.recipients : []).filter((r) => {
+        if (stageNum <= 1) return true;
+        const curr = Number(r.current_step || 1);
+        if (curr >= stageNum) return true;
+        const evs = Array.isArray(r.completed_events) ? r.completed_events : [];
+        return evs.some((ev) => Number(ev?.step_order) === stageNum);
+      });
     const list = matched.map((r) => ({
       _id: r._id,
       epc_id: r.epc_id || r.account_id || null,
@@ -4318,21 +4856,57 @@ const getAutomationPipelines = async (req, res) => {
     }
 
     const campaigns = await MarketingCampaign.find(filter)
-      .select('campaign_name campaign_code campaign_type status goal_event suppress_if_goal_completed stop_on_purchase automation_steps.step_order automation_steps.step_name automation_steps.channel automation_steps.required_previous_step_event automation_steps.delay_value automation_steps.delay_minutes automation_steps.delay_unit automation_steps.trigger_time_mode automation_steps.trigger_time_hhmm followup_rules stats created_at launched_at recipients._id recipients.status recipients.sent_at recipients.delivered_at recipients.opened_at recipients.open_count recipients.clicked_at recipients.click_count recipients.converted_at recipients.goal_completed_at recipients.suppressed_reason recipients.current_step recipients.next_step_due_at recipients.completed_events')
+      .select('campaign_name campaign_code campaign_type status recipients_storage total_recipients goal_event suppress_if_goal_completed stop_on_purchase automation_steps.step_order automation_steps.step_name automation_steps.channel automation_steps.required_previous_step_event automation_steps.delay_value automation_steps.delay_minutes automation_steps.delay_unit automation_steps.trigger_time_mode automation_steps.trigger_time_hhmm followup_rules stats created_at launched_at recipients._id recipients.status recipients.sent_at recipients.delivered_at recipients.opened_at recipients.open_count recipients.clicked_at recipients.click_count recipients.converted_at recipients.goal_completed_at recipients.suppressed_reason recipients.current_step recipients.next_step_due_at recipients.completed_events')
       .sort({ created_at: -1 })
       .maxTimeMS(15000)
       .lean();
 
+    const extPipeIds = campaigns.filter((c) => c.recipients_storage === 'external').map((c) => c._id);
+    const extPipeStatsMap = new Map();
+    if (extPipeIds.length > 0 && MarketingCampaignRecipient) {
+      const pipeRows = await MarketingCampaignRecipient.aggregate([
+        { $match: { campaign_id: { $in: extPipeIds } } },
+        {
+          $group: {
+            _id: '$campaign_id',
+            total: { $sum: 1 },
+            sent: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$sent_at', null] }, null] }, { $and: [{ $ne: ['$status', 'queued'] }, { $ne: ['$status', 'pending'] }] }] }, 1, 0] } },
+            delivered: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$delivered_at', null] }, null] }, { $ne: [{ $ifNull: ['$opened_at', null] }, null] }, { $ne: [{ $ifNull: ['$clicked_at', null] }, null] }, { $ne: [{ $ifNull: ['$converted_at', null] }, null] }, { $eq: ['$status', 'delivered'] }] }, 1, 0] } },
+            opened: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$opened_at', null] }, null] }, { $gt: [{ $ifNull: ['$open_count', 0] }, 0] }] }, 1, 0] } },
+            clicked: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$clicked_at', null] }, null] }, { $gt: [{ $ifNull: ['$click_count', 0] }, 0] }] }, 1, 0] } },
+            converted: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$converted_at', null] }, null] }, { $ne: [{ $ifNull: ['$goal_completed_at', null] }, null] }] }, 1, 0] } },
+            goal_completed: { $sum: { $cond: [{ $ne: [{ $ifNull: ['$goal_completed_at', null] }, null] }, 1, 0] } },
+            suppressed: { $sum: { $cond: [{ $ne: [{ $ifNull: ['$suppressed_reason', null] }, null] }, 1, 0] } }
+          }
+        }
+      ]).catch(() => []);
+      for (const r of pipeRows) extPipeStatsMap.set(String(r._id), r);
+    }
+
     const enriched = campaigns.map((camp) => {
-      const recs = Array.isArray(camp.recipients) ? camp.recipients : [];
-      const totalAudience = recs.length || Number(camp.stats?.total_recipients || 0);
-      const sentCount = recs.filter((r) => r.sent_at || (r.status && r.status !== 'pending')).length || Number(camp.stats?.sent || 0);
-      const deliveredCount = recs.filter((r) => r.delivered_at || r.opened_at || r.clicked_at || r.converted_at || r.status === 'delivered').length || Number(camp.stats?.delivered || 0);
-      const openedCount = recs.filter((r) => r.opened_at || Number(r.open_count || 0) > 0).length || Number(camp.stats?.opened || 0);
-      const clickedCount = recs.filter((r) => r.clicked_at || Number(r.click_count || 0) > 0).length || Number(camp.stats?.clicked || 0);
-      const convertedCount = recs.filter((r) => r.converted_at || r.goal_completed_at).length || Number(camp.stats?.converted || 0);
-      const goalCompletedCount = recs.filter((r) => r.goal_completed_at).length;
-      const suppressedCount = recs.filter((r) => r.suppressed_reason).length;
+      const isExt = camp.recipients_storage === 'external';
+      const extSt = isExt ? extPipeStatsMap.get(String(camp._id)) : null;
+      const recs = isExt ? [] : (Array.isArray(camp.recipients) ? camp.recipients : []);
+      const totalAudience = isExt
+        ? (extSt?.total || Number(camp.total_recipients || camp.stats?.total_recipients || 0))
+        : (recs.length || Number(camp.stats?.total_recipients || 0));
+      const sentCount = isExt
+        ? (extSt?.sent || Number(camp.stats?.messages_sent || camp.stats?.sent || 0))
+        : (recs.filter((r) => r.sent_at || (r.status && r.status !== 'pending')).length || Number(camp.stats?.sent || 0));
+      const deliveredCount = isExt
+        ? (extSt?.delivered || Number(camp.stats?.delivered || 0))
+        : (recs.filter((r) => r.delivered_at || r.opened_at || r.clicked_at || r.converted_at || r.status === 'delivered').length || Number(camp.stats?.delivered || 0));
+      const openedCount = isExt
+        ? (extSt?.opened || Number(camp.stats?.opened_or_read || camp.stats?.opened || 0))
+        : (recs.filter((r) => r.opened_at || Number(r.open_count || 0) > 0).length || Number(camp.stats?.opened || 0));
+      const clickedCount = isExt
+        ? (extSt?.clicked || Number(camp.stats?.link_clicks || camp.stats?.clicked || 0))
+        : (recs.filter((r) => r.clicked_at || Number(r.click_count || 0) > 0).length || Number(camp.stats?.clicked || 0));
+      const convertedCount = isExt
+        ? (extSt?.converted || Number(camp.stats?.conversions || camp.stats?.converted || 0))
+        : (recs.filter((r) => r.converted_at || r.goal_completed_at).length || Number(camp.stats?.converted || 0));
+      const goalCompletedCount = isExt ? (extSt?.goal_completed || 0) : recs.filter((r) => r.goal_completed_at).length;
+      const suppressedCount = isExt ? (extSt?.suppressed || 0) : recs.filter((r) => r.suppressed_reason).length;
 
       const sortedSteps = Array.isArray(camp.automation_steps)
         ? [...camp.automation_steps].sort((a, b) => Number(a.step_order) - Number(b.step_order))
@@ -4448,8 +5022,12 @@ const getAutomationPipelines = async (req, res) => {
 
 const getReports = async (req, res) => {
   try {
-    const { report_type = 'performance', period = 'all_time' } = req.query;
-    const query = {};
+    const { report_type = 'performance', period = 'all_time', panel } = req.query;
+    const requestedPanel = normalizePanelKey(panel || '');
+    const query = {
+      ...buildPanelFilter(requestedPanel),
+      is_archived: { $ne: true }
+    };
     const now = Date.now();
     if (period === 'today') {
       const start = new Date();
@@ -4500,7 +5078,11 @@ const getReports = async (req, res) => {
         .lean()
         .catch(() => [])
       : [];
-    const ctaAgg = aggregateCtaVisits(campaigns, ctaVisits);
+    const allowedCampIdSet = new Set(campaigns.map((c) => String(c._id)));
+    const scopedCtaVisits = requestedPanel
+      ? ctaVisits.filter((v) => allowedCampIdSet.has(String(v.campaign_id)))
+      : ctaVisits;
+    const ctaAgg = aggregateCtaVisits(campaigns, scopedCtaVisits);
 
     const reportRows = campaigns.map((c) => {
       const s = c.stats || {};
@@ -4511,6 +5093,16 @@ const getReports = async (req, res) => {
       const convRate = s.website_visits > 0 ? ((s.conversions / s.website_visits) * 100).toFixed(1) : '0.0';
       const roi = c.budget > 0 ? (((s.revenue_generated - c.budget) / c.budget) * 100).toFixed(1) : '0.0';
       const ctaInfo = ctaAgg.campaignBreakdownMap.get(String(c._id));
+      const readCount = Number(s.opened_or_read || 0);
+      const ratios = computeConversionRatios({
+        sent,
+        delivered,
+        read: readCount,
+        uniqueClickers: ctaInfo?.uniqueClickers || 0,
+        totalClicks: ctaInfo?.totalCtaClicks || Number(s.link_clicks || 0),
+        leads: s.form_submissions || 0,
+        conversions: s.conversions || 0
+      });
       const ctaSummaryStr = ctaInfo?.ctaBreakdown?.length
         ? ctaInfo.ctaBreakdown.slice(0, 4).map((b) => `${b.cta_label} (${b.clicks})`).join(', ')
         : '';
@@ -4518,6 +5110,7 @@ const getReports = async (req, res) => {
       return {
         campaign_name: c.campaign_name,
         campaign_code: c.campaign_code,
+        panel: c.panel || 'epc_marketing',
         channel: c.campaign_type,
         objective: c.campaign_objective,
         status: c.status,
@@ -4527,7 +5120,10 @@ const getReports = async (req, res) => {
         delivered,
         failed: s.failed || 0,
         delivery_rate: `${delRate}%`,
-        opened_or_read: s.opened_or_read || 0,
+        opened_or_read: readCount,
+        read_to_cta_pct: `${ratios.read_to_cta_unique_pct}%`,
+        read_to_cta_total_pct: `${ratios.read_to_cta_total_pct}%`,
+        conversion_ratios: ratios,
         clicks: s.link_clicks || 0,
         unique_clickers: ctaInfo?.uniqueClickers || 0,
         top_cta: ctaInfo?.topCta || '',
@@ -5660,10 +6256,267 @@ const uploadMarketingMedia = async (req, res) => {
   }
 };
 
+/**
+ * Discover dynamic group title, uploaded CSV/Excel fields, fill rates, and sample rows
+ * for optional personalization in Email & WhatsApp templates and Campaign Wizard.
+ * GET /api/marketing/dynamic-variables?panel=...&group_ids=...&group_names=...&segment_ids=...
+ */
+const getDynamicVariables = async (req, res) => {
+  try {
+    const parseList = (v) =>
+      Array.isArray(v)
+        ? v.map((s) => String(s || '').trim()).filter(Boolean)
+        : String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+    const panel = normalizePanelKey(req.query?.panel || '');
+    const groupIdsRaw = parseList(req.query?.group_ids);
+    const groupNamesRaw = parseList(req.query?.group_names);
+    const segmentIdsRaw = parseList(req.query?.segment_ids);
+    const includeSamples = req.query?.include_samples !== 'false';
+
+    const validGroupIds = groupIdsRaw.filter((id) => mongoose.Types.ObjectId.isValid(id)).map((id) => new mongoose.Types.ObjectId(id));
+    const validSegmentIds = segmentIdsRaw.filter((id) => mongoose.Types.ObjectId.isValid(id)).map((id) => new mongoose.Types.ObjectId(id));
+
+    const { MarketingGroup, MarketingSegmentContact } = require('../models');
+
+    // Load available groups & segments for selector dropdowns
+    const groupScopeFilter = panel === 'lead_marketing'
+      ? { deleted_at: null, scope: { $in: ['all', 'lead'] } }
+      : { deleted_at: null, scope: { $in: ['all', 'epc'] } };
+
+    const [availableGroups, availableSegments] = await Promise.all([
+      MarketingGroup
+        ? MarketingGroup.find(groupScopeFilter).select('_id name display_title group_type scope field_definitions last_uploaded_at').sort({ name: 1 }).lean().catch(() => [])
+        : [],
+      MarketingSegment.find({ deleted_at: null, status: { $ne: 'archived' } })
+        .select('_id name purpose contact_count field_definitions last_uploaded_at')
+        .sort({ name: 1 })
+        .lean()
+        .catch(() => [])
+    ]);
+
+    // Filter selected groups & segments
+    const selectedGroups = availableGroups.filter((g) =>
+      validGroupIds.some((id) => String(id) === String(g._id)) ||
+      groupNamesRaw.some((n) => n.toLowerCase() === String(g.name || '').trim().toLowerCase())
+    );
+    const selectedSegments = availableSegments.filter((s) =>
+      validSegmentIds.some((id) => String(id) === String(s._id))
+    );
+
+    const standardFields = [
+      { key: 'name', label: 'Recipient / Company Name', role: 'name', category: 'standard' },
+      { key: 'company_name', label: 'Company Name', role: 'custom', category: 'standard' },
+      { key: 'contact_person', label: 'Contact Person', role: 'name', category: 'standard' },
+      { key: 'phone', label: 'Phone / WhatsApp Number', role: 'phone', category: 'standard' },
+      { key: 'email', label: 'Email Address', role: 'email', category: 'standard' },
+      { key: 'state_name', label: 'State', role: 'state', category: 'standard' },
+      { key: 'district_name', label: 'District', role: 'district', category: 'standard' },
+      { key: 'cluster_name', label: 'Cluster', role: 'cluster', category: 'standard' },
+      { key: 'gst_number', label: 'GST Number', role: 'custom', category: 'standard' },
+      { key: 'pincode', label: 'Pincode', role: 'custom', category: 'standard' },
+      { key: 'kit_capacity_kw', label: 'Kit Capacity (kW)', role: 'custom', category: 'standard' }
+    ];
+    const standardKeySet = new Set(standardFields.map((f) => f.key));
+
+    const uploadedMap = new Map();
+    const registerField = (key, label, role = 'custom', sampleValue = '', fillRate = 0) => {
+      const slug = slugifyFieldKey(key);
+      if (!slug || ['group_name', 'group_title', 'segment_name', 'subgroup_name'].includes(slug)) return;
+      const prev = uploadedMap.get(slug);
+      uploadedMap.set(slug, {
+        key: slug,
+        label: String(label || prev?.label || humanizeFieldKey(slug)).trim(),
+        role: role || prev?.role || 'custom',
+        sample_value: prev?.sample_value || String(sampleValue || '').trim().slice(0, 120),
+        fill_rate: Math.max(Number(prev?.fill_rate || 0), Number(fillRate || 0)),
+        category: standardKeySet.has(slug) ? 'standard' : 'uploaded'
+      });
+    };
+
+    for (const g of selectedGroups) {
+      for (const fd of Array.isArray(g.field_definitions) ? g.field_definitions : []) {
+        registerField(fd.key, fd.label, fd.role, fd.sample_value, fd.fill_rate);
+      }
+    }
+    for (const seg of selectedSegments) {
+      for (const fd of Array.isArray(seg.field_definitions) ? seg.field_definitions : []) {
+        registerField(fd.key, fd.label, fd.role, fd.sample_value, fd.fill_rate);
+      }
+    }
+
+    const sampleRecords = [];
+    const scannedRows = [];
+
+    // Live scan up to 50 real LeadMaster docs for selected groups (covers already-uploaded groups too!)
+    if ((selectedGroups.length > 0 || groupNamesRaw.length > 0 || validGroupIds.length > 0) && LeadMaster) {
+      const gNames = [...new Set([...selectedGroups.map((g) => g.name), ...groupNamesRaw].filter(Boolean))];
+      const gIds = [...new Set([...selectedGroups.map((g) => g._id), ...validGroupIds])];
+      const orConds = [];
+      if (gIds.length > 0) orConds.push({ group_ids: { $in: gIds } });
+      if (gNames.length > 0) orConds.push({ group_names: { $in: gNames } });
+      if (orConds.length > 0) {
+        const docs = await LeadMaster.find({ deleted_at: null, is_archived: { $ne: true }, $or: orConds })
+          .select('company_name contact_person mobile_number email state_name district_name cluster_name gst_number pincode kit_capacity_kw group_names subgroup_names custom_fields remarks')
+          .limit(50)
+          .lean()
+          .catch(() => []);
+        for (const doc of docs) {
+          const cf = normalizeCustomFields(doc.custom_fields || {});
+          const rowVals = {
+            ...cf,
+            group_name: (doc.group_names && doc.group_names[0]) || gNames[0] || '',
+            group_title: (doc.group_names && doc.group_names[0]) || gNames[0] || '',
+            subgroup_name: (doc.subgroup_names || []).join(', '),
+            name: doc.company_name || doc.contact_person || 'Solar Partner',
+            company_name: doc.company_name || '',
+            contact_person: doc.contact_person || '',
+            phone: doc.mobile_number || '',
+            email: doc.email || '',
+            state: doc.state_name || '',
+            state_name: doc.state_name || '',
+            district: doc.district_name || '',
+            district_name: doc.district_name || '',
+            cluster_name: doc.cluster_name || '',
+            gst_number: doc.gst_number || '',
+            pincode: doc.pincode || '',
+            kit_capacity_kw: doc.kit_capacity_kw ?? ''
+          };
+          scannedRows.push(rowVals);
+          if (includeSamples && sampleRecords.length < 3) {
+            sampleRecords.push({
+              label: rowVals.name || rowVals.company_name || `Sample ${sampleRecords.length + 1}`,
+              values: rowVals
+            });
+          }
+        }
+      }
+    }
+
+    // Live scan up to 50 real MarketingSegmentContact docs for selected segments
+    if (selectedSegments.length > 0 && MarketingSegmentContact) {
+      const segNameById = new Map(selectedSegments.map((s) => [String(s._id), s.name]));
+      const cDocs = await MarketingSegmentContact.find({
+        segment_id: { $in: selectedSegments.map((s) => s._id) },
+        deleted_at: null
+      })
+        .select('segment_id name email phone state district cluster_name kit_capacity_kw dynamic_fields')
+        .limit(50)
+        .lean()
+        .catch(() => []);
+      for (const cd of cDocs) {
+        const df = normalizeCustomFields(cd.dynamic_fields || {});
+        const sName = segNameById.get(String(cd.segment_id)) || '';
+        const rowVals = {
+          ...df,
+          group_name: sName,
+          group_title: sName,
+          segment_name: sName,
+          name: cd.name || df.name || df.company || 'Solar Partner',
+          company_name: df.company_name || df.company || cd.name || '',
+          contact_person: df.contact_person || cd.name || '',
+          phone: cd.phone || '',
+          email: cd.email || '',
+          state: cd.state || df.state || '',
+          state_name: cd.state || df.state || '',
+          district: cd.district || df.district || '',
+          district_name: cd.district || df.district || '',
+          cluster_name: cd.cluster_name || df.cluster || '',
+          kit_capacity_kw: cd.kit_capacity_kw ?? df.kit_capacity_kw ?? ''
+        };
+        scannedRows.push(rowVals);
+        if (includeSamples && sampleRecords.length < 3) {
+          sampleRecords.push({
+            label: rowVals.name || `Sample ${sampleRecords.length + 1}`,
+            values: rowVals
+          });
+        }
+      }
+    }
+
+    // Populate fill_rate & sample_value from scanned real docs
+    if (scannedRows.length > 0) {
+      const keyCounts = new Map();
+      const keySample = new Map();
+      for (const r of scannedRows) {
+        for (const [k, v] of Object.entries(r)) {
+          if (['group_name', 'group_title', 'segment_name', 'subgroup_name'].includes(k)) continue;
+          if (!isNonEmptyVal(v)) continue;
+          const slug = slugifyFieldKey(k);
+          keyCounts.set(slug, (keyCounts.get(slug) || 0) + 1);
+          if (!keySample.has(slug)) keySample.set(slug, String(v).trim().slice(0, 120));
+        }
+      }
+      for (const [slug, cnt] of keyCounts.entries()) {
+        const rate = Math.round((cnt / scannedRows.length) * 100);
+        registerField(slug, humanizeFieldKey(slug), 'custom', keySample.get(slug) || '', rate);
+      }
+    }
+
+    const uploadedFieldsList = Array.from(uploadedMap.values()).filter((f) => !standardKeySet.has(f.key));
+    const enrichedStandard = standardFields.map((sf) => {
+      const seen = uploadedMap.get(sf.key);
+      return {
+        ...sf,
+        sample_value: seen?.sample_value || (sampleRecords[0]?.values?.[sf.key] ? String(sampleRecords[0].values[sf.key]) : ''),
+        fill_rate: seen?.fill_rate || 0
+      };
+    });
+
+    const primaryTitle =
+      selectedGroups[0]?.display_title ||
+      selectedGroups[0]?.name ||
+      groupNamesRaw[0] ||
+      selectedSegments[0]?.name ||
+      '';
+
+    return res.json({
+      success: true,
+      data: {
+        group_title: primaryTitle,
+        selected_groups: selectedGroups.map((g) => ({ _id: g._id, name: g.name, display_title: g.display_title || g.name })),
+        selected_segments: selectedSegments.map((s) => ({ _id: s._id, name: s.name })),
+        available_groups: availableGroups.map((g) => ({
+          _id: g._id,
+          name: g.name,
+          display_title: g.display_title || g.name,
+          fields_count: Array.isArray(g.field_definitions) ? g.field_definitions.length : 0
+        })),
+        available_segments: availableSegments.map((s) => ({
+          _id: s._id,
+          name: s.name,
+          contact_count: s.contact_count || 0,
+          fields_count: Array.isArray(s.field_definitions) ? s.field_definitions.length : 0
+        })),
+        categories: {
+          group: [
+            { key: 'group_title', label: 'Group Title (Editable)', sample_value: primaryTitle || 'Campaign Title', fill_rate: 100 },
+            { key: 'group_name', label: 'Group / Segment Name', sample_value: primaryTitle || 'Uploaded Group', fill_rate: 100 },
+            { key: 'subgroup_name', label: 'Subgroup Name', sample_value: sampleRecords[0]?.values?.subgroup_name || '', fill_rate: 0 }
+          ],
+          standard: enrichedStandard,
+          uploaded_fields: uploadedFieldsList,
+          campaign: [
+            { key: 'kit_name', label: 'Kit Name', sample_value: 'Solar Combo Kit' },
+            { key: 'campaign_price', label: 'Campaign Price', sample_value: '₹1,45,000' },
+            { key: 'coupon_code', label: 'Coupon Code', sample_value: 'SOLAR2026' },
+            { key: 'warehouse_name', label: 'Warehouse Name', sample_value: 'Regional Warehouse' },
+            { key: 'tracking_url', label: 'Tracking URL', sample_value: 'https://store.solarkits.in' },
+            { key: 'unsubscribe_url', label: 'Unsubscribe URL', sample_value: 'https://api.solarkits.in/unsubscribe' }
+          ]
+        },
+        sample_records: sampleRecords
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // ── 14. Queue Status ───────────────────────────────────────────────────────
 const getMarketingQueueStatus = async (req, res) => {
   try {
-    const stats = emailQueueService.getStats();
+    const stats = await emailQueueService.getLiveStats();
     return res.json({ success: true, queue: stats });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -6793,7 +7646,9 @@ const resetWhatsAppQuotaUsage = async (req, res) => {
  */
 const exportCampaignClickedCsv = async (req, res) => {
   try {
-    const campaign = await MarketingCampaign.findById(req.params.id).lean();
+    const campaign = await MarketingCampaign.findById(req.params.id)
+      .select('campaign_name campaign_code campaign_type channel tracking_short_code recipients_storage recipients')
+      .lean();
     if (!campaign) {
       return res.status(404).json({ success: false, message: 'Campaign not found.' });
     }
@@ -6802,7 +7657,7 @@ const exportCampaignClickedCsv = async (req, res) => {
     if (campaign.campaign_code) visitOr.push({ utm_campaign: campaign.campaign_code });
     if (campaign.tracking_short_code) visitOr.push({ short_code: campaign.tracking_short_code });
 
-    const [ctaVisits, deliveryClicks] = await Promise.all([
+    const [ctaVisits, deliveryClicks, externalClickedRecs] = await Promise.all([
       UtmVisit.find({
         $or: visitOr,
         is_suspected_bot_prefetch: { $ne: true }
@@ -6810,11 +7665,25 @@ const exportCampaignClickedCsv = async (req, res) => {
       MarketingDeliveryLog.find({
         campaign_id: campaign._id,
         $or: [{ status: 'clicked' }, { clicked_at: { $ne: null } }]
-      }).sort({ clicked_at: -1, dispatched_at: -1 }).lean()
+      }).sort({ clicked_at: -1, dispatched_at: -1 }).lean(),
+      campaign.recipients_storage === 'external'
+        ? MarketingCampaignRecipient.find({
+          campaign_id: campaign._id,
+          $or: [
+            { click_count: { $gt: 0 } },
+            { clicked_at: { $ne: null } },
+            { status: { $in: ['clicked', 'converted', 'submitted_form'] } }
+          ]
+        }).lean().catch(() => [])
+        : Promise.resolve([])
     ]);
 
+    const sourceRecipients = campaign.recipients_storage === 'external'
+      ? externalClickedRecs
+      : (Array.isArray(campaign.recipients) ? campaign.recipients : []);
+
     const recipByKey = new Map();
-    for (const r of Array.isArray(campaign.recipients) ? campaign.recipients : []) {
+    for (const r of sourceRecipients) {
       if (r._id) recipByKey.set(`id:${String(r._id)}`, r);
       if (r.epc_id) recipByKey.set(`epc:${String(r.epc_id)}`, r);
       if (r.email) recipByKey.set(`em:${String(r.email).toLowerCase().trim()}`, r);
@@ -6838,7 +7707,7 @@ const exportCampaignClickedCsv = async (req, res) => {
       if (!rowsMap.has(key)) rowsMap.set(key, row);
     };
 
-    for (const r of Array.isArray(campaign.recipients) ? campaign.recipients : []) {
+    for (const r of sourceRecipients) {
       const hasCtaClicks = Array.isArray(r.cta_clicks) && r.cta_clicks.length > 0;
       if (hasCtaClicks || Number(r.click_count || 0) > 0 || r.clicked || r.clicked_at || r.status === 'clicked' || r.converted || r.replied) {
         const latestClk = hasCtaClicks ? r.cta_clicks[r.cta_clicks.length - 1] : null;
@@ -7027,6 +7896,9 @@ module.exports = {
   uploadMarketingMedia,
   getMarketingQueueStatus,
   clearMarketingQueue,
+  getDynamicVariables,
+  requestArchiveCampaign,
+  flushMarketingCampaignCaches,
   handleUnsubscribe,
   getUnsubscribedList,
   suppressContact,

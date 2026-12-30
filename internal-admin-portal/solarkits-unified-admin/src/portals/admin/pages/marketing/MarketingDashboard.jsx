@@ -148,6 +148,17 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
   const [campBanner, setCampBanner] = useState(null);
   const [actingCampId, setActingCampId] = useState('');
   const [ctaModal, setCtaModal] = useState(null);
+  const [ctaCampaignCatalog, setCtaCampaignCatalog] = useState([]);
+  const [ctaFilters, setCtaFilters] = useState({
+    channel: 'ALL',
+    campaignId: 'ALL',
+    datePreset: 'all',
+    startDate: '',
+    endDate: '',
+    clickType: 'all',
+    search: ''
+  });
+  const [ctaSearchInput, setCtaSearchInput] = useState('');
 
   const openCampaignCtaModal = async (campaignId, campaignMeta = null, initialTab = 'journey') => {
     setCtaModal({ loading: true, campaign: campaignMeta, ctaAnalytics: null, initialTab });
@@ -171,11 +182,27 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
 
   const [data, setData] = useState(EMPTY_DASHBOARD_DATA);
 
-  const fetchAnalytics = async (silent = false) => {
+  const fetchAnalytics = async (silent = false, overrideCtaFilters = null) => {
     if (!silent) setLoading(true);
     try {
+      const activeCta = overrideCtaFilters || ctaFilters;
+      const qs = new URLSearchParams();
+      if (isLeadMarketing) {
+        qs.set('panel', 'lead_marketing');
+        qs.set('scope', 'lead_marketing');
+      } else {
+        qs.set('panel', 'epc_marketing');
+      }
+      if (activeCta.campaignId && activeCta.campaignId !== 'ALL') qs.set('cta_campaign_id', activeCta.campaignId);
+      if (activeCta.channel && activeCta.channel !== 'ALL') qs.set('cta_channel', activeCta.channel);
+      if (activeCta.clickType && activeCta.clickType !== 'all') qs.set('cta_click_type', activeCta.clickType);
+      if (activeCta.datePreset && activeCta.datePreset !== 'all') qs.set('cta_date_preset', activeCta.datePreset);
+      if (activeCta.datePreset === 'custom' && activeCta.startDate) qs.set('cta_start_date', activeCta.startDate);
+      if (activeCta.datePreset === 'custom' && activeCta.endDate) qs.set('cta_end_date', activeCta.endDate);
+      if (activeCta.search && activeCta.search.trim()) qs.set('cta_search', activeCta.search.trim());
+
       const [res, qStat] = await Promise.all([
-        marketingHttp.get(isLeadMarketing ? '/analytics?panel=lead_marketing&scope=lead_marketing' : '/analytics?panel=epc_marketing'),
+        marketingHttp.get(`/analytics?${qs.toString()}`),
         fetchLiveQueueStatus()
       ]);
       if (res.data?.success && res.data?.data) {
@@ -197,7 +224,58 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
         if (res.data?.success) setKitDemandSummary(res.data.data);
       })
       .catch(() => { });
+    marketingHttp
+      .get(isLeadMarketing ? '/campaigns?panel=lead_marketing' : '/campaigns?panel=epc_marketing')
+      .then((res) => {
+        if (res.data?.success && Array.isArray(res.data?.data)) {
+          setCtaCampaignCatalog(res.data.data);
+        }
+      })
+      .catch(() => { });
   }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setCtaFilters((prev) => (prev.search === ctaSearchInput ? prev : { ...prev, search: ctaSearchInput }));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [ctaSearchInput]);
+
+  useEffect(() => {
+    if (activeSubTab !== 'cta_analytics') return;
+    fetchAnalytics(false, ctaFilters);
+  }, [ctaFilters.channel, ctaFilters.campaignId, ctaFilters.datePreset, ctaFilters.startDate, ctaFilters.endDate, ctaFilters.clickType, ctaFilters.search, activeSubTab]);
+
+  const ctaCampaignOptions = useMemo(() => {
+    const source = ctaCampaignCatalog.length > 0 ? ctaCampaignCatalog : (data.campaignsRanking || []);
+    return source.filter((c) => {
+      if (ctaFilters.channel === 'ALL') return true;
+      const t = String(c.campaign_type || c.channel || c.type || '').toLowerCase();
+      if (ctaFilters.channel === 'email') return t === 'email' || t === 'both';
+      if (ctaFilters.channel === 'whatsapp') return t === 'whatsapp' || t === 'both';
+      return t === ctaFilters.channel;
+    });
+  }, [ctaCampaignCatalog, data.campaignsRanking, ctaFilters.channel]);
+
+  const hasActiveCtaFilters =
+    ctaFilters.channel !== 'ALL' ||
+    ctaFilters.campaignId !== 'ALL' ||
+    ctaFilters.datePreset !== 'all' ||
+    ctaFilters.clickType !== 'all' ||
+    Boolean(ctaFilters.search.trim());
+
+  const resetCtaFilters = () => {
+    setCtaSearchInput('');
+    setCtaFilters({
+      channel: 'ALL',
+      campaignId: 'ALL',
+      datePreset: 'all',
+      startDate: '',
+      endDate: '',
+      clickType: 'all',
+      search: ''
+    });
+  };
 
   useSmartAutoRefresh(['campaigns', 'leads', 'epcs', 'orders', 'coupons'], () => {
     fetchAnalytics(true);
@@ -213,7 +291,7 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
       navigate(`${prefix}/create-campaign?edit=${id}`);
       return;
     }
-    if (action === 'rerun' && !window.confirm('Rerun this campaign to eligible recipients now?')) return;
+    if (action === 'rerun' && !window.confirm('⚠️ WARNING: Rerun karne se ALL recipients (jinko pehle msg ja chuka hai unko bhi!) reset hokar DOBARA msg jaayega aur stats 0 ho jaayenge.\n\nAgar sirf bache hue (queued) logon ko bhejna hai to Cancel karke Pause → Resume use karein.\n\nKya aap sach me sabko DOBARA bhejna chahte hain?')) return;
     setActingCampId(id);
     setCampBanner(null);
     try {
@@ -226,6 +304,30 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
       await fetchAnalytics();
     } catch (err) {
       setCampBanner({ type: 'error', text: extractApiError(err, `Failed to ${action} campaign`) });
+    } finally {
+      setActingCampId('');
+    }
+  };
+
+  const handleRequestArchiveFromHub = async (camp) => {
+    const reason = window.prompt(
+      `Request archive for "${camp.name}" (${camp.code})?\nApproval is required in Admin Login → Archived Users → Archive Requests.\n\nReason:`,
+      'Completed campaign — archive from main dashboard'
+    );
+    if (reason === null) return;
+    setActingCampId(camp._id);
+    setCampBanner(null);
+    try {
+      const res = await marketingHttp.post(`/campaigns/${camp._id}/request-archive`, {
+        reason: reason.trim() || 'Completed campaign — archive from main dashboard'
+      });
+      setCampBanner({
+        type: 'success',
+        text: res?.data?.message || 'Archive request submitted for Admin approval in Admin Login.'
+      });
+      await fetchAnalytics();
+    } catch (err) {
+      setCampBanner({ type: 'error', text: extractApiError(err, 'Failed to request archive') });
     } finally {
       setActingCampId('');
     }
@@ -305,22 +407,28 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
             <FaBullhorn className="w-3.5 h-3.5" />
             <span>SOLARKITS Marketing & Conversion Center</span>
           </div>
-          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">Marketing Dashboard</h1>
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
+            {activeSubTab === 'cta_analytics' ? 'CTA & Click Analytics' : 'Marketing Dashboard'}
+          </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Monitor real-time omnichannel campaigns, EPC lead generation, website UTM attribution, and territory sales targets.
+            {activeSubTab === 'cta_analytics'
+              ? 'Filter live button clicks, PDF downloads, and per-user click attribution by campaign, channel, and date.'
+              : 'Monitor real-time omnichannel campaigns, EPC lead generation, website UTM attribution, and territory sales targets.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {/* Live Queue Pill */}
-          <div className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs flex items-center gap-2 border border-slate-700 shadow-xs">
-            <FaCoins className="text-amber-400" />
-            <span>Dispatch Queue:</span>
-            <strong className="text-emerald-400">{queueStatus?.stats?.totalSent || 0} Sent</strong>
-            <span className="text-slate-400">
-              • {queueStatus?.pendingInQueue || 0} Pending • {queueStatus?.stats?.totalFailed || 0} Failed
-            </span>
-          </div>
+          {activeSubTab !== 'cta_analytics' && (
+            <div className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs flex items-center gap-2 border border-slate-700 shadow-xs">
+              <FaCoins className="text-amber-400" />
+              <span>Dispatch Queue:</span>
+              <strong className="text-emerald-400">{queueStatus?.stats?.totalSent || 0} Sent</strong>
+              <span className="text-slate-400">
+                • {queueStatus?.pendingInQueue || 0} Pending • {queueStatus?.stats?.totalFailed || 0} Failed
+              </span>
+            </div>
+          )}
 
           {/* Dashboard View Switcher */}
           <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 flex-wrap">
@@ -606,7 +714,7 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                 </div>
 
                 <button
-                  onClick={() => navigate('/marketing-panel/campaigns')}
+                  onClick={() => navigate(isLeadMarketing ? '/lead-marketing-panel/campaigns' : '/marketing-panel/campaigns')}
                   className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <span>View All Campaigns</span>
@@ -744,6 +852,14 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                                   </span>
                                 )}
                               </div>
+                              {(Number(camp.conversion_ratios?.read_count || 0) > 0 || camp.uniqueClickers > 0) && (
+                                <div className="text-[10px] font-bold text-violet-700 dark:text-violet-300">
+                                  Read → CTA: {camp.conversion_ratios?.read_to_cta_unique_pct ?? 0}%
+                                  <span className="text-slate-400 font-normal ml-1">
+                                    ({camp.uniqueClickers || 0}/{camp.conversion_ratios?.read_count || 0})
+                                  </span>
+                                </div>
+                              )}
                               {camp.topCta && (
                                 <button
                                   type="button"
@@ -807,6 +923,17 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                                 disabled={actingCampId === camp._id}
                                 onAction={handleCampaignAction}
                               />
+                              {['completed', 'cancelled', 'paused', 'draft'].includes(camp.status) && (
+                                <button
+                                  type="button"
+                                  disabled={actingCampId === camp._id}
+                                  onClick={() => handleRequestArchiveFromHub(camp)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                  title="Request archive (requires Admin approval in Admin Login)"
+                                >
+                                  <span>Archive</span>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -848,6 +975,103 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                       <FaFilePdf className="w-3 h-3" /> {data.ctaAnalytics?.pdfDownloadsCount || 0} PDF Downloads
                     </span>
                   </div>
+                </div>
+
+                {/* Campaign & Attribution Filters Bar */}
+                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      <FaFilter className="w-3 h-3" /> Campaign &amp; Click Filters
+                    </div>
+                    {hasActiveCtaFilters && (
+                      <button
+                        type="button"
+                        onClick={resetCtaFilters}
+                        className="text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1 cursor-pointer"
+                      >
+                        <FaTimes className="w-3 h-3" /> Reset Filters
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 text-xs">
+                    <select
+                      value={ctaFilters.channel}
+                      onChange={(e) => setCtaFilters((p) => ({ ...p, channel: e.target.value, campaignId: 'ALL' }))}
+                      className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                    >
+                      <option value="ALL">All Types</option>
+                      <option value="email">Email</option>
+                      <option value="whatsapp">WhatsApp</option>
+                      <option value="both">Both (Omnichannel)</option>
+                    </select>
+
+                    <select
+                      value={ctaFilters.campaignId}
+                      onChange={(e) => setCtaFilters((p) => ({ ...p, campaignId: e.target.value }))}
+                      className="lg:col-span-4 px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-800 font-bold"
+                    >
+                      <option value="ALL">All Campaigns ({ctaCampaignOptions.length})</option>
+                      {ctaCampaignOptions.map((c) => {
+                        const cid = c._id || c.id;
+                        const code = c.campaign_code || c.code || '';
+                        const name = c.campaign_name || c.name || 'Campaign';
+                        const ch = String(c.campaign_type || c.channel || c.type || '').toUpperCase();
+                        return (
+                          <option key={cid} value={cid}>
+                            {ch ? `[${ch}] ` : ''}{code ? `${code} — ` : ''}{name}
+                          </option>
+                        );
+                      })}
+                    </select>
+
+                    <select
+                      value={ctaFilters.datePreset}
+                      onChange={(e) => setCtaFilters((p) => ({ ...p, datePreset: e.target.value }))}
+                      className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                    >
+                      <option value="all">All Time</option>
+                      <option value="today">Today</option>
+                      <option value="7d">Last 7 Days</option>
+                      <option value="30d">Last 30 Days</option>
+                      <option value="custom">Custom Range</option>
+                    </select>
+
+                    <select
+                      value={ctaFilters.clickType}
+                      onChange={(e) => setCtaFilters((p) => ({ ...p, clickType: e.target.value }))}
+                      className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                    >
+                      <option value="all">All Clicks</option>
+                      <option value="cta">CTA Buttons Only</option>
+                      <option value="pdf">PDF Downloads Only</option>
+                    </select>
+
+                    <input
+                      type="text"
+                      value={ctaSearchInput}
+                      onChange={(e) => setCtaSearchInput(e.target.value)}
+                      placeholder="Search user, phone, CTA..."
+                      className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  {ctaFilters.datePreset === 'custom' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                      <span className="text-slate-500 font-semibold">From:</span>
+                      <input
+                        type="date"
+                        value={ctaFilters.startDate}
+                        onChange={(e) => setCtaFilters((p) => ({ ...p, startDate: e.target.value }))}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                      <span className="text-slate-500 font-semibold">To:</span>
+                      <input
+                        type="date"
+                        value={ctaFilters.endDate}
+                        onChange={(e) => setCtaFilters((p) => ({ ...p, endDate: e.target.value }))}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {(data.ctaAnalytics?.topCtasGlobal || []).length === 0 && (data.ctaAnalytics?.recentClicks || []).length === 0 ? (
@@ -927,7 +1151,14 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                                     className="text-left hover:underline cursor-pointer"
                                   >
                                     <div className="font-semibold text-indigo-700 dark:text-indigo-300 truncate max-w-[150px]">{ev.campaign_name}</div>
-                                    <div className="text-[10px] font-mono text-slate-400">{ev.campaign_code}</div>
+                                    <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5">
+                                      <span>{ev.campaign_code}</span>
+                                      {(ev.channel || ev.campaign_type) && (
+                                        <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-sans font-bold uppercase text-[8.5px]">
+                                          {ev.channel || ev.campaign_type}
+                                        </span>
+                                      )}
+                                    </div>
                                   </button>
                                 </td>
                                 <td className="py-2 px-3">
@@ -1420,7 +1651,7 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
               {/* Quick Access Marketing Navigation Grid */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div
-                  onClick={() => navigate('/marketing-panel/campaigns')}
+                  onClick={() => navigate(isLeadMarketing ? '/lead-marketing-panel/campaigns' : '/marketing-panel/campaigns')}
                   className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-indigo-500/50 transition-all cursor-pointer shadow-xs group"
                 >
                   <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">

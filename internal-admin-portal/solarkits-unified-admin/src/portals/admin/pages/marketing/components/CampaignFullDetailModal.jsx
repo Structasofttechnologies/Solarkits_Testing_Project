@@ -126,14 +126,43 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer self-start sm:self-center"
-            title="Close"
-          >
-            <FaTimes />
-          </button>
+          <div className="flex items-center gap-3 self-start sm:self-center shrink-0">
+            {(() => {
+              const ratios = campaign.conversion_ratios || journeySummary.conversion_ratios || null;
+              const readCt = Number(ratios?.read_count ?? (journeySummary.read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length));
+              const uniqClk = Number(ratios?.unique_clickers ?? journeySummary.clicked_users ?? 0);
+              const totClk = Number(ratios?.total_cta_clicks ?? journeySummary.total_cta_clicks ?? 0);
+              const uniquePct = ratios?.read_to_cta_unique_pct ?? (readCt > 0 ? Number(((uniqClk / readCt) * 100).toFixed(1)) : 0);
+              const totalPct = ratios?.read_to_cta_total_pct ?? (readCt > 0 ? Number(((totClk / readCt) * 100).toFixed(1)) : 0);
+              return (
+                <div
+                  className="px-3 py-1.5 rounded-2xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-right"
+                  title={`Unique Read → CTA Click: ${uniqClk}/${readCt} (${uniquePct}%). Total Clicks / Read: ${totClk}/${readCt} (${totalPct}%).${ratios?.read_receipts_gap ? ' Note: includes clicks from users with read receipts turned off.' : ''}`}
+                >
+                  <div className="text-[9.5px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300">
+                    Read → CTA Conv.
+                  </div>
+                  <div className="text-base font-black text-violet-900 dark:text-white leading-tight">
+                    {uniquePct}%
+                    <span className="text-[10px] font-semibold text-violet-600 dark:text-violet-300 ml-1">
+                      ({uniqClk}/{readCt})
+                    </span>
+                  </div>
+                  <div className="text-[9.5px] text-violet-600/80 dark:text-violet-300/80 font-semibold">
+                    Total clicks: {totalPct}%
+                  </div>
+                </div>
+              );
+            })()}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              title="Close"
+            >
+              <FaTimes />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -379,7 +408,12 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
               )}
 
               {/* TAB 2: CTA Breakdown */}
-              {activeTab === 'cta' && <CampaignCtaBreakdownView ctaAnalytics={modalState.ctaAnalytics} />}
+              {activeTab === 'cta' && (
+                <CampaignCtaBreakdownView
+                  ctaAnalytics={modalState.ctaAnalytics}
+                  conversionRatios={campaign.conversion_ratios || journeySummary.conversion_ratios || null}
+                />
+              )}
 
               {/* TAB 3: Run History */}
               {activeTab === 'runs' && (

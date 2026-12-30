@@ -47,6 +47,7 @@ import {
 import IndiaTargetingMap from './components/IndiaTargetingMap';
 import WhatsAppStudio from './components/WhatsAppStudio';
 import EmailStudio from './components/EmailStudio';
+import DynamicGroupDataPanel, { DEFAULT_DYNAMIC_DATA_CONFIG } from './components/DynamicGroupDataPanel';
 import DynamicStep3PurposeRenderer from './components/DynamicStep3PurposeRenderer';
 import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
 import { cachedGet } from '../../utils/cachedGet';
@@ -138,6 +139,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   const [testPhone, setTestPhone] = useState('');
   const [testSending, setTestSending] = useState(false);
   const [testResult, setTestResult] = useState(null);
+  const [dynamicEmailPreview, setDynamicEmailPreview] = useState(null);
   const [quotaExhaustedModal, setQuotaExhaustedModal] = useState({ open: false, message: '', channel: 'email' });
 
   // Form State
@@ -206,6 +208,10 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     selectedEmailTemplateId: '',
     emailSubject: '',
     emailPreviewText: '',
+    dynamicDataConfig: {
+      ...DEFAULT_DYNAMIC_DATA_CONFIG,
+      source_panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing'
+    },
     customCreative: {
       ...DEFAULT_EXECUTIVE_CREATIVE
     },
@@ -694,16 +700,27 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 selectedWhatsAppTemplateId: waTmplId ? String(waTmplId) : '',
                 selectedEmailTemplateId: emailTmplId ? String(emailTmplId) : '',
                 emailSubject: cmp.email_subject_override || cmp.email_subject || prev.emailSubject,
+                dynamicDataConfig: cmp.dynamic_data_config && typeof cmp.dynamic_data_config === 'object'
+                  ? {
+                      ...DEFAULT_DYNAMIC_DATA_CONFIG,
+                      source_panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
+                      ...cmp.dynamic_data_config
+                    }
+                  : prev.dynamicDataConfig,
                 customCreative: cmp.whatsapp_body_override
                   ? { ...prev.customCreative, whatsapp: { ...(prev.customCreative?.whatsapp || {}), body: cmp.whatsapp_body_override } }
                   : prev.customCreative,
                 targetKitCount: Number(cmp.target_conversions ?? prev.targetKitCount),
                 targetLeads: Number(cmp.target_leads ?? prev.targetLeads),
-                launchMode: cmp.status === 'scheduled' ? 'scheduled' : prev.launchMode,
-                scheduledDate: cmp.start_date ? new Date(cmp.start_date).toISOString().slice(0, 10) : prev.scheduledDate,
-                scheduledTime: cmp.start_date ? new Date(cmp.start_date).toTimeString().slice(0, 5) : prev.scheduledTime,
+                launchMode: cmp.status === 'scheduled' || cmp.send_mode === 'recurring' ? 'scheduled' : prev.launchMode,
+                scheduledDate: (cmp.next_run_at || cmp.scheduled_at || cmp.start_date)
+                  ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cmp.next_run_at || cmp.scheduled_at || cmp.start_date))
+                  : prev.scheduledDate,
+                scheduledTime: cmp.send_time || ((cmp.next_run_at || cmp.scheduled_at || cmp.start_date)
+                  ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(cmp.next_run_at || cmp.scheduled_at || cmp.start_date))
+                  : prev.scheduledTime),
                 enableRecurringSchedule: cmp.send_mode === 'recurring',
-                repeatFrequency: cmp.send_mode === 'one_time' ? 'once' : cmp.repeat_frequency || 'weekly',
+                repeatFrequency: cmp.send_mode === 'one_time' ? 'once' : cmp.repeat_frequency || 'daily',
                 repeatDay: cmp.repeat_day || prev.repeatDay,
                 repeatTime: cmp.send_time || prev.repeatTime,
                 stopOnGoalAchievement: cmp.stop_on_purchase ?? prev.stopOnGoalAchievement,
@@ -1662,9 +1679,12 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         }
       }
 
+      const effectiveSchedTime = formData.scheduledTime || formData.repeatTime || '10:00';
+      const todayIstStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const effectiveSchedDate = formData.scheduledDate || todayIstStr;
       const startDateIso =
-        mode === 'scheduled' && formData.scheduledDate
-          ? new Date(`${formData.scheduledDate}T${formData.scheduledTime || '10:00'}:00`).toISOString()
+        mode === 'scheduled'
+          ? new Date(`${effectiveSchedDate}T${effectiveSchedTime}:00+05:30`).toISOString()
           : new Date().toISOString();
 
       const resolvedEmailSubject = formData.emailSubject || formData.customCreative?.headline || null;
@@ -1702,10 +1722,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         status: mode === 'scheduled' ? 'scheduled' : 'draft',
         launch_immediately: mode === 'launch',
         start_date: startDateIso,
+        scheduled_at: mode === 'scheduled' ? startDateIso : null,
+        scheduled_date: mode === 'scheduled' ? effectiveSchedDate : null,
+        timezone: 'Asia/Kolkata',
         send_mode: formData.enableRecurringSchedule && formData.repeatFrequency !== 'once' ? 'recurring' : 'one_time',
         repeat_frequency: ['daily', 'weekly', 'monthly'].includes(formData.repeatFrequency) ? formData.repeatFrequency : 'weekly',
         repeat_day: formData.repeatDay || 'Monday',
-        send_time: formData.repeatTime || '10:30',
+        send_time: (formData.enableRecurringSchedule ? (formData.repeatTime || effectiveSchedTime) : effectiveSchedTime) || '10:30',
         followup_rules: formData.enableAutoFollowUp
           ? [{
               condition: ['epc_onboarding', 'lead_generation', 'store_visits'].includes(formData.objective)
@@ -1795,6 +1818,22 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         target_messages: audienceCalculation.deduplicatedTotal,
         kit_ids: offeredKitIds,
         panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
+        dynamic_data_config: (() => {
+          const base = formData.dynamicDataConfig || DEFAULT_DYNAMIC_DATA_CONFIG;
+          const mergedGroupIds = Array.isArray(resolvedTargeting.group_ids) && resolvedTargeting.group_ids.length > 0
+            ? resolvedTargeting.group_ids
+            : (base.group_ids || []);
+          const mergedGroupNames = Array.isArray(resolvedTargeting.group_names) && resolvedTargeting.group_names.length > 0
+            ? resolvedTargeting.group_names
+            : (base.group_names || []);
+          return {
+            ...DEFAULT_DYNAMIC_DATA_CONFIG,
+            ...base,
+            source_panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
+            group_ids: mergedGroupIds,
+            group_names: mergedGroupNames
+          };
+        })(),
         ...resolvedTargeting
       };
 
@@ -4390,7 +4429,16 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                           ctaText: savedBlocks.ctaText || hydratedCreative?.primaryCtaText || p.ctaText,
                           destinationUrl: savedBlocks.destinationUrl || hydratedCreative?.destinationUrl || p.destinationUrl,
                           templateMode: 'preset',
-                          ...(hydratedCreative ? { customCreative: { ...hydratedCreative, whatsapp: p.customCreative?.whatsapp } } : {})
+                          ...(hydratedCreative ? { customCreative: { ...hydratedCreative, whatsapp: p.customCreative?.whatsapp } } : {}),
+                          ...(!p.dynamicDataConfig?.user_configured && sel.dynamic_data_config?.enabled
+                            ? {
+                                dynamicDataConfig: {
+                                  ...DEFAULT_DYNAMIC_DATA_CONFIG,
+                                  source_panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
+                                  ...sel.dynamic_data_config
+                                }
+                              }
+                            : {})
                         }));
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
@@ -4448,7 +4496,16 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                         customCreative: {
                           ...(p.customCreative || {}),
                           whatsapp: waHydrated
-                        }
+                        },
+                        ...(!p.dynamicDataConfig?.user_configured && sel.dynamic_data_config?.enabled
+                          ? {
+                              dynamicDataConfig: {
+                                ...DEFAULT_DYNAMIC_DATA_CONFIG,
+                                source_panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
+                                ...sel.dynamic_data_config
+                              }
+                            }
+                          : {})
                       }));
                     }}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
@@ -4466,6 +4523,28 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               )}
             </div>
           </div>
+
+          {/* Optional Dynamic Group Title & Uploaded Columns Configurator */}
+          <DynamicGroupDataPanel
+            panelMode={isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing'}
+            channel={String(activeStepChannel || 'BOTH').toLowerCase()}
+            value={formData.dynamicDataConfig}
+            onChange={(nextCfg) => setFormData((p) => ({ ...p, dynamicDataConfig: nextCfg }))}
+            selectedGroupIds={resolvedTargeting.group_ids || []}
+            selectedGroupNames={resolvedTargeting.group_names || []}
+            selectedSegmentIds={formData.selectedSegmentIds || []}
+            waTemplateBody={formData.customCreative?.whatsapp?.body || ''}
+            onApplyTitle={(titleText) => setFormData((p) => ({
+              ...p,
+              emailSubject: titleText,
+              customCreative: {
+                ...(p.customCreative || {}),
+                headline: titleText,
+                h1Title: titleText
+              }
+            }))}
+            onPreviewChange={setDynamicEmailPreview}
+          />
 
           {/* Render Active Studio */}
           {(activeStepChannel === 'WHATSAPP' || (activeStepChannel === 'BOTH' && creativeChannelTab === 'WHATSAPP')) && (
@@ -4517,6 +4596,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               platformProfile={platformProfile}
               platformLinks={platformLinks}
               warehousesList={warehousesList}
+              dynamicPreview={dynamicEmailPreview}
             />
           )}
         </div>
@@ -4839,11 +4919,22 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                   role="switch"
                   aria-checked={formData.enableRecurringSchedule}
                   onClick={() =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      enableRecurringSchedule: !prev.enableRecurringSchedule,
-                      repeatFrequency: !prev.enableRecurringSchedule && prev.repeatFrequency === 'once' ? 'weekly' : prev.repeatFrequency
-                    }))
+                    setFormData((prev) => {
+                      const nextOn = !prev.enableRecurringSchedule;
+                      const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+                      const syncedTime = prev.repeatTime || prev.scheduledTime || '09:30';
+                      return {
+                        ...prev,
+                        enableRecurringSchedule: nextOn,
+                        ...(nextOn ? {
+                          launchMode: 'scheduled',
+                          repeatFrequency: prev.repeatFrequency === 'once' ? 'daily' : prev.repeatFrequency,
+                          scheduledDate: prev.scheduledDate || todayIst,
+                          scheduledTime: syncedTime,
+                          repeatTime: syncedTime
+                        } : { repeatFrequency: 'once' })
+                      };
+                    })
                   }
                   className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
                     formData.enableRecurringSchedule ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
@@ -4893,7 +4984,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     <input
                       type="time"
                       value={formData.repeatTime}
-                      onChange={(e) => setFormData({ ...formData, repeatTime: e.target.value })}
+                      onChange={(e) => setFormData({ ...formData, repeatTime: e.target.value, scheduledTime: e.target.value })}
                       className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
                     />
                   </div>
@@ -4903,29 +4994,39 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           </div>
 
           {formData.launchMode === 'scheduled' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800">
-              <div>
-                <label className="block text-xs font-bold text-amber-900 dark:text-amber-200 mb-1 uppercase tracking-wider">
-                  Scheduled Launch Date *
-                </label>
-                <input
-                  type="date"
-                  value={formData.scheduledDate || ''}
-                  onChange={(e) => setFormData({ ...formData, scheduledDate: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-bold"
-                />
+            <div className="space-y-3 p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-amber-900 dark:text-amber-200 mb-1 uppercase tracking-wider">
+                    {formData.enableRecurringSchedule ? 'First Run Date (IST) *' : 'Scheduled Launch Date (IST) *'}
+                  </label>
+                  <input
+                    type="date"
+                    value={formData.scheduledDate || ''}
+                    onChange={(e) => setFormData({ ...formData, scheduledDate: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-amber-900 dark:text-amber-200 mb-1 uppercase tracking-wider">
+                    Scheduled Launch Time (IST)
+                  </label>
+                  <input
+                    type="time"
+                    value={formData.scheduledTime || formData.repeatTime || '10:00'}
+                    onChange={(e) => setFormData({ ...formData, scheduledTime: e.target.value, ...(formData.enableRecurringSchedule ? { repeatTime: e.target.value } : {}) })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-amber-900 dark:text-amber-200 mb-1 uppercase tracking-wider">
-                  Scheduled Launch Time (IST)
-                </label>
-                <input
-                  type="time"
-                  value={formData.scheduledTime || '10:00'}
-                  onChange={(e) => setFormData({ ...formData, scheduledTime: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-bold"
-                />
-              </div>
+              {formData.scheduledDate && (
+                <div className="text-[11px] font-bold text-amber-900 dark:text-amber-200 bg-amber-100/80 dark:bg-amber-900/40 px-3 py-1.5 rounded-lg">
+                  Scheduled Slot: {formData.scheduledDate} at {formData.scheduledTime || formData.repeatTime || '10:00'} IST
+                  {formData.enableRecurringSchedule && formData.repeatFrequency !== 'once'
+                    ? ` (Repeats ${formData.repeatFrequency}${formData.repeatFrequency === 'weekly' ? ` on ${formData.repeatDay}` : ''})`
+                    : ' (One-time run)'}
+                </div>
+              )}
             </div>
           )}
 
@@ -5342,25 +5443,39 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               Save as Draft
             </button>
 
-            {formData.launchMode === 'scheduled' && (
+            {(formData.launchMode === 'scheduled' || formData.enableRecurringSchedule) ? (
+              <>
+                <button
+                  type="button"
+                  disabled={savingCampaign}
+                  onClick={() => handleLaunchCampaign('launch')}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 font-semibold text-xs cursor-pointer"
+                  title="Skip schedule and start dispatching right now"
+                >
+                  Run Now Instead
+                </button>
+                <button
+                  type="button"
+                  disabled={savingCampaign || previewLoading}
+                  onClick={() => handleLaunchCampaign('scheduled')}
+                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/25 transition-all cursor-pointer"
+                >
+                  <FaCalendarAlt className="w-4 h-4" />
+                  {savingCampaign
+                    ? 'Scheduling...'
+                    : `Save & Schedule (${formData.scheduledTime || formData.repeatTime || '10:00'} IST${formData.enableRecurringSchedule ? ` • ${formData.repeatFrequency}` : ''})`}
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                disabled={savingCampaign}
-                onClick={() => handleLaunchCampaign('scheduled')}
-                className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-2 cursor-pointer"
+                disabled={savingCampaign || previewLoading}
+                onClick={() => handleLaunchCampaign('launch')}
+                className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
               >
-                <FaCalendarAlt /> Save & Schedule Campaign
+                <FaRocket className="w-4 h-4" /> {previewLoading ? 'Resolving Audience...' : savingCampaign ? 'Saving & Queuing...' : 'Launch & Dispatch Immediately'}
               </button>
             )}
-
-            <button
-              type="button"
-              disabled={savingCampaign || previewLoading}
-              onClick={() => handleLaunchCampaign('launch')}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
-            >
-              <FaRocket className="w-4 h-4" /> {previewLoading ? 'Resolving Audience...' : savingCampaign ? 'Saving & Queuing...' : 'Launch & Dispatch Immediately'}
-            </button>
           </div>
         </div>
       )}

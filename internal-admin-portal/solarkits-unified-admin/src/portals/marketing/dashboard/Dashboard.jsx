@@ -119,6 +119,12 @@ const menus = [
       unique_id: "MKT_CAMP"
     },
     {
+      name: "Archived Campaigns",
+      icon: <FaBoxes />,
+      path: "/marketing-panel/archived-campaigns",
+      unique_id: "MKT_CAMP"
+    },
+    {
       name: "Seasonal Coupons & Offers",
       icon: <FaGift />,
       path: "/marketing-panel/seasonal-coupons",
@@ -261,7 +267,9 @@ export default function MarketingDashboardPortal() {
                   <Route path="/" element={<Navigate to="/marketing-panel/dashboard" replace />} />
                   <Route path="/dashboard" element={<Suspense fallback={<Loader text="Loading EPC Marketing Dashboard..." />}><MarketingDashboard /></Suspense>} />
                   <Route path="/campaign-map" element={<Suspense fallback={<Loader text="Loading Live India Campaign Map..." />}><IndiaCampaignMap /></Suspense>} />
-                  <Route path="/campaigns" element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><CampaignsListPage /></Suspense>} />
+                  <Route path="/campaigns" element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><CampaignsListPage panelMode="epc_marketing" /></Suspense>} />
+                  <Route path="/scheduled-campaigns" element={<Suspense fallback={<Loader text="Loading Scheduled Campaigns..." />}><CampaignsListPage panelMode="epc_marketing" initialView="scheduled" /></Suspense>} />
+                  <Route path="/archived-campaigns" element={<Suspense fallback={<Loader text="Loading Archived Campaigns..." />}><CampaignsListPage panelMode="epc_marketing" initialView="archived" /></Suspense>} />
                   <Route path="/seasonal-coupons" element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage panelMode="epc_marketing" /></Suspense>} />
                   <Route path="/create-campaign" element={<Suspense fallback={<Loader text="Loading Campaign Setup..." />}><CreateCampaignWizard /></Suspense>} />
                   <Route path="/email-templates" element={<Suspense fallback={<Loader text="Loading Email Templates..." />}><EmailTemplatesPage /></Suspense>} />
