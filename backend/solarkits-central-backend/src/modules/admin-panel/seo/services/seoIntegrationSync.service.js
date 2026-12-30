@@ -189,6 +189,13 @@ async function writeAnalytics(map, source, integration, pageLookup) {
       $set.organicVisitors = entry.visitors;
       $set.sessions = entry.sessions;
       $set.enquiries = entry.conversions;
+      if (entry.deviceBreakdown) {
+        $set.deviceBreakdown = {
+          desktop: entry.deviceBreakdown.desktop || 0,
+          mobile: entry.deviceBreakdown.mobile || 0,
+          tablet: entry.deviceBreakdown.tablet || 0,
+        };
+      }
     }
 
     ops.push({
@@ -271,7 +278,93 @@ async function syncGoogleSearchConsole(integration) {
     if (rows.length < GSC_PAGE_SIZE) break;
   }
 
-  return writeAnalytics(grouped, 'gsc', integration, pageLookup);
+  const written = await writeAnalytics(grouped, 'gsc', integration, pageLookup);
+
+  // Enrich existing GSC rows with real distinct query-position counts (non-fatal)
+  try {
+    await syncGscKeywordCounts({ apiUrl, token, startDate: fmt(start), endDate: fmt(end), hostToWebsite, integration });
+  } catch (kwErr) {
+    console.warn('[SEO GSC] Keyword count enrichment skipped:', kwErr.message);
+  }
+
+  return written;
+}
+
+async function syncGscKeywordCounts({ apiUrl, token, startDate, endDate, hostToWebsite, integration }) {
+  const byPageCountry = new Map();
+
+  for (let startRow = 0; startRow < MAX_ROWS_PER_SYNC; startRow += GSC_PAGE_SIZE) {
+    const resp = await axios.post(
+      apiUrl,
+      {
+        startDate,
+        endDate,
+        dimensions: ['page', 'country', 'query'],
+        rowLimit: GSC_PAGE_SIZE,
+        startRow,
+      },
+      { headers: { Authorization: `Bearer ${token}` }, timeout: 30000 }
+    );
+
+    const rows = resp.data?.rows || [];
+    for (const row of rows) {
+      const [rawUrl, country3] = row.keys || [];
+      const norm = normalizePageUrl(rawUrl);
+      if (!norm) continue;
+      const websiteId = resolveWebsiteId(norm.host, hostToWebsite, integration);
+      if (!websiteId) continue;
+
+      const countryCode = toIso2(country3);
+      const pos = Number(row.position || 0);
+      const key = `${websiteId}|${norm.url}|${countryCode}`;
+      const bucket = byPageCountry.get(key) || {
+        websiteId,
+        pageUrl: norm.url,
+        countryCode,
+        top3: 0,
+        top10: 0,
+        top20: 0,
+        total: 0,
+      };
+      bucket.total += 1;
+      if (pos > 0 && pos <= 3) bucket.top3 += 1;
+      if (pos > 0 && pos <= 10) bucket.top10 += 1;
+      if (pos > 0 && pos <= 20) bucket.top20 += 1;
+      byPageCountry.set(key, bucket);
+    }
+    if (rows.length < GSC_PAGE_SIZE) break;
+  }
+
+  const ops = [];
+  for (const b of byPageCountry.values()) {
+    ops.push({
+      updateOne: {
+        filter: {
+          websiteId: b.websiteId,
+          pageUrl: b.pageUrl,
+          countryCode: b.countryCode,
+          granularity: 'daily',
+          source: 'gsc',
+        },
+        update: {
+          $set: {
+            keywordsTop3: b.top3,
+            keywordsTop10: b.top10,
+            keywordsTop20: b.top20,
+            totalTrackedKeywords: b.total,
+            syncedAt: new Date(),
+          },
+        },
+        upsert: false,
+      },
+    });
+    if (ops.length >= 500) {
+      await SeoPageAnalytics.bulkWrite(ops.splice(0, ops.length), { ordered: false });
+    }
+  }
+  if (ops.length) {
+    await SeoPageAnalytics.bulkWrite(ops, { ordered: false });
+  }
 }
 
 async function runGa4Report(apiUrl, token, body) {
@@ -344,9 +437,65 @@ async function syncGoogleAnalytics4(integration) {
     if (rows.length < GA4_PAGE_SIZE) break;
   }
 
+  // Enrich matching GA4 page rows with real deviceCategory breakdown (non-fatal)
+  try {
+    await syncGa4DeviceBreakdown({ apiUrl, token, days, hostToWebsite, integration, grouped });
+  } catch (devErr) {
+    console.warn('[SEO GA4] Device breakdown enrichment skipped:', devErr.message);
+  }
+
   const stateCount = await syncGa4IndiaStates({ apiUrl, token, days, hostToWebsite, integration });
   const pageCount = await writeAnalytics(grouped, 'ga4', integration, pageLookup);
   return pageCount + stateCount;
+}
+
+async function syncGa4DeviceBreakdown({ apiUrl, token, days, hostToWebsite, integration, grouped }) {
+  for (let offset = 0; offset < MAX_ROWS_PER_SYNC; offset += GA4_PAGE_SIZE) {
+    const resp = await runGa4Report(apiUrl, token, {
+      dateRanges: [{ startDate: `${days}daysAgo`, endDate: 'today' }],
+      dimensions: [
+        { name: 'hostName' },
+        { name: 'landingPagePlusQueryString' },
+        { name: 'countryId' },
+        { name: 'deviceCategory' },
+        { name: 'date' },
+      ],
+      metrics: [{ name: 'activeUsers' }],
+      dimensionFilter: {
+        filter: {
+          fieldName: 'sessionDefaultChannelGroup',
+          stringFilter: { matchType: 'EXACT', value: 'Organic Search' },
+        },
+      },
+      limit: GA4_PAGE_SIZE,
+      offset,
+    });
+
+    const rows = resp.data?.rows || [];
+    for (const row of rows) {
+      const [host, landing, country, deviceCategory, rawDate] = (row.dimensionValues || []).map((d) => d.value);
+      if (!rawDate) continue;
+      const norm = normalizePageUrl(landing || '/', host);
+      if (!norm) continue;
+      const websiteId = resolveWebsiteId(norm.host, hostToWebsite, integration);
+      if (!websiteId) continue;
+
+      const countryCode = toIso2(country);
+      const key = `${websiteId}|${norm.url}|${countryCode}|${rawDate}`;
+      const entry = grouped.get(key);
+      if (!entry) continue;
+
+      if (!entry.deviceBreakdown) {
+        entry.deviceBreakdown = { desktop: 0, mobile: 0, tablet: 0 };
+      }
+      const users = Number(row.metricValues?.[0]?.value || 0);
+      const cat = String(deviceCategory || '').toLowerCase();
+      if (cat === 'desktop') entry.deviceBreakdown.desktop += users;
+      else if (cat === 'mobile') entry.deviceBreakdown.mobile += users;
+      else if (cat === 'tablet') entry.deviceBreakdown.tablet += users;
+    }
+    if (rows.length < GA4_PAGE_SIZE) break;
+  }
 }
 
 async function syncGa4IndiaStates({ apiUrl, token, days, hostToWebsite, integration }) {

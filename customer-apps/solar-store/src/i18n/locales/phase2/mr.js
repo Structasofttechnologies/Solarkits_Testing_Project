@@ -350,7 +350,7 @@ const phase2Mr = {
   cart_res_expired_title: 'आरक्षण समाप्त झाले',
   cart_res_expired_desc: 'तुमचे सोलर पॅनेल आरक्षण समाप्त झाले आहे आणि तुमचे कार्ट रिकामे केले गेले आहे.',
   cart_subtitle: 'चेकआउटपूर्वी तुमच्या निवडलेल्या सोलर किट्स तपासा आणि व्यवस्थापित करा',
-  cart_in_cart_count: 'कार्टमध्ये {count} {unit}',
+  cart_in_cart_count: 'कार्टमध्ये {unit}',
   cart_timer_critical_title: '⚠️ आरक्षण खूप लवकर संपत आहे!',
   cart_timer_urgent_title: '⏳ आरक्षण लवकरच संपेल',
   cart_timer_ok_title: '✅ सोलर पॅनेल स्टॉक तुमच्यासाठी आरक्षित आहे',

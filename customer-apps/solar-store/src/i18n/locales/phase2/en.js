@@ -350,7 +350,7 @@ const phase2En = {
   cart_res_expired_title: 'Reservation Expired',
   cart_res_expired_desc: 'Your solar panel reservation has expired and your cart has been cleared.',
   cart_subtitle: 'Review and manage your selected solar kits before checkout',
-  cart_in_cart_count: '{count} {unit} in cart',
+  cart_in_cart_count: '{unit} in cart',
   cart_timer_critical_title: '⚠️ Reservation expiring very soon!',
   cart_timer_urgent_title: '⏳ Reservation expiring soon',
   cart_timer_ok_title: '✅ Solar panel inventory reserved for you',

@@ -18,6 +18,7 @@ export default function Cart() {
   const dispatch = useDispatch();
   const totalItems = useSelector(selectCartTotalItems);
   const cartItems = useSelector(selectCartItems);
+  const totalKits = cartItems.length;
   const cartExpiryTime = useSelector(selectCartExpiryTime);
 
   const [secondsLeft, setSecondsLeft] = useState(null);
@@ -133,12 +134,12 @@ export default function Cart() {
               {t("cart_subtitle")}
             </p>
           </div>
-          {totalItems > 0 && (
+          {totalKits > 0 && (
             <div className="bg-primary/10 dark:bg-info/10 border border-primary/20 dark:border-info/20 px-4 py-2 rounded-xl">
               <span className="text-sm font-semibold text-primary dark:text-info">
                 {t("cart_in_cart_count", {
-                  count: totalItems,
-                  unit: totalItems === 1 ? t("kc_kit_singular", { count: totalItems }) : t("kc_kit_plural", { count: totalItems }),
+                  count: totalKits,
+                  unit: totalKits === 1 ? t("kc_kit_singular", { count: totalKits }) : t("kc_kit_plural", { count: totalKits }),
                 })}
               </span>
             </div>
