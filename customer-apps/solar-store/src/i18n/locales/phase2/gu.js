@@ -350,7 +350,7 @@ const phase2Gu = {
   cart_res_expired_title: 'આરક્ષણ સમાપ્ત થયું',
   cart_res_expired_desc: 'તમારું સોલર પેનલ આરક્ષણ સમાપ્ત થઈ ગયું છે અને તમારું કાર્ટ ખાલી કરવામાં આવ્યું છે.',
   cart_subtitle: 'ચેકઆઉટ પહેલાં તમારા પસંદ કરેલ સોલર કિટ્સ તપાસો અને સંચાલિત કરો',
-  cart_in_cart_count: 'કાર્ટમાં {count} {unit}',
+  cart_in_cart_count: 'કાર્ટમાં {unit}',
   cart_timer_critical_title: '⚠️ આરક્ષણ ખૂબ જલ્દી સમાપ્ત થઈ રહ્યું છે!',
   cart_timer_urgent_title: '⏳ આરક્ષણ ટૂંક સમયમાં સમાપ્ત થશે',
   cart_timer_ok_title: '✅ સોલર પેનલ સ્ટોક તમારા માટે આરક્ષિત છે',

@@ -350,7 +350,7 @@ const phase2Hi = {
   cart_res_expired_title: 'आरक्षण समाप्त हो गया',
   cart_res_expired_desc: 'आपका सोलर पैनल आरक्षण समाप्त हो गया है और कार्ट खाली कर दिया गया है।',
   cart_subtitle: 'चेकआउट से पहले अपनी चयनित सोलर किट्स देखें और प्रबंधित करें',
-  cart_in_cart_count: 'कार्ट में {count} {unit}',
+  cart_in_cart_count: 'कार्ट में {unit}',
   cart_timer_critical_title: '⚠️ आरक्षण बहुत जल्द समाप्त होने वाला है!',
   cart_timer_urgent_title: '⏳ आरक्षण जल्द समाप्त होगा',
   cart_timer_ok_title: '✅ सोलर पैनल स्टॉक आपके लिए आरक्षित है',
