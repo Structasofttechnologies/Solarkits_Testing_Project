@@ -1643,24 +1643,26 @@ export default function CheckOut() {
       return;
     }
 
-    if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
-      failSubmit(t("co_err_site_addr"));
-      return;
-    }
+    if (fulfillmentMode === "direct_site") {
+      if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
+        failSubmit(t("co_err_site_addr"));
+        return;
+      }
 
-    if (isLooseCheckout && looseStateDistricts.length > 0 && !deliveryAddress.district_name?.trim()) {
-      failSubmit(`Please select a delivery district in ${activeLooseStateName || "your state"}.`);
-      return;
-    }
+      if (isLooseCheckout && looseStateDistricts.length > 0 && !deliveryAddress.district_name?.trim()) {
+        failSubmit(`Please select a delivery district in ${activeLooseStateName || "your state"}.`);
+        return;
+      }
 
-    if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
-      failSubmit(pincodeValidationError || t("co_err_valid_pin"));
-      return;
-    }
+      if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
+        failSubmit(pincodeValidationError || t("co_err_valid_pin"));
+        return;
+      }
 
-    if (!deliveryAddress.contact_phone || !deliveryAddress.contact_phone.trim()) {
-      failSubmit("Please enter a valid site contact phone number.");
-      return;
+      if (!deliveryAddress.contact_phone || !deliveryAddress.contact_phone.trim()) {
+        failSubmit("Please enter a valid site contact phone number.");
+        return;
+      }
     }
 
     if (!utrNumber.trim() || utrValidationError) {
@@ -1776,13 +1778,15 @@ export default function CheckOut() {
         return;
       }
 
-      if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
-        dispatch(setAlert({ type: "error", message: t("co_err_site_addr") }));
-        return;
-      }
-      if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
-        dispatch(setAlert({ type: "error", message: pincodeValidationError || t("co_err_valid_pin") }));
-        return;
+      if (fulfillmentMode === "direct_site") {
+        if (!deliveryAddress.line || !deliveryAddress.line.trim()) {
+          dispatch(setAlert({ type: "error", message: t("co_err_site_addr") }));
+          return;
+        }
+        if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
+          dispatch(setAlert({ type: "error", message: pincodeValidationError || t("co_err_valid_pin") }));
+          return;
+        }
       }
 
       if (hasMixedCheckoutTypes) {
@@ -1816,22 +1820,44 @@ export default function CheckOut() {
       }
 
 
+      const activeSelectedEpcWh = isLooseCheckout
+        ? (stateMatchedEpcWarehouses.find((w) => String(w._id || w.id) === String(selectedEpcWarehouseId)) || stateMatchedEpcWarehouses[0] || null)
+        : null;
+      const activeSelectedServingWh = !isLooseCheckout
+        ? (servingWarehouses.find((w) => String(w.warehouse_id || w._id || w.id || w.warehouse_code) === String(selectedWarehouseId)) || servingWarehouses[0] || null)
+        : null;
+      const useWarehouseAddress = fulfillmentMode === "epc_warehouse";
+
       const addressData = {
-        line: deliveryAddress.line.trim(),
-        address_line: deliveryAddress.line.trim(),
-        pincode: deliveryAddress.pincode.trim(),
-        district_name: deliveryAddress.district_name?.trim() || districtPincodeMeta.district?.name || selectedDistrict?.name || "",
+        line: (useWarehouseAddress
+          ? (activeSelectedEpcWh?.full_address || activeSelectedServingWh?.address || deliveryAddress.line || "")
+          : (deliveryAddress.line || "")).trim(),
+        address_line: (useWarehouseAddress
+          ? (activeSelectedEpcWh?.full_address || activeSelectedServingWh?.address || deliveryAddress.line || "")
+          : (deliveryAddress.line || "")).trim(),
+        pincode: (useWarehouseAddress
+          ? (activeSelectedEpcWh?.pincode || activeSelectedServingWh?.pincode || deliveryAddress.pincode || "")
+          : (deliveryAddress.pincode || "")).trim(),
+        district_name: (useWarehouseAddress
+          ? (activeSelectedEpcWh?.city || activeSelectedServingWh?.city || deliveryAddress.district_name || districtPincodeMeta.district?.name || selectedDistrict?.name || "")
+          : (deliveryAddress.district_name || districtPincodeMeta.district?.name || selectedDistrict?.name || "")).trim(),
         district_id: (isLooseCheckout && (selectedLooseDistrictObj?._id || selectedLooseDistrictObj?.id))
           ? (selectedLooseDistrictObj._id || selectedLooseDistrictObj.id)
           : (districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null),
         state_name: isLooseCheckout
-          ? (activeLooseStateName || deliveryAddress.state_name?.trim() || "")
-          : (deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || ""),
+          ? (activeLooseStateName || activeSelectedEpcWh?.state_name || deliveryAddress.state_name?.trim() || "")
+          : (useWarehouseAddress
+            ? (activeSelectedServingWh?.state_name || deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || "")
+            : (deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || "")),
         state_id: isLooseCheckout
           ? (activeLooseStateId || districtPincodeMeta.district?.state_id || null)
           : (epcDeliveryStateId || districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null),
-        contact_name: deliveryAddress.contact_name?.trim() || user?.name || "EPC Contractor",
-        contact_phone: deliveryAddress.contact_phone?.trim() || user?.whatsapp || user?.mobile || "",
+        contact_name: (useWarehouseAddress
+          ? (activeSelectedEpcWh?.contact_person || activeSelectedServingWh?.manager_name || deliveryAddress.contact_name || user?.name || "EPC Contractor")
+          : (deliveryAddress.contact_name || user?.name || "EPC Contractor")).trim(),
+        contact_phone: (useWarehouseAddress
+          ? (activeSelectedEpcWh?.mobile || activeSelectedServingWh?.manager_phone || deliveryAddress.contact_phone || user?.whatsapp || user?.mobile || "")
+          : (deliveryAddress.contact_phone || user?.whatsapp || user?.mobile || "")).trim(),
       };
 
       const formData = new FormData();
@@ -2563,8 +2589,8 @@ export default function CheckOut() {
                       <label className="block text-xs font-black uppercase tracking-wider text-text-secondary">
                         {t("co_select_fulfillment")} <span className="text-red-500">*</span>
                       </label>
-                      {/* Loose Qty Order: Show EPC's Own Profile Warehouse Card (no company warehouse lock) */}
-                      {isLooseCheckout ? (
+                      {/* Loose Qty Order: Show EPC's Own Profile Warehouse Card ONLY when Warehouse mode is selected */}
+                      {fulfillmentMode === "epc_warehouse" && (isLooseCheckout ? (
                         <div className="space-y-2.5">
                           {epcWarehousesLoading ? (
                             <div className="p-3.5 rounded-xl border border-border bg-surface-hover/50 text-xs text-text-secondary font-semibold">
@@ -2684,8 +2710,8 @@ export default function CheckOut() {
                             )}
                           </div>
                         );
-                      })()}
-                      {!isLooseCheckout && (
+                      })())}
+                      {fulfillmentMode === "epc_warehouse" && !isLooseCheckout && (
                         <EpcStateWarehouseSelector
                           statesList={epcStatesList}
                           selectedStateId={epcDeliveryStateId || selectedState?.id || selectedState?._id || ""}
@@ -2774,6 +2800,8 @@ export default function CheckOut() {
                       </div>
                     </div>
 
+                    {fulfillmentMode === "direct_site" && (
+                      <>
                     <div>
                       <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
                         {t("co_site_street_label")} <span className="text-red-500">*</span>
@@ -2902,6 +2930,8 @@ export default function CheckOut() {
                         />
                       </div>
                     </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
