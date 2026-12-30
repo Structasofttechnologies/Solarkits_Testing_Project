@@ -646,6 +646,7 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                     <option value="whatsapp">WhatsApp Only</option>
                     <option value="email">Email Only</option>
                     <option value="both">Omnichannel (Both)</option>
+                    <option value="ai_voice">AI Voice</option>
                   </select>
 
                   {(filterState !== 'ALL' || filterCluster !== 'ALL' || filterEpcType !== 'ALL' || filterEpcSubtype !== 'ALL' || filterChannel !== 'ALL') && (
@@ -1003,6 +1004,7 @@ export default function MarketingDashboard({ panelMode = '', defaultTab = 'overv
                       <option value="email">Email</option>
                       <option value="whatsapp">WhatsApp</option>
                       <option value="both">Both (Omnichannel)</option>
+                      <option value="ai_voice">AI Voice</option>
                     </select>
 
                     <select

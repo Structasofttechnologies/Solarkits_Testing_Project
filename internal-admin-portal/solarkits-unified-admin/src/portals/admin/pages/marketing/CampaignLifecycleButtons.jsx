@@ -35,6 +35,22 @@ const LIFECYCLE_ACTIONS = [
     cls: 'bg-rose-50 text-rose-700 hover:bg-rose-100 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
   },
   {
+    showFor: (status) => status === 'running',
+    action: 'pause_edit',
+    label: 'Pause & Edit',
+    title: 'Pause Campaign Safely & Open Editor (Already-sent recipients stay safe)',
+    Icon: FaEdit,
+    cls: 'bg-sky-50 text-sky-700 hover:bg-sky-100 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800'
+  },
+  {
+    showFor: (status) => status === 'paused',
+    action: 'edit',
+    label: 'Edit',
+    title: 'Edit Paused Campaign Safely (Already-sent recipients preserved, Resume anytime)',
+    Icon: FaEdit,
+    cls: 'bg-sky-50 text-sky-700 hover:bg-sky-100 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800'
+  },
+  {
     showFor: (status) => status === 'draft',
     action: 'edit',
     label: 'Edit Draft',
@@ -43,7 +59,7 @@ const LIFECYCLE_ACTIONS = [
     cls: 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600'
   },
   {
-    showFor: (status) => ['scheduled', 'paused', 'cancelled', 'failed'].includes(status),
+    showFor: (status) => ['scheduled', 'cancelled', 'failed'].includes(status),
     action: 'draft',
     label: 'Edit & Move to Draft',
     title: 'Move to Draft & Open Campaign Editor',

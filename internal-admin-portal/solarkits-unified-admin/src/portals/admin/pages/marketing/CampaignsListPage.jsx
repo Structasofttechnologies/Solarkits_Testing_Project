@@ -237,6 +237,19 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
       navigate(`${panelPrefix}/create-campaign?edit=${id}`);
       return;
     }
+    if (action === 'pause_edit') {
+      setActingId(id);
+      setBanner(null);
+      try {
+        await marketingHttp.post(`/campaigns/${id}/pause`);
+        navigate(`${panelPrefix}/create-campaign?edit=${id}`);
+      } catch (err) {
+        setBanner({ type: 'error', text: extractApiError(err, 'Failed to pause campaign for editing') });
+      } finally {
+        setActingId(null);
+      }
+      return;
+    }
     if (action === 'rerun') {
       const targetCamp = [...campaigns, ...archivedCampaigns].find((item) => item._id === id) || { _id: id };
       setRerunModalCamp(targetCamp);
@@ -336,7 +349,14 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
       : campaigns;
 
   const filtered = sourceListForView.filter((c) => {
-    if (filterType !== 'all' && c.campaign_type !== filterType) return false;
+    if (filterType !== 'all') {
+      const cType = String(c.campaign_type || '').toLowerCase();
+      if (filterType === 'ai_voice') {
+        if (!['ai_voice', 'voice', 'ai_calling'].includes(cType)) return false;
+      } else if (cType !== filterType) {
+        return false;
+      }
+    }
     if (activeView === 'active' && !isScheduledView && filterStatus !== 'all' && c.status !== filterStatus) return false;
     if (filterObjective !== 'all' && c.campaign_objective !== filterObjective) return false;
     if (searchQuery) {
@@ -494,12 +514,17 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
               key={st.id}
               type="button"
               onClick={() => setFilterStatus(st.id)}
-              className={`px-3 py-1.5 rounded-full border cursor-pointer transition ${filterStatus === st.id
+              className={`px-3 py-1.5 rounded-full border cursor-pointer transition inline-flex items-center gap-1.5 ${filterStatus === st.id
                 ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                : st.id === 'running' && kpiSummary.runningCount > 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
                 }`}
             >
-              {st.label}
+              {st.id === 'running' && kpiSummary.runningCount > 0 && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              )}
+              <span>{st.label}</span>
             </button>
           ))}
         </div>
@@ -528,6 +553,7 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
             <option value="email">Email</option>
             <option value="whatsapp">WhatsApp</option>
             <option value="both">Both</option>
+            <option value="ai_voice">AI Voice</option>
           </select>
 
           <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 cursor-pointer">
@@ -622,6 +648,11 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
                       {c.campaign_type === 'both' && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 text-purple-600 font-semibold text-xs">
                           <FaBullhorn className="w-3 h-3" /> Both
+                        </span>
+                      )}
+                      {['ai_voice', 'voice', 'ai_calling'].includes(String(c.campaign_type || '').toLowerCase()) && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 font-semibold text-xs">
+                          AI Voice
                         </span>
                       )}
                     </td>

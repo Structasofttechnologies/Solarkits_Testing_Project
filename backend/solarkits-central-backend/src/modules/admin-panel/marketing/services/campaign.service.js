@@ -1952,12 +1952,18 @@ const processDueAutomationSteps = async () => {
   }
 };
 
+const invalidateCampaignMetaCache = (campaignId) => {
+  if (!campaignId) return;
+  _campaignMetaCache.delete(String(campaignId));
+};
+
 module.exports = {
   resolveBackendBaseUrl,
   buildUtmDestinationUrl,
   buildTrackedCtaUrl,
   buildWaTrackingVars,
   prepareEmailHtmlWithTracking,
+  invalidateCampaignMetaCache,
   launchCampaign,
   dispatchCampaignRecipientJob,
   finalizeCampaignIfComplete,

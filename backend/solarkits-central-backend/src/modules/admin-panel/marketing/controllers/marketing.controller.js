@@ -420,12 +420,12 @@ const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_
         getIndiaStates(),
         skipDistrictsFlag ? Promise.resolve([]) : GeoLevel2.find(districtQuery).select('name level_1 cluster area_type').sort({ name: 1 }).lean().catch(warnRes('GeoLevel2', [])),
         FranchiseeCluster.find(clusterQuery).select('cluster_name cluster_code state_id state_name district_ids district_names status').sort({ cluster_name: 1 }).lean().catch(warnRes('FranchiseeCluster', [])),
-        CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } })
-          .select('warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code')
+        CompanyWarehouse.find({ deleted_at: null, is_active: true })
+          .select('warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code is_active')
           .sort({ warehouse_name: 1 })
           .lean()
           .catch(warnRes('CompanyWarehouse', [])),
-        WarehouseClusterMapping.find({ deleted_at: null }).select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters').lean().catch(warnRes('WarehouseClusterMapping', [])),
+        WarehouseClusterMapping.find({ deleted_at: null, status: { $ne: 'Inactive' } }).select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters status').lean().catch(warnRes('WarehouseClusterMapping', [])),
         skipKitsFlag
           ? Promise.resolve([])
           : WarehouseComboKit.find(kitQuery)
@@ -2051,7 +2051,14 @@ const getCampaigns = async (req, res) => {
     } else if (archived !== 'all') {
       filter.is_archived = { $ne: true };
     }
-    if (type) filter.campaign_type = type;
+    if (type) {
+      const cleanType = String(type).trim().toLowerCase();
+      if (cleanType === 'ai_voice') {
+        filter.campaign_type = { $in: ['ai_voice', 'voice', 'ai_calling'] };
+      } else if (cleanType !== 'all') {
+        filter.campaign_type = cleanType;
+      }
+    }
     if (objective) filter.campaign_objective = objective;
     if (view === 'scheduled') {
       filter.status = 'scheduled';
@@ -2616,18 +2623,71 @@ const updateCampaign = async (req, res) => {
     if (!campaign) {
       return res.status(404).json({ success: false, message: 'Campaign not found' });
     }
-    if (campaign.status === 'running') {
-      return res.status(400).json({ success: false, message: 'Cannot edit a running campaign. Pause it first.' });
-    }
 
-    const { launch_immediately, refresh_audience, ...updateFields } = req.body || {};
+    const previousStatus = String(campaign.status || 'draft').toLowerCase();
+    const wasRunning = previousStatus === 'running';
+    const wasPausedOrRunning = wasRunning || previousStatus === 'paused';
+
+    const { launch_immediately, resume_after_save, refresh_audience, edit_note, ...updateFields } = req.body || {};
     if (updateFields.campaign_type) {
       updateFields.campaign_type = String(updateFields.campaign_type).toLowerCase();
     }
+
+    // Track meaningful changed fields for audit trail
+    const TRACKED_EDIT_FIELDS = [
+      'campaign_name', 'campaign_type', 'campaign_objective', 'purpose',
+      'email_sender_id', 'whatsapp_sender_id', 'sender_email',
+      'email_template_id', 'whatsapp_template_id',
+      'email_subject', 'email_subject_override', 'email_html_content', 'email_html_override',
+      'whatsapp_body_override', 'dynamic_data_config',
+      'destination_url', 'cta_buttons', 'coupon_code',
+      'send_mode', 'repeat_frequency', 'repeat_day', 'send_time', 'scheduled_at', 'start_date',
+      'state_names', 'cluster_names', 'group_names', 'budget', 'target_leads', 'target_conversions',
+      'automation_steps', 'followup_rules', 'goal_event', 'owner_name'
+    ];
+    const changedFields = [];
+    for (const key of TRACKED_EDIT_FIELDS) {
+      if (updateFields[key] === undefined) continue;
+      const beforeStr = JSON.stringify(campaign[key] ?? null);
+      const afterStr = JSON.stringify(updateFields[key] ?? null);
+      if (beforeStr !== afterStr) changedFields.push(key);
+    }
+
+    // If currently running, safely pause queue jobs first so in-flight recipients never get mixed/duplicate state
+    if (wasRunning) {
+      emailQueueService.clearCampaignJobs(campaign._id);
+      if (typeof campaignService.invalidateCampaignMetaCache === 'function') {
+        campaignService.invalidateCampaignMetaCache(campaign._id);
+      }
+      campaign.status = 'paused';
+      campaign.paused_at = new Date();
+    }
+
+    // Never allow client edit payload to overwrite protected status directly on a running/paused campaign
+    const requestedStatus = updateFields.status;
+    delete updateFields.status;
+    delete updateFields.recipients;
+    delete updateFields.recipients_storage;
+    delete updateFields.run_history;
+    delete updateFields.edit_history;
     Object.assign(campaign, updateFields);
 
-    // Recompute audience if targeting criteria updated and campaign is still editable (draft/scheduled)
-    if (['draft', 'scheduled'].includes(campaign.status) && refresh_audience !== false) {
+    if (!wasPausedOrRunning && requestedStatus && ['draft', 'scheduled'].includes(String(requestedStatus).toLowerCase())) {
+      campaign.status = String(requestedStatus).toLowerCase();
+    } else if (wasPausedOrRunning) {
+      campaign.status = 'paused';
+    }
+
+    // Check if any recipients were already dispatched so we NEVER wipe delivery progress during mid-run edits
+    const hasDispatchedRecipients = campaign.recipients_storage === 'external'
+      ? (await MarketingCampaignRecipient.countDocuments({
+        campaign_id: campaign._id,
+        status: { $in: ['sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'] }
+      }).catch(() => 0)) > 0
+      : (Number(campaign.stats?.messages_sent || 0) > 0);
+
+    // Recompute audience ONLY for unstarted draft/scheduled campaigns (never wipe live running/paused progress!)
+    if (!wasPausedOrRunning && !hasDispatchedRecipients && ['draft', 'scheduled'].includes(campaign.status) && refresh_audience !== false) {
       const audience = await audienceService.resolveAudience({
         segment_id: campaign.segment_id || null,
         epc_groups: campaign.epc_groups,
@@ -2695,16 +2755,45 @@ const updateCampaign = async (req, res) => {
       }
     }
 
+    const shouldResume = Boolean(resume_after_save === true || launch_immediately === true);
+    campaign.edit_history = Array.isArray(campaign.edit_history) ? campaign.edit_history : [];
+    campaign.edit_history.push({
+      edited_at: new Date(),
+      edited_by_id: req.user?.id ? String(req.user.id) : null,
+      edited_by_name: req.user?.name || req.user?.email || 'Admin',
+      previous_status: previousStatus,
+      new_status: shouldResume ? 'running' : campaign.status,
+      auto_paused: wasRunning,
+      resumed_after_edit: shouldResume && wasPausedOrRunning,
+      changed_fields: changedFields.slice(0, 30),
+      note: String(edit_note || (wasRunning ? 'Auto-paused for live edit' : (wasPausedOrRunning ? 'Edited while paused (already-sent recipients preserved)' : 'Campaign updated'))).slice(0, 240)
+    });
+
     await campaign.save();
+    if (typeof campaignService.invalidateCampaignMetaCache === 'function') {
+      campaignService.invalidateCampaignMetaCache(campaign._id);
+    }
 
     let launchResult = null;
-    if (launch_immediately === true) {
-      launchResult = await campaignService.launchCampaign(campaign._id, { req });
+    if (shouldResume) {
+      launchResult = await campaignService.launchCampaign(campaign._id, {
+        req,
+        skipInitialAudienceRefresh: wasPausedOrRunning || hasDispatchedRecipients
+      });
     }
     flushMarketingCampaignCaches();
 
     const fresh = await MarketingCampaign.findById(campaign._id).select('-recipients').lean();
-    res.json({ success: true, data: fresh, launchResult, message: launch_immediately ? 'Campaign updated and launched' : 'Campaign updated' });
+    res.json({
+      success: true,
+      data: fresh,
+      launchResult,
+      auto_paused: wasRunning,
+      preserved_sent_recipients: wasPausedOrRunning || hasDispatchedRecipients,
+      message: shouldResume
+        ? (wasPausedOrRunning ? 'Campaign updated & resumed safely (already-sent recipients skipped).' : 'Campaign updated and launched.')
+        : (wasRunning ? 'Running campaign paused & updated safely. Click Resume when ready.' : 'Campaign updated safely.')
+    });
   } catch (error) {
     res.status(error.statusCode || 400).json({
       success: false,
@@ -3133,7 +3222,7 @@ const getCampaignLogs = async (req, res) => {
   try {
     const [campaign, logs, allVisits] = await Promise.all([
       MarketingCampaign.findById(req.params.id)
-        .select('campaign_name campaign_code panel campaign_type campaign_objective coupon_code status send_mode repeat_frequency send_time scheduled_at next_run_at is_archived recipients_storage stats delivery_summary last_error total_recipients recipients run_count last_run_at run_history owner_name owner_email sender_email state_names cluster_names start_date end_date created_at')
+        .select('campaign_name campaign_code panel campaign_type campaign_objective coupon_code status send_mode repeat_frequency send_time scheduled_at next_run_at is_archived recipients_storage stats delivery_summary last_error total_recipients recipients run_count last_run_at run_history edit_history owner_name owner_email sender_email state_names cluster_names start_date end_date created_at')
         .lean(),
       MarketingDeliveryLog.find({ campaign_id: req.params.id })
         .sort({ dispatched_at: -1 })
@@ -3583,6 +3672,7 @@ const getCampaignLogs = async (req, res) => {
           run_count: Number(campaign.run_count || (campaign.stats?.messages_sent > 0 ? 1 : 0)),
           last_run_at: campaign.last_run_at || campaign.start_date || campaign.created_at,
           run_history: campaign.run_history || [],
+          edit_history: campaign.edit_history || [],
           owner_name: campaign.owner_name || '',
           owner_email: campaign.owner_email || '',
           sender_email: campaign.sender_email || '',
@@ -5161,7 +5251,7 @@ const getAudienceList = async (req, res) => {
       }
 
       const promise = (async () => {
-        const [orders, dbEpcs, dbLeads, adminEpcCompanies, convertedMarketingLeads, clusters, unsubs, geoResolver] = await Promise.all([
+        const [orders, dbEpcs, dbLeads, adminEpcCompanies, convertedMarketingLeads, clusters, unsubs, geoResolver, activeWarehouses, warehouseMappings] = await Promise.all([
       EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
         .select('epc_id delivery_address customer_phone customer_email created_at')
         .lean()
@@ -5193,8 +5283,101 @@ const getAudienceList = async (req, res) => {
         : [],
       FranchiseeCluster.find({ deleted_at: null, is_active: true }).select('cluster_name state_name district_names').lean().catch(() => []),
       MarketingUnsubscribe.find({ is_active: true }).select('email phone').lean().catch(() => []),
-      buildGeoAndClusterResolver().catch(() => null)
+      buildGeoAndClusterResolver().catch(() => null),
+      CompanyWarehouse.find({ deleted_at: null, is_active: true })
+        .select('_id warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code is_active')
+        .sort({ warehouse_name: 1 })
+        .lean()
+        .catch(() => []),
+      WarehouseClusterMapping.find({ deleted_at: null, status: { $ne: 'Inactive' } })
+        .select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters status')
+        .lean()
+        .catch(() => [])
     ]);
+
+    const activeWhById = new Map();
+    const activeWhByCode = new Map();
+    const activeWhByName = new Map();
+    for (const wh of activeWarehouses) {
+      const normalized = {
+        _id: String(wh._id),
+        id: String(wh._id),
+        warehouse_name: wh.warehouse_name || wh.warehouse_code || '',
+        warehouse_code: wh.warehouse_code || '',
+        warehouse_type: wh.warehouse_type || 'company',
+        level_1: wh.level_1 ? String(wh.level_1) : null,
+        state_name: (wh.level_1 && geoResolver?.stateById?.get(String(wh.level_1))?.name) || '',
+        address: wh.address || '',
+        status_code: wh.status_code || 'active',
+        is_active: true,
+        clusters: []
+      };
+      activeWhById.set(normalized._id, normalized);
+      if (normalized.warehouse_code) activeWhByCode.set(normalized.warehouse_code.toLowerCase().trim(), normalized);
+      if (normalized.warehouse_name) activeWhByName.set(normalized.warehouse_name.toLowerCase().trim(), normalized);
+    }
+
+    const whByClusterCode = new Map();
+    const whByClusterName = new Map();
+    const whByDistrict = new Map();
+    const whByState = new Map();
+
+    for (const m of warehouseMappings) {
+      const wh =
+        (m.warehouse_id && activeWhById.get(String(m.warehouse_id))) ||
+        (m.warehouse_code && activeWhByCode.get(String(m.warehouse_code).toLowerCase().trim())) ||
+        (m.warehouse_name && activeWhByName.get(String(m.warehouse_name).toLowerCase().trim())) ||
+        null;
+      if (!wh) continue; // Ignore mappings pointing to inactive/deleted warehouses
+
+      for (const st of m.states || []) {
+        const stTok = cleanStateToken(st);
+        if (stTok && !whByState.has(stTok)) whByState.set(stTok, wh);
+        if (!wh.state_name && st) wh.state_name = String(st).trim();
+      }
+      for (const fc of m.franchise_clusters || []) {
+        if (fc.cluster_name && !wh.clusters.includes(fc.cluster_name)) {
+          wh.clusters.push(fc.cluster_name);
+        }
+        const ccTok = cleanGeoToken(fc.cluster_code || '');
+        if (ccTok && !whByClusterCode.has(ccTok)) whByClusterCode.set(ccTok, wh);
+        const cnTok = cleanGeoToken(fc.cluster_name || '');
+        if (cnTok && !whByClusterName.has(cnTok)) whByClusterName.set(cnTok, wh);
+        if (fc.state_name) {
+          const stTok = cleanStateToken(fc.state_name);
+          if (stTok && !whByState.has(stTok)) whByState.set(stTok, wh);
+        }
+        for (const dn of fc.district_names || []) {
+          const dTok = cleanGeoToken(dn);
+          if (dTok && !whByDistrict.has(dTok)) whByDistrict.set(dTok, wh);
+        }
+      }
+    }
+
+    const resolveActiveWarehouse = ({ stateName = '', districtName = '', clusterName = '', clusterCode = '', rawWarehouseName = '' } = {}) => {
+      const ccTok = cleanGeoToken(clusterCode);
+      if (ccTok && whByClusterCode.has(ccTok)) return whByClusterCode.get(ccTok);
+
+      const cnTok = cleanGeoToken(clusterName);
+      if (cnTok && whByClusterName.has(cnTok)) return whByClusterName.get(cnTok);
+      // Also try raw clusterName in case it actually holds a cluster code like 'RJ-01'
+      if (cnTok && whByClusterCode.has(cnTok)) return whByClusterCode.get(cnTok);
+
+      const dTok = cleanGeoToken(districtName);
+      if (dTok && whByDistrict.has(dTok)) return whByDistrict.get(dTok);
+
+      const stTok = cleanStateToken(stateName);
+      if (stTok && whByState.has(stTok)) return whByState.get(stTok);
+
+      const rawKey = String(rawWarehouseName || '').toLowerCase().trim();
+      if (rawKey) {
+        if (activeWhByName.has(rawKey)) return activeWhByName.get(rawKey);
+        if (activeWhByCode.has(rawKey)) return activeWhByCode.get(rawKey);
+      }
+      return null;
+    };
+
+    const activeWarehousesSummary = Array.from(activeWhById.values());
 
     const epcIds = dbEpcs.map((e) => e._id);
     const [prefs, consents] = epcIds.length > 0
@@ -5243,6 +5426,12 @@ const getAudienceList = async (req, res) => {
         ? geoResolver.resolve({ stateName: acc.state_name || '', districtName: acc.district_name || '' })
         : { state: acc.state_name || '', district: acc.district_name || '', cluster_name: '' };
       const clusterName = resolved.cluster_name || districtToCluster.get(String(acc.district_name || '').toLowerCase().trim()) || acc.district_name || 'Unmapped';
+      const resolvedWh = resolveActiveWarehouse({
+        stateName: resolved.state || acc.state_name || '',
+        districtName: resolved.district || acc.district_name || '',
+        clusterName,
+        clusterCode: resolved.cluster_code || ''
+      });
 
       combined.push({
         _id: String(acc._id),
@@ -5256,7 +5445,10 @@ const getAudienceList = async (req, res) => {
         state: resolved.state || acc.state_name || 'Not Specified',
         district: resolved.district || acc.district_name || '',
         cluster: clusterName,
-        warehouse: resolved.cluster_name ? `${resolved.cluster_name} Depot` : '',
+        warehouse: resolvedWh?.warehouse_name || '',
+        warehouse_name: resolvedWh?.warehouse_name || '',
+        warehouse_code: resolvedWh?.warehouse_code || '',
+        warehouse_id: resolvedWh?._id || '',
         gstin: acc.gstin || null,
         lifetimeOrders: ordersCount,
         lastActive: acc.updated_at ? new Date(acc.updated_at).toLocaleDateString('en-IN') : 'Registered',
@@ -5281,6 +5473,13 @@ const getAudienceList = async (req, res) => {
         ? geoResolver.resolve({ stateName: lead.state_name || '', districtName: lead.district_name || '', clusterName: lead.cluster_code || lead.cluster_name || '' })
         : { state: lead.state_name || '', district: lead.district_name || '', cluster_name: '' };
       const clusterName = lead.cluster_name || resolved.cluster_name || districtToCluster.get(String(lead.district_name || '').toLowerCase().trim()) || lead.district_name || 'Unmapped';
+      const resolvedWh = resolveActiveWarehouse({
+        stateName: resolved.state || lead.state_name || '',
+        districtName: resolved.district || lead.district_name || '',
+        clusterName,
+        clusterCode: lead.cluster_code || resolved.cluster_code || '',
+        rawWarehouseName: lead.warehouse_name || ''
+      });
 
       combined.push({
         _id: String(lead._id),
@@ -5296,7 +5495,10 @@ const getAudienceList = async (req, res) => {
         district: resolved.district || lead.district_name || '',
         cluster: clusterName,
         cluster_code: lead.cluster_code || resolved.cluster_code || '',
-        warehouse: lead.warehouse_name || (clusterName && clusterName !== 'Unmapped' ? `${clusterName} Depot` : ''),
+        warehouse: resolvedWh?.warehouse_name || '',
+        warehouse_name: resolvedWh?.warehouse_name || '',
+        warehouse_code: resolvedWh?.warehouse_code || '',
+        warehouse_id: resolvedWh?._id || '',
         gstin: lead.gst_number || null,
         lifetimeOrders: ordersCount,
         lastActive: lead.lead_source === 'csv_dynamic_import' ? 'CSV Imported' : 'Lead Captured',
@@ -5325,6 +5527,12 @@ const getAudienceList = async (req, res) => {
         ? geoResolver.resolve({ stateName: stateNameRaw, districtName: comp.district_name || '', clusterName: comp.cluster_code || comp.cluster_name || '' })
         : { state: stateNameRaw, district: comp.district_name || '', cluster_name: '' };
       const clusterName = comp.cluster_name || resolved.cluster_name || districtToCluster.get(String(comp.district_name || '').toLowerCase().trim()) || comp.district_name || 'Unmapped';
+      const resolvedWh = resolveActiveWarehouse({
+        stateName: resolved.state || stateNameRaw || '',
+        districtName: resolved.district || comp.district_name || '',
+        clusterName,
+        clusterCode: comp.cluster_code || resolved.cluster_code || ''
+      });
 
       combined.push({
         _id: String(comp._id),
@@ -5340,7 +5548,10 @@ const getAudienceList = async (req, res) => {
         district: resolved.district || comp.district_name || '',
         cluster: clusterName,
         cluster_code: comp.cluster_code || resolved.cluster_code || '',
-        warehouse: clusterName && clusterName !== 'Unmapped' ? `${clusterName} Depot` : '',
+        warehouse: resolvedWh?.warehouse_name || '',
+        warehouse_name: resolvedWh?.warehouse_name || '',
+        warehouse_code: resolvedWh?.warehouse_code || '',
+        warehouse_id: resolvedWh?._id || '',
         gstin: comp.gst_number || null,
         lifetimeOrders: ordersCount,
         lastActive: comp.created_at ? new Date(comp.created_at).toLocaleDateString('en-IN') : (comp.source || 'Admin Upload'),
@@ -5366,6 +5577,12 @@ const getAudienceList = async (req, res) => {
         ? geoResolver.resolve({ stateName: lm.state_name || '', districtName: lm.district_name || '', clusterName: lm.cluster_code || lm.cluster_name || '' })
         : { state: lm.state_name || '', district: lm.district_name || '', cluster_name: '' };
       const clusterName = lm.cluster_name || resolved.cluster_name || districtToCluster.get(String(lm.district_name || '').toLowerCase().trim()) || lm.district_name || 'Unmapped';
+      const resolvedWh = resolveActiveWarehouse({
+        stateName: resolved.state || lm.state_name || '',
+        districtName: resolved.district || lm.district_name || '',
+        clusterName,
+        clusterCode: lm.cluster_code || resolved.cluster_code || ''
+      });
 
       combined.push({
         _id: String(lm._id),
@@ -5382,7 +5599,10 @@ const getAudienceList = async (req, res) => {
         district: resolved.district || lm.district_name || '',
         cluster: clusterName,
         cluster_code: lm.cluster_code || resolved.cluster_code || '',
-        warehouse: clusterName && clusterName !== 'Unmapped' ? `${clusterName} Depot` : '',
+        warehouse: resolvedWh?.warehouse_name || '',
+        warehouse_name: resolvedWh?.warehouse_name || '',
+        warehouse_code: resolvedWh?.warehouse_code || '',
+        warehouse_id: resolvedWh?._id || '',
         gstin: lm.gst_number || null,
         lifetimeOrders: ordersCount,
         lastActive: 'Converted EPC',
@@ -5463,7 +5683,7 @@ const getAudienceList = async (req, res) => {
       active_states_count: new Set(fullList.map((i) => i.state).filter((s) => s && s !== 'Not Specified')).size
     };
 
-    const snapshot = { fullList, stats, clusters: clusterSummary };
+    const snapshot = { fullList, stats, clusters: clusterSummary, warehouses: activeWarehousesSummary };
     audienceListSnapshotCache.set('snapshot', snapshot);
     return snapshot;
       })().finally(() => {
@@ -5474,7 +5694,7 @@ const getAudienceList = async (req, res) => {
       return promise;
     };
 
-    const { fullList, stats, clusters: clusterSummary } = await loadAudienceSnapshot();
+    const { fullList, stats, clusters: clusterSummary, warehouses: activeWarehousesSummary } = await loadAudienceSnapshot();
     let filteredList = include_unsubscribed === 'true' ? fullList : fullList.filter((i) => !i.isUnsubscribed);
 
     if (search && search.trim()) {
@@ -5518,14 +5738,21 @@ const getAudienceList = async (req, res) => {
       filteredList = filteredList.filter((item) => matchesGroupTokens(item, groupTokens));
     }
     if (warehouse && warehouse !== 'ALL') {
-      filteredList = filteredList.filter((item) => (item.warehouse || '').toLowerCase().includes(warehouse.toLowerCase()));
+      const whTarget = String(warehouse).toLowerCase().trim();
+      filteredList = filteredList.filter((item) => {
+        const wName = (item.warehouse_name || item.warehouse || '').toLowerCase();
+        const wCode = (item.warehouse_code || '').toLowerCase();
+        const wId = (item.warehouse_id || '').toLowerCase();
+        return wId === whTarget || wCode === whTarget || wName === whTarget || wName.includes(whTarget);
+      });
     }
 
     res.json({
       success: true,
       audiences: filteredList,
       stats,
-      clusters: clusterSummary
+      clusters: clusterSummary,
+      warehouses: activeWarehousesSummary || []
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -5869,13 +6096,13 @@ const getCouponCatalogOptions = async (req, res) => {
         .sort({ cluster_name: 1 })
         .lean()
         .catch(() => []),
-      CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } })
-        .select('_id warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code')
+      CompanyWarehouse.find({ deleted_at: null, is_active: true })
+        .select('_id warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code is_active')
         .sort({ warehouse_name: 1 })
         .lean()
         .catch(() => []),
-      WarehouseClusterMapping.find({ deleted_at: null })
-        .select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters')
+      WarehouseClusterMapping.find({ deleted_at: null, status: { $ne: 'Inactive' } })
+        .select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters status')
         .lean()
         .catch(() => []),
       WarehouseComboKit.find({ deleted_at: null, is_active: { $ne: false } })

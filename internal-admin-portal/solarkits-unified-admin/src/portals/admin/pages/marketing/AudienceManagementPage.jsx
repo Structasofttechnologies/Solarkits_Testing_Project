@@ -165,6 +165,7 @@ export default function AudienceManagementPage() {
       if (res.data?.success && Array.isArray(res.data.audiences)) {
         setAudiences(res.data.audiences);
         if (res.data.stats) setStats(res.data.stats);
+        if (Array.isArray(res.data.warehouses)) setLiveWarehouses(res.data.warehouses);
       } else {
         setAudiences([]);
       }
@@ -261,9 +262,14 @@ export default function AudienceManagementPage() {
       matchesKitGroup = ids.includes(target) || names.includes(target) || (grpName && names.includes(grpName));
     }
 
-    const matchesWarehouse =
-      selectedWarehouse === 'ALL' ||
-      (item.warehouse || '').toLowerCase().includes(selectedWarehouse.toLowerCase());
+    const matchesWarehouse = (() => {
+      if (selectedWarehouse === 'ALL') return true;
+      const whTarget = String(selectedWarehouse).toLowerCase().trim();
+      const wName = (item.warehouse_name || item.warehouse || '').toLowerCase();
+      const wCode = (item.warehouse_code || '').toLowerCase();
+      const wId = (item.warehouse_id || '').toLowerCase();
+      return wId === whTarget || wCode === whTarget || wName === whTarget || wName.includes(whTarget);
+    })();
 
     return matchesSearch && matchesCategory && matchesSubtype && matchesKitGroup && matchesWarehouse;
   }, [search, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedWarehouse, groupsCatalog]);
@@ -309,14 +315,18 @@ export default function AudienceManagementPage() {
   }, [audiences, selectedState, selectedCluster]);
 
   const availableWarehouses = useMemo(() => {
-    const set = new Set();
-    liveWarehouses.forEach((w) => {
-      const code = w.warehouse_code || w.code || w.name;
-      if (code) set.add(code);
+    const map = new Map();
+    (liveWarehouses || []).forEach((w) => {
+      if (!w || w.is_active === false || w.is_active === 0) return;
+      const code = String(w.warehouse_code || w.code || '').trim();
+      const name = String(w.warehouse_name || w.name || code).trim();
+      const value = code || name;
+      if (!value || map.has(value.toLowerCase())) return;
+      const label = code && name && name !== code ? `${name} (${code})` : (name || code);
+      map.set(value.toLowerCase(), { value, name, code, label });
     });
-    audiences.forEach((a) => { if (a.warehouse) set.add(a.warehouse); });
-    return Array.from(set).sort();
-  }, [liveWarehouses, audiences]);
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [liveWarehouses]);
 
   // Exact geo filter matcher (also supports synthetic Unassigned / Unspecified buckets)
   const matchesTerritory = useCallback((item, stFilter, clFilter, distFilter) => {
@@ -908,7 +918,7 @@ export default function AudienceManagementPage() {
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-400 mb-1">Depot / Warehouse</label>
+            <label className="block text-[10px] font-bold text-slate-400 mb-1">Active Warehouse</label>
             <select
               value={selectedWarehouse}
               onChange={(e) => setSelectedWarehouse(e.target.value)}
@@ -916,7 +926,7 @@ export default function AudienceManagementPage() {
             >
               <option value="ALL">All Warehouses</option>
               {availableWarehouses.map((wh) => (
-                <option key={wh} value={wh}>{wh}</option>
+                <option key={wh.value} value={wh.value}>{wh.label}</option>
               ))}
             </select>
           </div>

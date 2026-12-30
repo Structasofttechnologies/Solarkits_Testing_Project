@@ -97,6 +97,20 @@ const campaignSchema = new mongoose.Schema(
         recipients_count: { type: Number, default: 0 }
       }
     ],
+    edit_history: [
+      {
+        _id: false,
+        edited_at: { type: Date, default: Date.now },
+        edited_by_id: { type: String, default: null },
+        edited_by_name: { type: String, default: 'Admin' },
+        previous_status: { type: String, default: null },
+        new_status: { type: String, default: null },
+        auto_paused: { type: Boolean, default: false },
+        resumed_after_edit: { type: Boolean, default: false },
+        changed_fields: [{ type: String }],
+        note: { type: String, default: '' }
+      }
+    ],
 
     status: {
       type: String,

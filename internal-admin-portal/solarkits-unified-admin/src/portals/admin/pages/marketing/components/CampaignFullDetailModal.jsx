@@ -41,6 +41,7 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
   const journeySummary = modalState?.journeySummary || {};
   const deliveryLogs = Array.isArray(modalState?.deliveryLogs) ? modalState.deliveryLogs : [];
   const runHistory = Array.isArray(campaign?.run_history) ? campaign.run_history : [];
+  const editHistory = Array.isArray(campaign?.edit_history) ? campaign.edit_history : [];
 
   const objective = String(campaign.campaign_objective || '').toLowerCase();
   const isOnboarding = objective === 'epc_onboarding';
@@ -233,7 +234,7 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                 {[
                   { id: 'journey', label: `${isOnboarding ? 'User Journey & Sign-Ups' : isLeadOrVisit ? 'User Journey & Leads' : 'User Journey & Purchases'} (${userJourneys.length})`, icon: FaUsers },
                   { id: 'cta', label: `CTA Button Breakdown (${modalState?.ctaAnalytics?.total_clicks || 0})`, icon: FaMousePointer },
-                  { id: 'runs', label: `Run History (${campaign.run_count || runHistory.length || 0}×)`, icon: FaHistory },
+                  { id: 'runs', label: `Run & Edit Trail (${campaign.run_count || runHistory.length || 0}× • ${editHistory.length} edits)`, icon: FaHistory },
                   { id: 'delivery', label: `Delivery Logs (${deliveryLogs.length})`, icon: FaListAlt }
                 ].map((t) => (
                   <button
@@ -461,6 +462,55 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                       </table>
                     </div>
                   )}
+
+                  {/* Edit / Mid-Run Audit Trail */}
+                  <div className="pt-2 space-y-2">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      Edit / Mid-Run Audit Trail ({editHistory.length})
+                    </h4>
+                    {editHistory.length === 0 ? (
+                      <div className="py-5 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                        No edits recorded yet. Every live/paused edit and resume will appear here.
+                      </div>
+                    ) : (
+                      <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[10px] font-bold">
+                            <tr>
+                              <th className="py-2.5 px-3">Edited At</th>
+                              <th className="py-2.5 px-3">Edited By</th>
+                              <th className="py-2.5 px-3">Status Flow</th>
+                              <th className="py-2.5 px-3">Changed Fields</th>
+                              <th className="py-2.5 px-3">Note</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {[...editHistory].reverse().map((eh, i) => (
+                              <tr key={i}>
+                                <td className="py-2.5 px-3 whitespace-nowrap">{formatDateTime(eh.edited_at)}</td>
+                                <td className="py-2.5 px-3 font-bold">{eh.edited_by_name || 'Admin'}</td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <span className="uppercase font-bold text-sky-700 dark:text-sky-300">
+                                    {eh.previous_status || '—'} → {eh.new_status || '—'}
+                                  </span>
+                                  {eh.auto_paused && (
+                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">Auto-Paused</span>
+                                  )}
+                                  {eh.resumed_after_edit && (
+                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">Resumed</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                                  {Array.isArray(eh.changed_fields) && eh.changed_fields.length > 0 ? eh.changed_fields.join(', ') : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] text-slate-500">{eh.note || '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
