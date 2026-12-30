@@ -512,6 +512,8 @@ export default function EpcPoAllocations() {
   const [reorderModal, setReorderModal] = useState(false);
   const [reorderOrder, setReorderOrder] = useState(null);
   const [reorderQty, setReorderQty] = useState(1);
+  const [reorderBaseQty, setReorderBaseQty] = useState(1);
+  const [reorderMultiplier, setReorderMultiplier] = useState(1);
   const [reorderUtr, setReorderUtr] = useState("");
   const [reorderBank, setReorderBank] = useState("");
   const [reorderDate, setReorderDate] = useState(new Date().toISOString().slice(0, 10));
@@ -967,7 +969,10 @@ export default function EpcPoAllocations() {
         : [5, 10, 15, 20, 25, 30];
 
     const firstValid = configuredLoose.find((q) => q <= remaining) || Math.min(configuredLoose[0] || 5, remaining);
-    setReorderQty(firstValid || Math.min(1, remaining));
+    const initQty = firstValid || Math.min(1, remaining);
+    setReorderBaseQty(initQty);
+    setReorderMultiplier(1);
+    setReorderQty(initQty);
     setReorderUtr("");
     setReorderBank("");
     setReorderDate(new Date().toISOString().slice(0, 10));
@@ -1092,41 +1097,8 @@ export default function EpcPoAllocations() {
     e.preventDefault();
     setReorderError("");
 
-    // Validate Step 1 Delivery Site Address
-    if (!reorderAddress.line.trim()) {
-      setReorderError("Please enter the Site Street Address / Plot / Industrial Area.");
-      return;
-    }
-    if (!reorderAddress.district_name.trim()) {
-      setReorderError("Please enter the Delivery District / City.");
-      return;
-    }
-    if (!reorderAddress.state_name.trim()) {
-      setReorderError("Please verify the Delivery State.");
-      return;
-    }
-    const cleanReorderPin = reorderAddress.pincode.trim();
-    if (!cleanReorderPin || !/^[1-9][0-9]{5}$/.test(cleanReorderPin)) {
-      setReorderError("Please select or enter a valid 6-digit Delivery PIN Code.");
-      return;
-    }
-    if (
-      reorderPincodeMeta.hasConfiguredPincodes &&
-      !reorderPincodeMeta.pincodes.some((p) => String(p.pincode).trim() === cleanReorderPin)
-    ) {
-      setReorderError(
-        `PIN code ${cleanReorderPin} does not belong to ${reorderPincodeMeta.district?.name || reorderAddress.district_name || "the selected district"}.`
-      );
-      return;
-    }
-    if (!reorderAddress.contact_name.trim()) {
-      setReorderError("Please enter the Site Contact Person Name.");
-      return;
-    }
-    if (!reorderAddress.contact_phone.trim()) {
-      setReorderError("Please enter the Site Contact Phone / WhatsApp number.");
-      return;
-    }
+    // PO Reorder strictly uses the parent PO's locked delivery location;
+    // EPC must request an Admin Delivery Amendment to change it.
 
     // Validate Step 2 Payment Verification (for offline transfer)
     if (reorderPaymentMethod !== "online" && !reorderUtr.trim()) {
@@ -1933,7 +1905,7 @@ export default function EpcPoAllocations() {
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-primary hover:opacity-90 text-white shadow-2xs transition-all cursor-pointer"
                                   >
                                     <FiPlus size={11} />
-                                    <span>{t("po_reorder")}</span>
+                                    <span>{((order.linked_repeat_orders || []).length > 0 || (order.fulfilled_quantity || 0) > 0) ? t("po_reorder") : "Start Order"}</span>
                                   </button>
                                 )}
 
@@ -1950,10 +1922,10 @@ export default function EpcPoAllocations() {
                                   <button
                                     type="button"
                                     onClick={() => handleOpenAmendModal(order)}
-                                    className="p-1 rounded-lg text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 border border-amber-300/60 transition-all cursor-pointer"
-                                    title="Request Formal PO Delivery Amendment"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:text-amber-300 border border-amber-300/70 transition-all cursor-pointer"
+                                    title="Change Delivery Location"
                                   >
-                                    <FiLock size={12} />
+                                    <span>Change Delivery Location</span>
                                   </button>
                                 )}
 
@@ -3120,17 +3092,33 @@ export default function EpcPoAllocations() {
                                       ? reorderOrder.loose_order_quantities
                                       : [5, 10, 15, 20, 25, 30];
 
+                                  const isAllRemainingSelected = reorderBaseQty === remaining && !configuredLoose.includes(remaining);
+                                  const activeBase = Math.max(1, Number(reorderBaseQty || configuredLoose[0] || 1));
+                                  const maxMultiplier = Math.max(1, Math.floor(remaining / activeBase));
+                                  const applyMultiplier = (nextRaw) => {
+                                    const parsed = parseInt(nextRaw, 10);
+                                    const clamped = Number.isNaN(parsed)
+                                      ? 1
+                                      : Math.max(1, Math.min(maxMultiplier, parsed));
+                                    setReorderMultiplier(clamped);
+                                    setReorderQty(Math.min(remaining, activeBase * clamped));
+                                  };
+
                                   return (
                                     <>
                                       {configuredLoose.map((lq) => {
                                         const isAvailable = lq <= remaining;
-                                        const isSelected = reorderQty === lq;
+                                        const isSelected = reorderBaseQty === lq && !isAllRemainingSelected;
                                         return (
                                           <button
                                             key={lq}
                                             type="button"
                                             disabled={!isAvailable}
-                                            onClick={() => setReorderQty(lq)}
+                                            onClick={() => {
+                                              setReorderBaseQty(lq);
+                                              setReorderMultiplier(1);
+                                              setReorderQty(lq);
+                                            }}
                                             className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${isSelected
                                               ? "bg-sky-600 text-white border-sky-600 shadow-md scale-105"
                                               : isAvailable
@@ -3145,14 +3133,65 @@ export default function EpcPoAllocations() {
                                       {remaining > 0 && !configuredLoose.includes(remaining) && (
                                         <button
                                           type="button"
-                                          onClick={() => setReorderQty(remaining)}
-                                          className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${reorderQty === remaining
+                                          onClick={() => {
+                                            setReorderBaseQty(remaining);
+                                            setReorderMultiplier(1);
+                                            setReorderQty(remaining);
+                                          }}
+                                          className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${isAllRemainingSelected
                                             ? "bg-primary text-white border-primary shadow-md scale-105"
                                             : "bg-surface hover:bg-surface-hover text-text-primary border-border"
                                             }`}
                                         >
                                           All Remaining ({remaining} KITS)
                                         </button>
+                                      )}
+
+                                      {/* Multiplier (× Quantity) Control */}
+                                      {remaining > 0 && (
+                                        <div className="w-full mt-2 p-2.5 rounded-xl bg-sky-500/5 border border-sky-500/25 flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2">
+                                            <span className="text-[11px] font-black text-text-primary">
+                                              × Quantity:
+                                            </span>
+                                            <div className="inline-flex items-center rounded-lg border border-border bg-surface overflow-hidden">
+                                              <button
+                                                type="button"
+                                                disabled={reorderMultiplier <= 1}
+                                                onClick={() => applyMultiplier(reorderMultiplier - 1)}
+                                                className="px-2.5 py-1 text-xs font-black text-text-primary hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                                title="Decrease multiplier"
+                                              >
+                                                −
+                                              </button>
+                                              <input
+                                                type="number"
+                                                min={1}
+                                                max={maxMultiplier}
+                                                value={reorderMultiplier}
+                                                disabled={maxMultiplier <= 1}
+                                                onChange={(e) => applyMultiplier(e.target.value)}
+                                                className="w-12 py-1 text-center text-xs font-black text-text-primary bg-surface outline-none border-x border-border disabled:opacity-60"
+                                                aria-label="Quantity multiplier"
+                                              />
+                                              <button
+                                                type="button"
+                                                disabled={reorderMultiplier >= maxMultiplier}
+                                                onClick={() => applyMultiplier(reorderMultiplier + 1)}
+                                                className="px-2.5 py-1 text-xs font-black text-text-primary hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                                title="Increase multiplier"
+                                              >
+                                                +
+                                              </button>
+                                            </div>
+                                            <span className="text-[10px] font-semibold text-text-muted">
+                                              (Max ×{maxMultiplier})
+                                            </span>
+                                          </div>
+                                          <span className="text-[11px] font-black px-2.5 py-1 rounded-lg bg-sky-600/10 text-sky-800 dark:text-sky-300 border border-sky-500/30">
+                                            {activeBase} × {reorderMultiplier} = {reorderQty} Kits
+                                          </span>
+                                        </div>
                                       )}
                                     </>
                                   );
@@ -3344,34 +3383,58 @@ export default function EpcPoAllocations() {
                             </div>
                           )}
 
-                          {/* 4. Step 1: Delivery Site Address */}
-                          <div className="p-5 rounded-2xl bg-surface border border-border shadow-xs space-y-4">
-                            {(reorderOrder?.delivery_location?.state_name || reorderOrder?.delivery_address?.state_name || reorderOrder?.locked_warehouse_id) && (
-                              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div className="flex items-start gap-2 flex-1 min-w-0">
-                                  <FiLock className="text-amber-600 shrink-0 mt-0.5" size={13} />
+                          {/* 4. Step 1: Locked PO Delivery Location (Read-Only) */}
+                          {(() => {
+                            const dl = reorderOrder?.delivery_location || {};
+                            const da = reorderOrder?.delivery_address || {};
+                            const lockedLine = dl.address || dl.line || da.line || reorderAddress.line || "";
+                            const lockedDistrict = dl.district_name || da.district_name || reorderAddress.district_name || "";
+                            const lockedState = dl.state_name || da.state_name || reorderAddress.state_name || "";
+                            const lockedPin = dl.pincode || da.pincode || reorderAddress.pincode || "";
+                            const lockedContact = dl.contact_person || da.contact_name || reorderAddress.contact_name || "";
+                            const lockedPhone = dl.contact_phone || da.contact_phone || reorderAddress.contact_phone || "";
+                            const lockedSiteLabel = dl.site_type === "epc_warehouse" ? "EPC Warehouse" : dl.site_type === "other" ? "Other Site" : dl.site_type === "project_site" ? "Project Site" : "";
+                            return (
+                              <div className="p-5 rounded-2xl bg-surface border border-border shadow-xs space-y-4">
+                                <div className="flex items-center justify-between pb-3 border-b border-border">
                                   <div>
-                                    <span className="font-black text-amber-900 dark:text-amber-200 block">
-                                      PO Locked Delivery Location:{" "}
-                                      {[
-                                        reorderOrder.delivery_location?.district_name || reorderAddress.district_name,
-                                        reorderOrder.delivery_location?.state_name || reorderAddress.state_name,
-                                        reorderOrder.delivery_location?.pincode,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(", ") || "Assigned Location"}
-                                    </span>
-                                    <span className="text-[11px] text-amber-800 dark:text-amber-300">
-                                      Locked State: <strong>{reorderOrder.delivery_location?.state_name || reorderAddress.state_name}</strong> • Yeh location is poore PO order aur reorders ke liye locked hai.
-                                    </span>
+                                    <h3 className="font-black text-sm sm:text-base text-text-primary flex items-center gap-2">
+                                      <FiLock className="text-amber-600" /> Step 1: Delivery Location (Locked)
+                                    </h3>
+                                    <p className="text-[11px] text-text-muted mt-0.5">
+                                      Yeh location quotation ke time lock ho chuki hai. Badalne ke liye Admin se request karein.
+                                    </p>
                                   </div>
+                                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 rounded-md">
+                                    Location Locked
+                                  </span>
                                 </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  {reorderOrder.is_cross_state_delivery && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-600 text-white">
-                                      CROSS-STATE PO
-                                    </span>
-                                  )}
+
+                                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-start justify-between gap-3 text-xs">
+                                  <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                                    <FiLock className="text-amber-600 shrink-0 mt-0.5" size={14} />
+                                    <div className="space-y-1 min-w-0">
+                                      <span className="font-black text-amber-900 dark:text-amber-200 block text-sm">
+                                        {[lockedDistrict, lockedState, lockedPin].filter(Boolean).join(", ") || "Locked Delivery Location"}
+                                      </span>
+                                      {lockedLine && (
+                                        <span className="text-[11px] text-amber-900/90 dark:text-amber-200/90 block">
+                                          {lockedLine}
+                                        </span>
+                                      )}
+                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-amber-800 dark:text-amber-300 pt-0.5">
+                                        {lockedSiteLabel && <span><strong>Site:</strong> {lockedSiteLabel}</span>}
+                                        {(lockedContact || lockedPhone) && (
+                                          <span><strong>Contact:</strong> {[lockedContact, lockedPhone].filter(Boolean).join(" • ")}</span>
+                                        )}
+                                        {reorderOrder?.is_cross_state_delivery && (
+                                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-600 text-white">
+                                            CROSS-STATE PO
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -3379,199 +3442,26 @@ export default function EpcPoAllocations() {
                                       setReorderModal(false);
                                       handleOpenAmendModal(targetPo);
                                     }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black cursor-pointer transition"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black cursor-pointer transition shrink-0"
                                     title="Request Formal PO Delivery Amendment"
                                   >
                                     <FiLock size={11} />
                                     <span>Change Delivery</span>
                                   </button>
                                 </div>
-                              </div>
-                            )}
-                            <div className="flex items-center justify-between pb-3 border-b border-border">
-                              <div>
-                                <h3 className="font-black text-sm sm:text-base text-text-primary flex items-center gap-2">
-                                  <FiTruck className="text-primary" /> Step 1: Delivery Site Address
-                                </h3>
-                                <p className="text-[11px] text-text-muted mt-0.5">
-                                  Physical site location where the solar kit equipment will be dispatched and delivered.
-                                </p>
-                              </div>
-                              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-primary/10 text-primary rounded-md">
-                                Required
-                              </span>
-                            </div>
 
-                            {/* Select Delivery Fulfillment Mode */}
-                            <div className="space-y-2.5">
-                              <label className="block text-[11px] font-black uppercase tracking-wider text-text-secondary">
-                                Select Delivery Fulfillment Mode <span className="text-rose-500">*</span>
-                              </label>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                {/* Mode 1: Direct Site Delivery */}
-                                <div
-                                  onClick={() => setReorderFulfillmentMode("direct_site")}
-                                  className={`p-3.5 rounded-2xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${reorderFulfillmentMode === "direct_site"
-                                    ? "border-primary bg-primary/5 shadow-md ring-2 ring-primary/20"
-                                    : "border-border bg-surface hover:border-primary/50"
-                                    }`}
-                                >
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-2xl">🚚</span>
-                                      <span className={`w-4 h-4 rounded-full border flex items-center justify-center ${reorderFulfillmentMode === "direct_site" ? "border-primary bg-primary text-white" : "border-border"}`}>
-                                        {reorderFulfillmentMode === "direct_site" && <FiCheck size={10} />}
-                                      </span>
-                                    </div>
-                                    <h4 className="font-extrabold text-xs text-text-primary">Direct Site Delivery</h4>
-                                    <p className="text-[10px] text-text-secondary leading-relaxed">
-                                      Transport directly unloaded at the installation site address or pincode.
-                                    </p>
-                                  </div>
-                                  <div className="mt-2.5 pt-1.5 border-t border-border/60 text-[10px] text-emerald-600 font-bold flex items-center gap-1">
-                                    <FiCheckCircle size={11} /> Site Pincode Delivery
-                                  </div>
-                                </div>
-
-                                {/* Mode 2: EPC Warehouse / Self Depot */}
-                                <div
-                                  onClick={() => setReorderFulfillmentMode("epc_warehouse")}
-                                  className={`p-3.5 rounded-2xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${reorderFulfillmentMode === "epc_warehouse"
-                                    ? "border-primary bg-primary/5 shadow-md ring-2 ring-primary/20"
-                                    : "border-border bg-surface hover:border-primary/50"
-                                    }`}
-                                >
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-2xl">🏭</span>
-                                      <span className={`w-4 h-4 rounded-full border flex items-center justify-center ${reorderFulfillmentMode === "epc_warehouse" ? "border-primary bg-primary text-white" : "border-border"}`}>
-                                        {reorderFulfillmentMode === "epc_warehouse" && <FiCheck size={10} />}
-                                      </span>
-                                    </div>
-                                    <h4 className="font-extrabold text-xs text-text-primary">EPC Warehouse / Self Depot</h4>
-                                    <p className="text-[10px] text-text-secondary leading-relaxed">
-                                      Direct bulk dispatch to your company depot or contractor warehouse.
-                                    </p>
-                                  </div>
-                                  <div className="mt-2.5 pt-1.5 border-t border-border/60 text-[10px] text-text-muted">
-                                    Central Direct Dispatch
+                                {/* Order Load Metrics Pill */}
+                                <div className="bg-surface-hover/60 p-2.5 rounded-xl border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <span className="text-text-muted font-medium">Order Load Metrics:</span>
+                                  <div className="flex items-center gap-3 font-semibold text-text-primary text-[11px]">
+                                    <span>📦 <strong>{reorderQty}</strong> Kits</span>
+                                    <span>⚡ <strong>{totalKw}</strong> kW</span>
+                                    <span>⚖️ <strong>{totalWeightKg}</strong> kg Payload</span>
                                   </div>
                                 </div>
                               </div>
-
-                              {/* Order Load Metrics Pill */}
-                              <div className="bg-surface-hover/60 p-2.5 rounded-xl border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <span className="text-text-muted font-medium">Order Load Metrics:</span>
-                                <div className="flex items-center gap-3 font-semibold text-text-primary text-[11px]">
-                                  <span>📦 <strong>{reorderQty}</strong> Kits</span>
-                                  <span>⚡ <strong>{totalKw}</strong> kW</span>
-                                  <span>⚖️ <strong>{totalWeightKg}</strong> kg Payload</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Address Form Inputs */}
-                            <div className="space-y-3 pt-2">
-                              <div>
-                                <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                  Site Street Address / Plot / Industrial Area <span className="text-rose-500">*</span>
-                                </label>
-                                <input
-                                  type="text"
-                                  required
-                                  placeholder="e.g. Survey No. 42, GIDC Industrial Estate, Ring Road"
-                                  value={reorderAddress.line}
-                                  onChange={(e) => setReorderAddress((prev) => ({ ...prev, line: e.target.value }))}
-                                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
-                                />
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                <div>
-                                  <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    Delivery PIN Code <span className="text-rose-500">*</span>
-                                  </label>
-                                  <DistrictPincodeSelect
-                                    compact
-                                    required
-                                    value={reorderAddress.pincode}
-                                    onChange={(pin) => setReorderAddress((prev) => ({ ...prev, pincode: pin }))}
-                                    districtId={
-                                      (reorderOrder?.district_name || reorderOrder?.delivery_address?.district_name || "").trim().toLowerCase() ===
-                                        (reorderAddress.district_name || "").trim().toLowerCase()
-                                        ? (reorderOrder?.district_id || reorderOrder?.delivery_location?.district_id || reorderOrder?.delivery_address?.district_id || null)
-                                        : null
-                                    }
-                                    districtName={reorderAddress.district_name}
-                                    stateId={reorderOrder?.delivery_location?.state_id || reorderOrder?.state_id || reorderOrder?.delivery_address?.state_id || null}
-                                    stateName={reorderAddress.state_name}
-                                    warehouseId={reorderOrder?.locked_warehouse_id || reorderOrder?.delivery_location?.warehouse_id || reorderOrder?.warehouse_id || null}
-                                    orderType="po"
-                                    onPincodesLoaded={handleReorderPincodesLoaded}
-                                  />
-                                </div>
-
-                                <div>
-                                  <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    District / City <span className="text-rose-500">*</span>
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    placeholder="e.g. Devbhoomi Dwarka"
-                                    value={reorderAddress.district_name}
-                                    onChange={(e) => setReorderAddress((prev) => ({ ...prev, district_name: e.target.value }))}
-                                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
-                                  />
-                                </div>
-
-                                <div>
-                                  <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    State <span className="text-rose-500">*</span> {(reorderOrder?.delivery_lock?.is_locked || reorderOrder?.locked_warehouse_id) ? "🔒" : ""}
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    placeholder="e.g. Gujarat"
-                                    readOnly={Boolean(reorderOrder?.delivery_lock?.is_locked || reorderOrder?.locked_warehouse_id || reorderOrder?.delivery_location?.state_name)}
-                                    value={reorderAddress.state_name}
-                                    onChange={(e) => setReorderAddress((prev) => ({ ...prev, state_name: e.target.value }))}
-                                    className={`w-full px-3 py-2 rounded-xl border border-border text-text-primary text-xs outline-none focus:border-primary ${(reorderOrder?.delivery_lock?.is_locked || reorderOrder?.locked_warehouse_id || reorderOrder?.delivery_location?.state_name) ? "bg-surface-hover cursor-not-allowed font-bold" : "bg-surface"}`}
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                  <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    Site Contact Person <span className="text-rose-500">*</span>
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    placeholder="Receiver / Site Engineer Name"
-                                    value={reorderAddress.contact_name}
-                                    onChange={(e) => setReorderAddress((prev) => ({ ...prev, contact_name: e.target.value }))}
-                                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
-                                  />
-                                </div>
-
-                                <div>
-                                  <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                    Site Contact Phone / WhatsApp <span className="text-rose-500">*</span>
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    placeholder="e.g. 7777939842"
-                                    value={reorderAddress.contact_phone}
-                                    onChange={(e) => setReorderAddress((prev) => ({ ...prev, contact_phone: e.target.value }))}
-                                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
-                                  />
-                                </div>
-                              </div>
-                            </div>
-                          </div>
+                            );
+                          })()}
 
                           {/* 5. Step 2: Payment Milestones & Receipt Upload */}
                           <div className="p-5 rounded-2xl bg-surface border border-border shadow-xs space-y-4">
