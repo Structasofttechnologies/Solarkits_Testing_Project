@@ -282,6 +282,89 @@ const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => 
     return "Account already exists with this email, mobile number, or GSTIN.";
 };
 
+/**
+ * Validates that a predefined EPC company_id claim matches the user's email
+ * (checking sibling active records with the exact same name in case of duplicate names,
+ * since get_epcs_by_state does not expose emails publicly).
+ */
+const resolvePredefinedCompanyClaim = async ({ companyId, email, session = null }) => {
+    if (!companyId || !mongoose.Types.ObjectId.isValid(String(companyId))) {
+        return { ok: true, companyId: null, company: null };
+    }
+
+    const cleanEmail = String(email || "").trim().toLowerCase();
+
+    const selectedCompany = await EpcCompany.findOne({ _id: companyId, deleted_at: null })
+        .select("_id name email is_archived")
+        .lean();
+
+    if (!selectedCompany) {
+        return { ok: true, companyId: null, company: null };
+    }
+
+    let matchedCompany = null;
+    const selectedEmail = String(selectedCompany.email || "").trim().toLowerCase();
+
+    if (selectedEmail && selectedEmail === cleanEmail) {
+        matchedCompany = selectedCompany;
+    } else if (selectedCompany.name) {
+        // Handle duplicate company names in epc_companies where frontend picked the first entry
+        const escapedName = String(selectedCompany.name).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const siblingMatch = await EpcCompany.findOne({
+            name: { $regex: `^${escapedName}$`, $options: "i" },
+            email: cleanEmail,
+            deleted_at: null,
+        })
+            .select("_id name email is_archived")
+            .lean();
+        if (siblingMatch) {
+            matchedCompany = siblingMatch;
+        }
+    }
+
+    if (!matchedCompany) {
+        if (!selectedEmail) {
+            // Legacy record with missing email on file: fall back to Admin approval rather than deadlocking or auto-approving
+            return { ok: true, companyId: null, company: null };
+        }
+        return {
+            ok: false,
+            status: 403,
+            message: "This email does not match our registered record for the selected company. Please enter the registered email or tick 'My EPC is not in the list' to submit for Admin approval.",
+        };
+    }
+
+    if (matchedCompany.is_archived) {
+        return {
+            ok: false,
+            status: 409,
+            message: "This company account is currently archived/inactive. You cannot use or re-register this account right now — please contact the Admin team.",
+        };
+    }
+
+    const existingOwnerQuery = EpcAccount.findOne({
+        company_id: matchedCompany._id,
+        deleted_at: null,
+        status: { $in: ["approved", "pending"] },
+    }).select("_id");
+    if (session) existingOwnerQuery.session(session);
+    const existingOwner = await existingOwnerQuery.lean();
+
+    if (existingOwner) {
+        return {
+            ok: false,
+            status: 409,
+            message: "This company is already claimed by an existing EPC account.",
+        };
+    }
+
+    return {
+        ok: true,
+        companyId: matchedCompany._id,
+        company: matchedCompany,
+    };
+};
+
 const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
     try {
         let {
@@ -344,9 +427,25 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
         const cleanGstinInput = req.body?.gstin ? String(req.body.gstin).trim().toUpperCase().replace(/\s+/g, '') : null;
         const companyIdInput = req.body?.company_id || null;
 
+        // Validate predefined company ownership (email must match DB record) before GSTIN bypass or OTP dispatch
+        let effectiveCompanyId = null;
+        if (companyIdInput) {
+            const claimResult = await resolvePredefinedCompanyClaim({
+                companyId: companyIdInput,
+                email,
+            });
+            if (!claimResult.ok) {
+                return res.status(claimResult.status).json({
+                    success: false,
+                    message: claimResult.message,
+                });
+            }
+            effectiveCompanyId = claimResult.companyId;
+        }
+
         // Enforce mandatory GSTIN on initial signup OTP dispatch (unless predefined company already has verified GSTIN on file)
         if (normalizedChannel === 'both') {
-            const dbGstExists = await hasVerifiedDbGstin(companyIdInput);
+            const dbGstExists = await hasVerifiedDbGstin(effectiveCompanyId);
             if (!cleanGstinInput && !dbGstExists) {
                 return res.status(400).json({
                     success: false,
@@ -839,8 +938,23 @@ const create_account = async (req, res) => {
         const cleanPin = (req.body.pin || (/^\d{4}$/.test(String(password).trim()) ? String(password).trim() : null));
         const cleanGstin = gstin ? String(gstin).trim().toUpperCase().replace(/\s+/g, '') : null;
 
+        // Validate predefined company ownership (email must match DB record) before GSTIN check or auto-approval
+        const claimResult = await resolvePredefinedCompanyClaim({
+            companyId: company_id,
+            email,
+            session,
+        });
+        if (!claimResult.ok) {
+            await session.abortTransaction();
+            return res.status(claimResult.status).json({
+                success: false,
+                message: claimResult.message,
+            });
+        }
+        const effectiveCompanyId = claimResult.companyId;
+
         // Enforce mandatory GSTIN at account creation (unless predefined company already has verified GSTIN in DB)
-        const dbHasVerifiedGst = await hasVerifiedDbGstin(company_id);
+        const dbHasVerifiedGst = await hasVerifiedDbGstin(effectiveCompanyId);
         if (!cleanGstin && !dbHasVerifiedGst) {
             await session.abortTransaction();
             return res.status(400).json({
@@ -856,28 +970,16 @@ const create_account = async (req, res) => {
             });
         }
 
-        let onboarding_source = company_id ? "database" : "portal";
+        let onboarding_source = effectiveCompanyId ? "database" : "portal";
         let gst_verification_status = "unverified";
         let gst_verification_context = null;
         let is_gstin_active = false;
         let finalGstin = cleanGstin;
 
-        if (company_id) {
-            const existingOwner = await EpcAccount.findOne({
-                company_id,
-                deleted_at: null,
-                status: { $in: ["approved", "pending"] }
-            }).session(session).lean();
-            if (existingOwner) {
-                await session.abortTransaction();
-                return res.status(409).json({
-                    success: false,
-                    message: "This company is already claimed by an existing EPC account."
-                });
-            }
+        if (effectiveCompanyId) {
             // Check if company already has an Admin-verified GSTIN in database
             const dbGst = await EpcCompanyGst.findOne({
-                company_id,
+                company_id: effectiveCompanyId,
                 deleted_at: null,
                 verification_status: { $in: ["verified_automatic", "verified_admin"] }
             }).lean();
@@ -891,7 +993,7 @@ const create_account = async (req, res) => {
                 gst_verification_context = "signup";
                 is_gstin_active = false;
                 await EpcCompanyGst.create([{
-                    company_id,
+                    company_id: effectiveCompanyId,
                     state_id: state,
                     gst_number: cleanGstin,
                     verification_status: "pending_admin",
@@ -910,7 +1012,7 @@ const create_account = async (req, res) => {
             is_gstin_active = false;
         }
 
-        let status = company_id ? "approved" : "pending";
+        let status = effectiveCompanyId ? "approved" : "pending";
 
         const rawFwdIp = req.headers?.['x-forwarded-for'];
         const signupIp = String((rawFwdIp && typeof rawFwdIp === 'string' ? rawFwdIp.split(',')[0].trim() : (req.ip || req.connection?.remoteAddress || '')) || '').replace(/^::ffff:/, '').trim() || null;
@@ -925,7 +1027,7 @@ const create_account = async (req, res) => {
                 is_registered_same_as_whatsapp: use_registered_as_whatsapp ? true : false,
                 password_hash,
                 security_pin: cleanPin,
-                company_id: company_id || null,
+                company_id: effectiveCompanyId || null,
                 states: [state],
                 districts: [district],
                 is_email_verified: true,
@@ -948,12 +1050,12 @@ const create_account = async (req, res) => {
         ], { session });
 
         // 🔥 Manual EPC request (unchanged logic)
-        if (!company_id && company_name) {
+        if (!effectiveCompanyId && (company_name || name)) {
             await EpcSignupRequest.create([
                 {
                     account_id: account._id,
-                    company_name,
-                    gstin,
+                    company_name: company_name || name,
+                    gstin: finalGstin,
                     email,
                     whatsapp: finalWhatsapp,
                     state_id: state,

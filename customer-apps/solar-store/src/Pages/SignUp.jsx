@@ -155,48 +155,7 @@ export default function SignUp() {
 
   // Clear timers on unmount
   useEffect(() => {
-    if (isAuthenticated) {
-    const activeLabel = activeUser?.company_name || activeUser?.name || activeUser?.email || t("su_existing_acct");
-    return (
-      <div className="min-h-screen bg-gradient-bg-subtle flex items-center justify-center px-4 py-12">
-        <Seo
-          title="Sign Up | SolarKits"
-          description="Create a SolarKits account for your EPC company to buy solar kits online."
-          path="/auth/signup"
-          noindex
-        />
-        <div className="max-w-md w-full bg-surface rounded-2xl shadow-lg border border-border p-8 text-center">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
-            <FiInfo className="w-7 h-7" />
-          </div>
-          <h1 className="text-xl font-bold text-text-primary mb-2">
-            {t("su_already_logged")}
-          </h1>
-          <p className="text-sm text-text-secondary mb-6">
-            {t("su_already_desc_pre")}<span className="font-semibold text-text-primary">{activeLabel}</span>{t("su_already_desc_post")}
-          </p>
-          <div className="flex flex-col gap-3">
-            <Button
-              type="button"
-              onClick={() => dispatch(logout())}
-              className="w-full"
-            >
-              {t("su_logout_continue")}
-            </Button>
-            <button
-              type="button"
-              onClick={() => navigate("/preconfigured-combo-kit")}
-              className="w-full py-2.5 px-4 rounded-xl border border-border text-sm font-semibold text-text-primary hover:bg-gray-50 transition-colors cursor-pointer"
-            >
-              {t("su_go_store")}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return () => {
+    return () => {
       if (emailTimerRef.current) clearInterval(emailTimerRef.current);
       if (whatsappTimerRef.current) clearInterval(whatsappTimerRef.current);
       if (emailExpiryRef.current) clearInterval(emailExpiryRef.current);
@@ -256,7 +215,8 @@ export default function SignUp() {
 
   // Handle state selection
   const handleStateChange = async (selectedStateId) => {
-    const selectedState = states.find(s => (s.id || s._id).toString() === selectedStateId.toString());
+    const selectedIdStr = String(selectedStateId ?? "");
+    const selectedState = states.find(s => String(s?.id ?? s?._id ?? "") === selectedIdStr);
     const selectedStateName = selectedState?.name || "";
 
     setFormData(prev => ({
@@ -395,18 +355,22 @@ export default function SignUp() {
 
   // Transform states for dropdown
   const stateOptions = useMemo(() => {
-    return states.map(state => ({
-      value: (state.id || state._id).toString(),
-      text: state.name
-    }));
+    return states
+      .filter(state => state?.id != null || state?._id != null)
+      .map(state => ({
+        value: String(state.id ?? state._id),
+        text: state.name
+      }));
   }, [states]);
 
   // Transform districts for dropdown
   const districtOptions = useMemo(() => {
-    return districts.map(district => ({
-      value: (district.id || district._id).toString(),
-      text: district.name
-    }));
+    return districts
+      .filter(district => district?.id != null || district?._id != null)
+      .map(district => ({
+        value: String(district.id ?? district._id),
+        text: district.name
+      }));
   }, [districts]);
 
   // Transform EPC names for dropdown
@@ -590,7 +554,8 @@ export default function SignUp() {
 
   // Handle district selection
   const handleDistrictChange = (selectedDistrictId) => {
-    const selectedDistrict = districts.find(d => (d.id || d._id).toString() === selectedDistrictId.toString());
+    const selectedIdStr = String(selectedDistrictId ?? "");
+    const selectedDistrict = districts.find(d => String(d?.id ?? d?._id ?? "") === selectedIdStr);
 
     setFormData(prev => ({
       ...prev,
@@ -1385,7 +1350,7 @@ export default function SignUp() {
   };
 
   if (isAuthenticated) {
-    const activeLabel = activeUser?.company_name || activeUser?.name || activeUser?.email || "an existing EPC account";
+    const activeLabel = activeUser?.company_name || activeUser?.name || activeUser?.email || t("su_existing_acct");
     return (
       <div className="min-h-screen bg-gradient-bg-subtle flex items-center justify-center px-4 py-12">
         <Seo
@@ -1399,10 +1364,10 @@ export default function SignUp() {
             <FiInfo className="w-7 h-7" />
           </div>
           <h1 className="text-xl font-bold text-text-primary mb-2">
-            Already Logged In
+            {t("su_already_logged")}
           </h1>
           <p className="text-sm text-text-secondary mb-6">
-            You are currently signed in as <span className="font-semibold text-text-primary">{activeLabel}</span>. Please log out first before registering a new EPC account.
+            {t("su_already_desc_pre")}<span className="font-semibold text-text-primary">{activeLabel}</span>{t("su_already_desc_post")}
           </p>
           <div className="flex flex-col gap-3">
             <Button
@@ -1410,14 +1375,14 @@ export default function SignUp() {
               onClick={() => dispatch(logout())}
               className="w-full"
             >
-              Logout &amp; Continue Sign Up
+              {t("su_logout_continue")}
             </Button>
             <button
               type="button"
               onClick={() => navigate("/preconfigured-combo-kit")}
               className="w-full py-2.5 px-4 rounded-xl border border-border text-sm font-semibold text-text-primary hover:bg-gray-50 transition-colors cursor-pointer"
             >
-              Go to Store
+              {t("su_go_store")}
             </button>
           </div>
         </div>
@@ -1668,17 +1633,19 @@ export default function SignUp() {
                           </div>
                         )}
 
-                        <div className="mt-3">
-                          <CustomInput
-                            name="customEpcToggle"
-                            type="checkbox"
-                            options={customEpcCheckboxOptions}
-                            value={isCustomEpc ? "custom" : ""}
-                            checked={isCustomEpc ? ["custom"] : []}
-                            onChange={toggleCustomEpc}
-                            customCheckbox={true}
-                          />
-                        </div>
+                        {(!selectedEpcName || isCustomEpc) && (
+                          <div className="mt-3">
+                            <CustomInput
+                              name="customEpcToggle"
+                              type="checkbox"
+                              options={customEpcCheckboxOptions}
+                              value={isCustomEpc ? "custom" : ""}
+                              checked={isCustomEpc ? ["custom"] : []}
+                              onChange={toggleCustomEpc}
+                              customCheckbox={true}
+                            />
+                          </div>
+                        )}
 
                         {isCustomEpc && (
                           <div className="mt-3 space-y-3">
