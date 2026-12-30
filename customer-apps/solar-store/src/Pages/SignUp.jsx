@@ -317,13 +317,16 @@ export default function SignUp() {
       setEpcs(epcList);
 
       const grouped = epcList.reduce((acc, epc) => {
+        if (!epc?.name) return acc;
         if (!acc[epc.name]) {
           acc[epc.name] = [];
         }
         acc[epc.name].push({
           id: epc.id,
           name: epc.name,
-          email: epc.email
+          email: epc.email || "",
+          has_gstin: Boolean(epc.has_gstin),
+          gst_number: epc.gst_number || null
         });
         return acc;
       }, {});
@@ -418,12 +421,17 @@ export default function SignUp() {
   const emailOptions = useMemo(() => {
     if (!selectedEpcName || !groupedEpcs[selectedEpcName]) return [];
 
-    return groupedEpcs[selectedEpcName].map(epc => ({
-      value: epc.email,
-      text: epc.email,
-      data: epc,
-      searchable: epc.email.toLowerCase()
-    }));
+    return groupedEpcs[selectedEpcName]
+      .filter(epc => Boolean(epc?.email && String(epc.email).trim()))
+      .map(epc => {
+        const email = String(epc.email).trim();
+        return {
+          value: email,
+          text: email,
+          data: epc,
+          searchable: email.toLowerCase()
+        };
+      });
   }, [selectedEpcName, groupedEpcs]);
 
   // Handle EPC name selection
@@ -439,10 +447,21 @@ export default function SignUp() {
     setSelectedEpcData(null);
 
     if (selectedValue && groupedEpcs[selectedValue]) {
-      const emails = groupedEpcs[selectedValue];
+      const entries = groupedEpcs[selectedValue];
+      const entriesWithEmail = entries.filter(epc => Boolean(epc?.email && String(epc.email).trim()));
 
-      if (emails.length === 1) {
-        const epc = emails[0];
+      if (entries.length === 1 || entriesWithEmail.length === 0) {
+        const epc = entries[0];
+        setFormData(prev => ({
+          ...prev,
+          epcEmail: epc.email || "",
+          epcId: epc.id
+        }));
+        setSelectedEpcData(epc);
+        setUserType('predefined');
+        setShowEmailDropdown(false);
+      } else if (entriesWithEmail.length === 1) {
+        const epc = entriesWithEmail[0];
         setFormData(prev => ({
           ...prev,
           epcEmail: epc.email,
@@ -1139,10 +1158,13 @@ export default function SignUp() {
         isValid = false;
       }
 
-      if (!formData.epcEmail) {
+      if (!formData.epcEmail?.trim()) {
         newErrors.epcEmail = showEmailDropdown
           ? t("su_err_sel_email")
           : t("su_err_email_req");
+        isValid = false;
+      } else if (!selectedEpcData?.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.epcEmail)) {
+        newErrors.epcEmail = t("su_err_email_val");
         isValid = false;
       }
 
@@ -1631,12 +1653,18 @@ export default function SignUp() {
                         {selectedEpcData && !showEmailDropdown && !isCustomEpc && (
                           <div className="mt-3">
                             <CustomInput
-                              label={t("su_email_lbl")}
+                              label={selectedEpcData.email ? t("su_email_lbl") : t("su_email_pm_lbl")}
                               name="epcEmail"
-                              value={selectedEpcData.email}
-                              disabled={true}
+                              placeholder={t("su_email_pm_ph")}
+                              value={selectedEpcData.email || formData.epcEmail}
+                              onChange={selectedEpcData.email ? undefined : handleInputChange}
+                              disabled={Boolean(selectedEpcData.email)}
                               type="email"
+                              className={errors.epcEmail ? "border-danger" : ""}
                             />
+                            {errors.epcEmail && !selectedEpcData.email && (
+                              <p className="text-xs text-danger mt-1">{errors.epcEmail}</p>
+                            )}
                           </div>
                         )}
 
