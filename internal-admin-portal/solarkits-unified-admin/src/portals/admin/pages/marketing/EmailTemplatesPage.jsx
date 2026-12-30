@@ -6,6 +6,7 @@ import {
   FaDownload, FaUpload, FaCopy, FaLink, FaExternalLinkAlt
 } from 'react-icons/fa';
 import EmailStudio from './components/EmailStudio';
+import DynamicGroupDataPanel, { DEFAULT_DYNAMIC_DATA_CONFIG } from './components/DynamicGroupDataPanel';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
   generateResponsiveEmailHtml,
@@ -45,6 +46,11 @@ const DEFAULT_MODAL_DATA = {
   discountValue: 0,
   minOrderQty: 1,
   includeKitDetailsInCreative: true,
+  dynamic_data_config: {
+    ...DEFAULT_DYNAMIC_DATA_CONFIG,
+    include_in_email: true,
+    include_in_whatsapp: false
+  },
   customCreative: {
     ...DEFAULT_EXECUTIVE_CREATIVE
   }
@@ -61,6 +67,7 @@ export default function EmailTemplatesPage() {
   const [autoFillOnSwitch, setAutoFillOnSwitch] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [dynamicEmailPreview, setDynamicEmailPreview] = useState(null);
   const [translating, setTranslating] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState(null);
@@ -138,6 +145,7 @@ export default function EmailTemplatesPage() {
       banner_url: t.banner_url || '',
       brochure_pdf_url: t.brochure_pdf_url || '',
       dynamic_variables: Array.isArray(t.dynamic_variables) ? t.dynamic_variables : [],
+      dynamic_data_config: t.dynamic_data_config || { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: true, include_in_whatsapp: false },
       blocks_json: t.blocks_json || null,
       thumbnail_url: t.thumbnail_url || null,
       ctas: extractHtmlCtas(t.html_content)
@@ -212,6 +220,7 @@ export default function EmailTemplatesPage() {
         html_content: tmpl.html_content || '',
         banner_url: tmpl.banner_url || blocks?.customCreative?.heroImageUrl || '',
         blocks_json: { ...blocks, templateName: copyName },
+        dynamic_data_config: tmpl.dynamic_data_config || { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: true, include_in_whatsapp: false },
         dynamic_variables: tmpl.dynamic_variables || []
       };
       await marketingHttp.post('/templates', payload);
@@ -436,7 +445,10 @@ export default function EmailTemplatesPage() {
       sub_heading: tmpl.sub_heading || savedBlocks.sub_heading || 'Marketing & Promotional',
       language: tmpl.language || savedBlocks.language || 'en_US',
       emailSubject: tmpl.subject || '',
-      emailPreviewText: tmpl.preview_text || ''
+      emailPreviewText: tmpl.preview_text || '',
+      dynamic_data_config: tmpl.dynamic_data_config && typeof tmpl.dynamic_data_config === 'object'
+        ? { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: true, include_in_whatsapp: false, ...tmpl.dynamic_data_config }
+        : { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: true, include_in_whatsapp: false }
     });
     setShowBuilderModal(true);
   };
@@ -553,7 +565,15 @@ export default function EmailTemplatesPage() {
         html_content,
         banner_url: cr.heroImageUrl || '',
         blocks_json: modalFormData,
-        dynamic_variables: ['{{name}}', '{{company_name}}', '{{kit_name}}', '{{campaign_price}}', '{{coupon_code}}', '{{state_name}}', '{{warehouse_name}}', '{{tracking_url}}', '{{unsubscribe_url}}']
+        dynamic_data_config: modalFormData.dynamic_data_config || { ...DEFAULT_DYNAMIC_DATA_CONFIG, include_in_email: true, include_in_whatsapp: false },
+        dynamic_variables: Array.from(new Set([
+          '{{name}}', '{{company_name}}', '{{group_title}}', '{{group_name}}',
+          '{{kit_name}}', '{{campaign_price}}', '{{coupon_code}}', '{{state_name}}',
+          '{{warehouse_name}}', '{{tracking_url}}', '{{unsubscribe_url}}',
+          ...((modalFormData.dynamic_data_config?.enabled && Array.isArray(modalFormData.dynamic_data_config?.columns))
+            ? modalFormData.dynamic_data_config.columns.filter((c) => c?.key && c.selected !== false).map((c) => `{{${c.key}}}`)
+            : [])
+        ]))
       };
 
       if (editingId) {
@@ -667,7 +687,7 @@ export default function EmailTemplatesPage() {
         <span className="font-bold text-slate-500 uppercase mr-2 flex items-center gap-1">
           <FaTag className="w-3 h-3 text-indigo-500" /> Supported Dynamic Tags:
         </span>
-        {['{{name}}', '{{company_name}}', '{{kit_name}}', '{{campaign_price}}', '{{coupon_code}}', '{{warehouse_name}}', '{{tracking_url}}', '{{unsubscribe_url}}'].map((tag) => (
+        {['{{name}}', '{{company_name}}', '{{group_title}}', '{{group_name}}', '{{dynamic_data_table}}', '{{kit_name}}', '{{campaign_price}}', '{{coupon_code}}', '{{warehouse_name}}', '{{tracking_url}}', '{{unsubscribe_url}}'].map((tag) => (
           <code key={tag} className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-700 font-mono text-indigo-600 dark:text-indigo-400 font-bold border border-slate-200 dark:border-slate-600">
             {tag}
           </code>
@@ -988,6 +1008,20 @@ export default function EmailTemplatesPage() {
               </label>
             </div>
 
+            <DynamicGroupDataPanel
+              panelMode={typeof window !== 'undefined' && window.location.pathname.includes('lead-marketing') ? 'lead_marketing' : 'epc_marketing'}
+              channel="email"
+              value={modalFormData.dynamic_data_config}
+              onChange={(nextCfg) => setModalFormData((prev) => ({ ...prev, dynamic_data_config: nextCfg }))}
+              onApplyTitle={(titleText) => setModalFormData((prev) => ({
+                ...prev,
+                emailSubject: titleText,
+                customCreative: { ...(prev.customCreative || {}), headline: titleText, h1Title: titleText }
+              }))}
+              onInsertToken={(tok) => setBanner({ type: 'info', text: `Copied token ${tok} — paste it into Subject or Email body where needed.` })}
+              onPreviewChange={setDynamicEmailPreview}
+            />
+
             <EmailStudio
               formData={modalFormData}
               setFormData={setModalFormData}
@@ -997,6 +1031,7 @@ export default function EmailTemplatesPage() {
               purposeConfigs={purposeConfigs}
               subHeadingCatalog={subHeadingCatalog}
               platformProfile={platformProfile}
+              dynamicPreview={dynamicEmailPreview}
             />
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">

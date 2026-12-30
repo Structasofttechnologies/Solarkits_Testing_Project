@@ -331,6 +331,11 @@ export default function LeadMarketingBulkUploadModal({
                     </option>
                   ))}
                 </select>
+                {selectedSegment === 'custom_segment' && (
+                  <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-1">
+                    Group Name automatically Secondary Group ban jaayega &amp; sidebar ke <strong>Segment Groups</strong> tab me dikhega.
+                  </p>
+                )}
               </div>
 
               <div>

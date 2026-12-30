@@ -651,7 +651,7 @@ export default function LeadEmailCampaignsPage() {
       openCampaignEditor(campObj);
       return;
     }
-    if (action === 'rerun' && !window.confirm('Reset and rerun this Lead campaign now?')) return;
+    if (action === 'rerun' && !window.confirm('⚠️ WARNING: Rerun karne se ALL recipients (already-sent logon ko bhi!) reset hokar DOBARA msg jaayega aur stats 0 ho jaayenge.\n\nAgar sirf bache hue logon ko bhejna hai to Cancel karke Pause → Resume use karein.\n\nKya aap sach me sabko DOBARA bhejna chahte hain?')) return;
     setLaunchingId(campaignId);
     setBanner(null);
     try {

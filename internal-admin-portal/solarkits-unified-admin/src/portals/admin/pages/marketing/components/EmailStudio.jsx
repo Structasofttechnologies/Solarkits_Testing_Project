@@ -297,7 +297,9 @@ export default function EmailStudio({
   subHeadingCatalog: propSubHeadingCatalog = null,
   platformProfile: propPlatformProfile = null,
   /** Live platform links from MongoDB (replaces static PLATFORM_LINK_GROUPS) */
-  platformLinks: propPlatformLinks = null
+  platformLinks: propPlatformLinks = null,
+  /** Optional live preview of Dynamic Group Title & Columns card */
+  dynamicPreview = null
 }) {
   const [activeTab, setActiveTab] = useState(
     formData?.selectedEmailTemplateId || formData?.templateMode === 'preset' ? 'template' : 'custom'
@@ -1048,7 +1050,8 @@ export default function EmailStudio({
           ...blocksPayload,
           purpose: saveTemplatePurpose || 'product_promotion',
           sub_heading: saveTemplateSubHeading || 'Marketing & Promotional'
-        }
+        },
+        dynamic_data_config: formData?.dynamicDataConfig || formData?.dynamic_data_config || { enabled: false }
       });
       await loadDbEmailTemplates();
       setSaveSuccessMsg(`Creative "${name}" saved to MongoDB Template Library!`);
@@ -1139,14 +1142,22 @@ export default function EmailStudio({
     { label: 'Footer', icon: AlignLeft, action: () => { } }
   ];
 
-  // Dynamic variable resolver for live preview
+  // Dynamic variable resolver for live preview (resolves real uploaded group row values inline!)
   const getSubstitutedText = (text) => {
     if (!text) return '';
-    let result = text;
+    let result = String(text);
     const rawDest = formData.destinationUrl || 'https://solarkits.in/solar-kits';
+    const sample = dynamicPreview?.sampleValues || {};
+    const fallbacks = dynamicPreview?.fallbacks || {};
     const lookup = {
-      name: 'EPC Partner',
-      company_name: 'Partner Solar Company',
+      name: sample.contact_person || sample.name || 'EPC Partner',
+      contact_person: sample.contact_person || sample.name || 'EPC Partner',
+      company: sample.company_name || sample.company || sample.name || 'Partner Solar Company',
+      company_name: sample.company_name || sample.company || sample.name || 'Partner Solar Company',
+      state: sample.state_name || sample.state || 'Gujarat',
+      state_name: sample.state_name || sample.state || 'Gujarat',
+      district: sample.district_name || sample.district || 'Ahmedabad',
+      district_name: sample.district_name || sample.district || 'Ahmedabad',
       coupon_code: formData.couponCode || '{{coupon_code}}',
       discount_value: dynamicDiscountStr,
       kit_name: dynamicKitNames,
@@ -1156,9 +1167,21 @@ export default function EmailStudio({
         : rawDest
     };
 
+    // Merge all uploaded CSV sample fields into preview lookup
+    Object.entries(sample).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        lookup[k.toLowerCase()] = String(v).trim();
+      }
+    });
     DYNAMIC_VARS.forEach((v) => {
-      const val = lookup[v.key] || v.preview;
-      result = result.replaceAll(`{{${v.key}}}`, val);
+      if (!lookup[v.key.toLowerCase()]) lookup[v.key.toLowerCase()] = v.preview;
+    });
+
+    result = result.replace(/\{\{\s*([^{}|]+?)\s*(?:\|\s*([^{}]*?)\s*)?\}\}/g, (match, rawKey, inlineFb) => {
+      const k = String(rawKey || '').trim().toLowerCase();
+      const kSlug = k.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      const val = lookup[k] ?? lookup[kSlug] ?? inlineFb ?? fallbacks[k] ?? fallbacks[kSlug];
+      return val !== undefined && val !== null && String(val).trim() !== '' ? String(val) : match;
     });
     return result;
   };
@@ -2829,6 +2852,26 @@ export default function EmailStudio({
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase">
                     Email Body Typography / Pitch Description
                   </label>
+                  {dynamicPreview?.enabled && Array.isArray(dynamicPreview.tokens) && dynamicPreview.tokens.length > 0 && (
+                    <div className="p-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 space-y-1.5">
+                      <div className="text-[10px] font-extrabold text-indigo-800 dark:text-indigo-200 uppercase tracking-wide">
+                        Click column to insert inside Email Body description:
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {dynamicPreview.tokens.map((tok) => (
+                          <button
+                            key={`ins_${tok.key}`}
+                            type="button"
+                            onClick={() => updateCreative({ customBodyText: `${(creative.customBodyText || '').trimEnd()} {{${tok.key}}}` })}
+                            title={tok.sample ? `${tok.label} — e.g. "${tok.sample}"` : tok.label}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-indigo-600 hover:text-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 font-mono text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 cursor-pointer transition-colors"
+                          >
+                            + {`{{${tok.key}}}`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <textarea
                     rows={4}
                     value={creative.customBodyText || ''}
@@ -3670,6 +3713,32 @@ export default function EmailStudio({
                         );
                       })}
                     </div>
+
+                    {/* Optional Separate Bottom Table Card — ONLY rendered when user explicitly checks "Also attach bottom table card" */}
+                    {dynamicPreview?.includeTableCard && (dynamicPreview.title || (dynamicPreview.rows || []).length > 0) && (
+                      <div className="mx-3 mb-3 rounded-xl border border-blue-200 bg-slate-50 overflow-hidden text-left font-sans">
+                        {dynamicPreview.title && (
+                          <div className="px-3.5 py-2 bg-blue-50 border-b border-blue-200 text-[12px] font-extrabold text-blue-900">
+                            {dynamicPreview.title}
+                          </div>
+                        )}
+                        {(dynamicPreview.rows || []).length > 0 && (
+                          <table className="w-full border-collapse text-[11px]">
+                            <tbody>
+                              {dynamicPreview.rows.map((r, i) => (
+                                <tr key={`dyn_prev_${i}`} className={i === 0 ? '' : 'border-t border-slate-100'}>
+                                  <td className="px-3 py-1.5 font-bold text-slate-600 w-[42%] align-top">{r.label}</td>
+                                  <td className="px-3 py-1.5 font-semibold text-slate-900 align-top break-words">{r.value}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                        <div className="px-3 py-1 bg-indigo-50/70 border-t border-indigo-100 text-[9px] font-bold text-indigo-700">
+                          Dynamic Card Preview (har lead ko apni Excel row ka data yahan dikhega)
+                        </div>
+                      </div>
+                    )}
 
                     {/* 3. CLEAN 2-COLUMN FOOTER (PINNED BOTTOM) */}
                     <div className="bg-white px-4 pt-2 pb-4 border-t border-slate-300 mx-3">

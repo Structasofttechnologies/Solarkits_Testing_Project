@@ -1,7 +1,54 @@
 const nodemailer = require('nodemailer');
 const axios = require('axios');
+const https = require('https');
+const crypto = require('crypto');
 const { MarketingSender, MarketingDeliveryLog } = require('../models');
 const { decryptSecret } = require('../utils/crypto.util');
+
+// Shared Keep-Alive HTTPS agent so 45,000+ Resend API calls reuse TLS sockets without port exhaustion.
+const resendHttpsAgent = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 30000,
+  maxSockets: 50,
+  maxFreeSockets: 20
+});
+
+// Pooled SMTP/SES transporter cache — prevents 5,000 separate TLS handshakes & verify() calls per campaign.
+const _smtpPoolCache = new Map();
+const _getPooledTransporter = ({ provider, host, port, secure, user, pass }) => {
+  const passHash = crypto.createHash('sha256').update(String(pass || '')).digest('hex').slice(0, 12);
+  const cacheKey = `${provider}|${host}|${port}|${secure}|${user}|${passHash}`;
+  if (_smtpPoolCache.has(cacheKey)) {
+    return _smtpPoolCache.get(cacheKey);
+  }
+  if (_smtpPoolCache.size >= 20) {
+    const oldest = _smtpPoolCache.keys().next().value;
+    try { _smtpPoolCache.get(oldest)?.close?.(); } catch (_) {}
+    _smtpPoolCache.delete(oldest);
+  }
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    pool: true,
+    maxConnections: Math.max(1, Math.min(12, parseInt(process.env.SMTP_POOL_MAX_CONNECTIONS || '4', 10))),
+    maxMessages: 500,
+    rateDelta: 1000,
+    rateLimit: Math.max(1, parseInt(process.env.SMTP_RATE_LIMIT_PER_SEC || '8', 10)),
+    auth: { user, pass },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 25000
+  });
+  _smtpPoolCache.set(cacheKey, transporter);
+  return transporter;
+};
+
+const isValidEmailAddress = (email = '') => {
+  const s = String(email || '').trim();
+  if (!s || s.length > 254 || /[\s,;<>]/.test(s)) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+};
 
 /**
  * Structured event logger for email provider dispatches.
@@ -30,21 +77,23 @@ const persistEmailLog = async (payload) => {
       ...payload
     });
   } catch (err) {
+    if (err?.code === 11000 && payload?.unique_send_key) {
+      return; // Idempotent unique_send_key already logged
+    }
     console.warn('⚠️ [EMAIL_LOG] Failed to persist MarketingDeliveryLog:', err.message);
   }
 };
 
 /**
- * Interpolate dynamic placeholders in template text (e.g. {{name}}, {{company_name}}).
+ * Interpolate dynamic placeholders in template text (e.g. {{name}}, {{company_name}}, {{key | fallback}}).
  */
-const interpolate = (text, variables = {}) => {
-  if (!text) return '';
-  let result = String(text);
-  for (const [key, val] of Object.entries(variables)) {
-    const regex = new RegExp(`{{\\s*${key}\\s*}}`, 'gi');
-    result = result.replace(regex, val !== undefined && val !== null ? String(val) : '');
-  }
-  return result;
+const { interpolateWithFallbacks } = require('../utils/dynamicFields.util');
+const interpolate = (text, variables = {}, options = {}) => {
+  return interpolateWithFallbacks(text, variables, {
+    htmlEscape: Boolean(options.htmlEscape),
+    fallbacks: options.fallbacks || {},
+    cleanUnresolved: options.cleanUnresolved !== false
+  });
 };
 
 /**
@@ -150,6 +199,7 @@ const sendViaResend = async ({ apiKey, fromEmail, fromName, to, subject, htmlCon
         Authorization: `Bearer ${decryptedKey}`,
         'Content-Type': 'application/json'
       },
+      httpsAgent: resendHttpsAgent,
       timeout: 15000
     });
 
@@ -172,8 +222,11 @@ const sendViaResend = async ({ apiKey, fromEmail, fromName, to, subject, htmlCon
     };
   } catch (error) {
     const errData = error.response?.data || null;
+    const httpStatus = error.response?.status;
+    const retryAfterRaw = error.response?.headers?.['retry-after'];
+    const retryAfterSec = retryAfterRaw ? Math.max(1, parseInt(String(retryAfterRaw), 10) || 0) : null;
     const errMsg = errData?.message || errData?.error || error.message;
-    const errorCode = errData?.name || error.code || (error.response?.status ? `HTTP_${error.response.status}` : 'RESEND_ERROR');
+    const errorCode = errData?.name || (httpStatus === 429 ? 'HTTP_429' : (error.code || (httpStatus ? `HTTP_${httpStatus}` : 'RESEND_ERROR')));
     logEmailEvent('RESEND', 'FAILED', `To: ${to} | Code: ${errorCode} | Error: ${errMsg}`);
     return {
       success: false,
@@ -181,6 +234,7 @@ const sendViaResend = async ({ apiKey, fromEmail, fromName, to, subject, htmlCon
       simulated: false,
       errorCode,
       error: errMsg,
+      retryAfterSec,
       details: errData
     };
   }
@@ -223,20 +277,14 @@ const dispatchNodemailer = async ({
       };
     }
 
-    const transporter = nodemailer.createTransport({
+    const transporter = _getPooledTransporter({
+      provider,
       host,
       port: parsedPort,
       secure: isSecure,
-      auth: {
-        user: decryptedUser,
-        pass: decryptedPass
-      },
-      connectionTimeout: 15000,
-      greetingTimeout: 15000,
-      socketTimeout: 20000
+      user: decryptedUser,
+      pass: decryptedPass
     });
-
-    await transporter.verify();
 
     const plainText = htmlToPlainText(htmlContent);
     const mailOptions = {
@@ -378,12 +426,14 @@ const sendEmail = async ({
   leadId = null,
   recipientName = null,
   jobId = null,
+  uniqueSendKey = null,
   attempt = 1,
   skipLog = false
 }) => {
-  const cleanTo = String(to || '').trim();
+  const cleanTo = String(to || '').trim().toLowerCase();
   const resolvedTracking = trackingUrl || variables.tracking_url || 'https://solarkits.in';
   const resolvedUnsub = unsubscribeUrl || variables.unsubscribe_url || '';
+  const computedSendKey = uniqueSendKey || null;
 
   const mergedVars = {
     ...variables,
@@ -410,6 +460,7 @@ const sendEmail = async ({
         epc_id: epcId || null,
         lead_id: leadId || null,
         job_id: jobId || null,
+        ...(computedSendKey && result.success && !result.duplicatePrevented ? { unique_send_key: computedSendKey } : {}),
         source_type: sourceType,
         provider: result.provider || resolvedSender?.email_provider || null,
         recipient_name: recipientName || mergedVars.name || null,
@@ -427,14 +478,31 @@ const sendEmail = async ({
     return result;
   };
 
-  if (!cleanTo || !cleanTo.includes('@')) {
+  if (!isValidEmailAddress(cleanTo)) {
     return finalizeResult({
       success: false,
       provider: null,
       simulated: false,
       errorCode: 'INVALID_RECIPIENT',
-      error: 'Recipient email address is missing or invalid.'
+      error: `Recipient email address is missing or invalid: "${cleanTo}"`
     });
+  }
+
+  // Idempotency / duplicate-send protection for retried or reclaimed campaign jobs
+  if (computedSendKey && sourceType === 'campaign') {
+    const existingSend = await MarketingDeliveryLog.findOne({
+      unique_send_key: computedSendKey,
+      status: { $in: ['sent', 'delivered'] }
+    }).select('message_id provider').lean().catch(() => null);
+    if (existingSend) {
+      return {
+        success: true,
+        provider: existingSend.provider || null,
+        messageId: existingSend.message_id || null,
+        duplicatePrevented: true,
+        simulated: false
+      };
+    }
   }
 
   let sender = null;
@@ -675,6 +743,7 @@ const verifyEmailSenderConnection = async (sender) => {
 
 module.exports = {
   interpolate,
+  isValidEmailAddress,
   sendViaResend,
   sendViaAwsSes,
   sendViaSmtp,

@@ -72,7 +72,10 @@ const schema = new mongoose.Schema(
 
 schema.index({ campaign_id: 1, created_at: -1 });
 schema.index({ campaign_id: 1, dispatched_at: -1 });
+schema.index({ message_id: 1 }, { sparse: true });
 schema.index({ recipient_email: 1 });
+schema.index({ channel: 1, recipient_phone: 1, dispatched_at: -1 });
+schema.index({ channel: 1, error_code: 1, dispatched_at: -1 });
 schema.index({ status: 1, created_at: -1 });
 
 schema.virtual('id').get(function () {

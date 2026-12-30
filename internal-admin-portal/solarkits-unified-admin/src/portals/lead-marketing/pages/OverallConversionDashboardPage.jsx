@@ -111,10 +111,10 @@ export default function OverallConversionDashboardPage() {
         <div>
           <h1 className="text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
             <FaTrophy className="text-amber-500" />
-            <span>11 · Overall Conversion &amp; Attribution Dashboard</span>
+            <span>07 · All-Campaigns Attribution &amp; Revenue</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Unified leadership view reconciling Franchisee onboarding, EPC Registrations, and Commercial SolarKits Orders without double-counting.
+            Combined across ALL campaigns: First-touch / Last-touch attribution, revenue &amp; deduplicated Franchisee, EPC Registration &amp; Order totals. (For a single campaign funnel, use 03 · Single Campaign Funnel.)
           </p>
         </div>
 

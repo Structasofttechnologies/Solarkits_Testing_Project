@@ -36,7 +36,7 @@ const leadCampaignSchema = new mongoose.Schema(
     },
     // Target Segment Architecture (Multi-segment & Multi-subgroup)
     target_primary_segments: [
-      { type: String, enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'] }
+      { type: String, enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'] }
     ],
     target_subgroup_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'lm_subgroups' }],
     target_group_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_groups' }],
@@ -153,7 +153,7 @@ const leadCampaignSegmentMappingSchema = new mongoose.Schema(
     },
     primary_segment_key: {
       type: String,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'],
       required: true
     },
     subgroup_id: { type: mongoose.Schema.Types.ObjectId, ref: 'lm_subgroups', default: null }
@@ -183,7 +183,7 @@ const leadCampaignRecipientSchema = new mongoose.Schema(
     phone: { type: String, trim: true, default: '' },
     primary_segment_key: {
       type: String,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'],
       required: true,
       index: true
     },
@@ -279,7 +279,7 @@ const leadConversionSchema = new mongoose.Schema(
     lead_code: { type: String, trim: true, default: '' },
     primary_segment_key: {
       type: String,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'],
       required: true,
       index: true
     },

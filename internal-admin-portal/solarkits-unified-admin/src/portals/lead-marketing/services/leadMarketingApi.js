@@ -25,13 +25,15 @@ export const extractError = (err, fallback = 'Request failed') =>
 export const SEGMENT_LABELS = {
   franchisee_leads: 'Franchisee Leads',
   epc_signup_leads: 'EPC Signup Leads',
-  epc_sales_leads: 'EPC Sales Leads'
+  epc_sales_leads: 'EPC Sales Leads',
+  custom_segment: 'Segment'
 };
 
 export const SEGMENT_BADGE_COLORS = {
   franchisee_leads: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800',
   epc_signup_leads: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800',
-  epc_sales_leads: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+  epc_sales_leads: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
+  custom_segment: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
 };
 
 export async function downloadLeadMarketingReport(type = 'lead_master', format = 'xlsx', params = {}) {

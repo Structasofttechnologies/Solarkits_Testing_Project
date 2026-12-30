@@ -14,6 +14,7 @@ const { EpcCompany, EpcCompanyGst } = require('../models/india_core_db');
 const { CmsUser } = require('../models/user_db');
 const Supplier = require('../../supplier-panel/models/supplier.schema');
 const LeadMaster = require('../lead-marketing/models/LeadMaster.schema');
+const { MarketingCampaign } = require('../marketing/models');
 const { buildArchiveUpdate, buildRestoreUpdate } = require('../../../utils/archiveFilter');
 
 // Lazily resolve BOSKIT models if registered on mongoose
@@ -157,15 +158,31 @@ const ENTITY_CONFIG = {
     activeStatus: null,
     inactiveStatus: null,
   },
+  marketing_campaign: {
+    label: 'Marketing Campaign',
+    getModel: () => MarketingCampaign,
+    nameField: 'campaign_name',
+    emailField: 'owner_email',
+    phoneField: null,
+    hasIsActive: false,
+    hasTokenVersion: false,
+    statusField: null,
+    activeStatus: null,
+    inactiveStatus: null,
+  },
 };
 
 function normalizeArchivedDoc(doc, entityType, cfg) {
   const name = doc[cfg.nameField] || doc.name || doc.full_name || doc.business_name || doc.company_name || 'N/A';
-  const email = doc[cfg.emailField] || doc.email || '—';
-  const phone = doc[cfg.phoneField] || doc.whatsapp || doc.mobile || doc.mobile_number || doc.phone || '—';
+  const email = (cfg.emailField ? doc[cfg.emailField] : null) || doc.email || '—';
+  const phone = (cfg.phoneField ? doc[cfg.phoneField] : null) || (entityType === 'marketing_campaign' ? (doc.campaign_code || '—') : (doc.whatsapp || doc.mobile || doc.mobile_number || doc.phone || '—'));
   const gstin = doc.gstin || doc.gst_number || '—';
-  const state = doc.state_name || doc.shop_address?.state_name || '—';
-  const district = doc.district_name || doc.shop_address?.district_name || '—';
+  const state = entityType === 'marketing_campaign'
+    ? (doc.panel === 'lead_marketing' ? 'Lead Marketing' : 'EPC Marketing')
+    : (doc.state_name || doc.shop_address?.state_name || '—');
+  const district = entityType === 'marketing_campaign'
+    ? (doc.status || 'completed').toUpperCase()
+    : (doc.district_name || doc.shop_address?.district_name || '—');
 
   return {
     _id: doc._id,
@@ -406,6 +423,9 @@ exports.archive_entity = async (req, res) => {
     if (entityType === 'cms_user' && String(doc._id) === String(req.user?.id)) {
       return res.status(400).json({ status: 'error', message: 'You cannot archive your own active session.' });
     }
+    if (entityType === 'marketing_campaign' && ['running', 'scheduled'].includes(String(doc.status || '').toLowerCase())) {
+      return res.status(400).json({ status: 'error', message: 'Running or scheduled campaigns cannot be archived. Pause or stop the campaign first.' });
+    }
 
     let actorName = 'Admin';
     if (req.user?.id) {
@@ -429,6 +449,12 @@ exports.archive_entity = async (req, res) => {
       const { invalidateDashboardCaches } = require('./main.dashboard.controller');
       if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
     } catch (_) {}
+    if (entityType === 'marketing_campaign') {
+      try {
+        const mktCtrl = require('../marketing/controllers/marketing.controller');
+        if (typeof mktCtrl.flushMarketingCampaignCaches === 'function') mktCtrl.flushMarketingCampaignCaches();
+      } catch (_) {}
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -472,6 +498,12 @@ exports.restore_entity = async (req, res) => {
       const { invalidateDashboardCaches } = require('./main.dashboard.controller');
       if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
     } catch (_) {}
+    if (entityType === 'marketing_campaign') {
+      try {
+        const mktCtrl = require('../marketing/controllers/marketing.controller');
+        if (typeof mktCtrl.flushMarketingCampaignCaches === 'function') mktCtrl.flushMarketingCampaignCaches();
+      } catch (_) {}
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -532,6 +564,12 @@ exports.permanent_delete_entity = async (req, res) => {
       const { invalidateDashboardCaches } = require('./main.dashboard.controller');
       if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
     } catch (_) {}
+    if (entityType === 'marketing_campaign') {
+      try {
+        const mktCtrl = require('../marketing/controllers/marketing.controller');
+        if (typeof mktCtrl.flushMarketingCampaignCaches === 'function') mktCtrl.flushMarketingCampaignCaches();
+      } catch (_) {}
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -689,6 +727,11 @@ exports.createArchiveRequestForEntity = async ({
     err.statusCode = 400;
     throw err;
   }
+  if (entityType === 'marketing_campaign' && ['running', 'scheduled'].includes(String(doc.status || '').toLowerCase())) {
+    const err = new Error('Running or scheduled campaigns cannot be archived. Pause or stop the campaign first.');
+    err.statusCode = 400;
+    throw err;
+  }
 
   const existingPending = await ArchiveRequest.findOne({
     entity_type: entityType,
@@ -701,9 +744,11 @@ exports.createArchiveRequestForEntity = async ({
   }
 
   const entityName = doc[cfg.nameField] || doc.full_name || doc.business_name || doc.company_name || doc.name || 'Record';
-  const entityEmail = doc[cfg.emailField] || doc.email || null;
-  const entityPhone = doc[cfg.phoneField] || doc.mobile_number || doc.mobile || doc.whatsapp || doc.phone || null;
-  const locationParts = [doc.district_name || doc.address?.district_name, doc.state_name || doc.address?.state_name].filter(Boolean);
+  const entityEmail = (cfg.emailField ? doc[cfg.emailField] : null) || doc.email || null;
+  const entityPhone = cfg.phoneField ? (doc[cfg.phoneField] || doc.mobile_number || doc.mobile || doc.whatsapp || doc.phone || null) : null;
+  const locationParts = entityType === 'marketing_campaign'
+    ? [doc.panel === 'lead_marketing' ? 'Lead Marketing' : 'EPC Marketing', doc.campaign_code, String(doc.status || '').toUpperCase()].filter(Boolean)
+    : [doc.district_name || doc.address?.district_name, doc.state_name || doc.address?.state_name].filter(Boolean);
 
   const created = await ArchiveRequest.create({
     entity_type: entityType,
@@ -835,6 +880,12 @@ exports.approve_archive_request = async (req, res) => {
       const { invalidateDashboardCaches } = require('./main.dashboard.controller');
       if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
     } catch (_) {}
+    if (reqDoc.entity_type === 'marketing_campaign') {
+      try {
+        const mktCtrl = require('../marketing/controllers/marketing.controller');
+        if (typeof mktCtrl.flushMarketingCampaignCaches === 'function') mktCtrl.flushMarketingCampaignCaches();
+      } catch (_) {}
+    }
 
     reqDoc.status = 'approved';
     reqDoc.reviewed_by_id = req.user?.id ? String(req.user.id) : null;

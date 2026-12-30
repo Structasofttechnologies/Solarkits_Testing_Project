@@ -996,7 +996,7 @@ const resolveAudience = async (inputConfig = {}) => {
 
     const lmDocs = LeadMaster
       ? await LeadMaster.find(lmQuery)
-        .select('lead_id company_name contact_person mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names epc_type is_unsubscribed is_active created_at')
+        .select('lead_id company_name contact_person mobile_number whatsapp_number email state_id state_name district_id district_name cluster_name cluster_code pincode gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw custom_fields epc_type is_unsubscribed wa_opted_out is_active created_at')
         .lean()
         .catch(() => [])
       : [];
@@ -1041,6 +1041,10 @@ const resolveAudience = async (inputConfig = {}) => {
       if (cleanEmail) lmEmailCount++;
       if (cleanPhone10 && !lm.wa_opted_out) lmWaCount++;
 
+      const primaryGroupName = (Array.isArray(lm.group_names) && lm.group_names[0]) ? String(lm.group_names[0]).trim() : '';
+      const rawCustom = (lm.custom_fields && typeof lm.custom_fields === 'object' && !Array.isArray(lm.custom_fields))
+        ? lm.custom_fields
+        : {};
       lmRecipients.push({
         recipient_id: String(lm._id),
         epc_id: null,
@@ -1056,6 +1060,23 @@ const resolveAudience = async (inputConfig = {}) => {
         lead_source: lm.lead_source || 'upload',
         group_names: lm.group_names || [],
         subgroup_names: lm.subgroup_names || [],
+        custom_fields: {
+          ...rawCustom,
+          group_name: primaryGroupName,
+          group_title: primaryGroupName,
+          subgroup_name: (lm.subgroup_names || []).join(', '),
+          company_name: lm.company_name || rawCustom.company_name || '',
+          contact_person: lm.contact_person || rawCustom.contact_person || '',
+          state: lm.state_name || rawCustom.state || '',
+          state_name: lm.state_name || rawCustom.state_name || '',
+          district: lm.district_name || rawCustom.district || '',
+          district_name: lm.district_name || rawCustom.district_name || '',
+          cluster_name: lm.cluster_name || rawCustom.cluster_name || '',
+          cluster_code: lm.cluster_code || rawCustom.cluster_code || '',
+          gst_number: lm.gst_number || rawCustom.gst_number || '',
+          pincode: lm.pincode || rawCustom.pincode || '',
+          kit_capacity_kw: lm.kit_capacity_kw ?? rawCustom.kit_capacity_kw ?? ''
+        },
         has_email_consent: Boolean(cleanEmail),
         has_whatsapp_consent: Boolean(cleanPhone10 && !lm.wa_opted_out),
         status: 'queued'
@@ -1849,7 +1870,17 @@ const resolveAudience = async (inputConfig = {}) => {
           group_ids: lead.group_ids,
           group_names: lead.group_names,
           kit_capacity_kw: lead.kit_capacity_kw,
-          custom_fields: { upload_source: lead.lead_source || lead.source || 'website_lead' }
+          custom_fields: {
+            ...(lead.custom_attributes && typeof lead.custom_attributes === 'object' ? lead.custom_attributes : {}),
+            upload_source: lead.lead_source || lead.source || 'website_lead',
+            group_name: (Array.isArray(lead.group_names) && lead.group_names[0]) || '',
+            group_title: (Array.isArray(lead.group_names) && lead.group_names[0]) || '',
+            state: lead.state_name || '',
+            district: lead.district_name || '',
+            cluster_name: lead.cluster_name || '',
+            gst_number: lead.gst_number || '',
+            kit_capacity_kw: lead.kit_capacity_kw ?? ''
+          }
         });
       }
 
@@ -1938,7 +1969,11 @@ const resolveAudience = async (inputConfig = {}) => {
       promotion_status: { $ne: 'promoted_to_verified_epc' }
     };
 
-    const segContacts = await MarketingSegmentContact.find(segQuery).lean();
+    const [segContacts, segMetaDocs] = await Promise.all([
+      MarketingSegmentContact.find(segQuery).lean(),
+      MarketingSegment.find({ _id: { $in: validSegmentIds } }).select('_id name').lean().catch(() => [])
+    ]);
+    const segNameById = new Map((segMetaDocs || []).map((sm) => [String(sm._id), String(sm.name || '').trim()]));
     const cleanStateFilter = String(segment_state_filter || '').trim();
     const cleanClusterFilter = String(segment_cluster_filter || '').trim();
     const cleanDistrictFilter = String(segment_district_filter || '').trim();
@@ -1999,6 +2034,10 @@ const resolveAudience = async (inputConfig = {}) => {
       if (cleanPhone10) whatsappConsentedCount++;
 
       const segIdStr = String(contact.segment_id);
+      const segName = segNameById.get(segIdStr) || '';
+      const rawDyn = (contact.dynamic_fields && typeof contact.dynamic_fields === 'object' && !Array.isArray(contact.dynamic_fields))
+        ? contact.dynamic_fields
+        : {};
       segmentBreakdown[segIdStr] = (segmentBreakdown[segIdStr] || 0) + 1;
 
       segmentRecipients.push({
@@ -2008,7 +2047,19 @@ const resolveAudience = async (inputConfig = {}) => {
         epc_tier: 'Segment Contact',
         segment_id: contact.segment_id,
         segment_contact_id: contact._id,
-        custom_fields: contact.dynamic_fields || {},
+        custom_fields: {
+          ...rawDyn,
+          group_name: segName || rawDyn.group_name || '',
+          group_title: segName || rawDyn.group_title || '',
+          segment_name: segName,
+          state: cState,
+          state_name: cState,
+          district: cDistrict,
+          district_name: cDistrict,
+          cluster_name: contact.cluster_name || '',
+          cluster_code: contact.cluster_code || '',
+          kit_capacity_kw: contact.kit_capacity_kw ?? rawDyn.kit_capacity_kw ?? ''
+        },
         name: contact.name || contact.dynamic_fields?.name || contact.dynamic_fields?.company || 'Solar Partner',
         phone: cleanPhone10 || contact.phone || '',
         email: cleanEmail || '',

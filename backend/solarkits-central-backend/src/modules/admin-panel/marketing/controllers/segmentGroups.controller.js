@@ -1585,6 +1585,22 @@ const uploadSegmentCsv = async (req, res) => {
     if (docsToInsert.length > 0) {
       await MarketingSegmentContact.insertMany(docsToInsert, { ordered: false });
       segment.last_uploaded_at = new Date();
+      try {
+        const { mergeFieldDefinitionsWithStats } = require('../utils/dynamicFields.util');
+        segment.field_definitions = mergeFieldDefinitionsWithStats(
+          segment.field_definitions || [],
+          [],
+          docsToInsert.map((d) => ({
+            ...(d.dynamic_fields || {}),
+            name: d.name,
+            email: d.email,
+            phone: d.phone,
+            state: d.state,
+            district: d.district,
+            cluster: d.cluster_name
+          }))
+        );
+      } catch (_) {}
     }
 
     await segment.save();

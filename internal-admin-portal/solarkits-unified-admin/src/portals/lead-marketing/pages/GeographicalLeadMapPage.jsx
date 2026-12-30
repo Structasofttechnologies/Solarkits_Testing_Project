@@ -104,12 +104,25 @@ export default function GeographicalLeadMapPage() {
   const cascadingDistricts = useMemo(() => {
     let list = meta.districts || [];
     if (filters.state_name && filters.state_name !== 'ALL') {
-      const stObj = meta.states.find((s) => s.name?.toLowerCase() === filters.state_name.toLowerCase());
-      if (stObj) list = list.filter((d) => String(d.state_id) === String(stObj._id));
+      const targetSt = filters.state_name.trim().toLowerCase();
+      const stObj = (meta.states || []).find((s) => String(s.name || '').trim().toLowerCase() === targetSt);
+      if (stObj) {
+        list = list.filter((d) => {
+          const parentId = d.level_1 || d.state_id;
+          if (parentId) return String(parentId) === String(stObj._id);
+          return String(d.state_name || '').trim().toLowerCase() === targetSt;
+        });
+      } else {
+        list = list.filter((d) => String(d.state_name || '').trim().toLowerCase() === targetSt);
+      }
+      // Fallback to geo-map districts returned by backend if meta.districts lacked parent mapping
+      if (list.length === 0 && Array.isArray(geoData?.districts)) {
+        list = geoData.districts.filter((d) => String(d.state_name || '').trim().toLowerCase() === targetSt);
+      }
     }
     if (filters.cluster_name && filters.cluster_name !== 'ALL') {
-      const clObj = (geoData?.clusters || meta.clusters || []).find(
-        (c) => String(c.name || c.cluster_name || '').toLowerCase() === filters.cluster_name.toLowerCase()
+      const clObj = (geoData?.all_clusters || geoData?.clusters || meta.clusters || []).find(
+        (c) => String(c.name || c.cluster_name || '').trim().toLowerCase() === filters.cluster_name.trim().toLowerCase()
       );
       if (Array.isArray(clObj?.district_names) && clObj.district_names.length > 0) {
         const dSet = new Set(clObj.district_names.map((dn) => String(dn).toLowerCase().trim()));
@@ -120,9 +133,12 @@ export default function GeographicalLeadMapPage() {
   }, [filters.state_name, filters.cluster_name, meta.states, meta.districts, meta.clusters, geoData]);
 
   const cascadingClusterOptions = useMemo(() => {
-    const all = geoData?.clusters?.length ? geoData.clusters : (meta.clusters || []).map((c) => ({ ...c, name: c.cluster_name || c.name }));
+    const all = (geoData?.all_clusters?.length ? geoData.all_clusters : (meta.clusters || [])).map((c) => ({
+      ...c,
+      name: c.cluster_name || c.name
+    }));
     if (!filters.state_name || filters.state_name === 'ALL') return all;
-    return all.filter((c) => String(c.state_name || '').toLowerCase() === filters.state_name.toLowerCase());
+    return all.filter((c) => String(c.state_name || '').trim().toLowerCase() === filters.state_name.trim().toLowerCase());
   }, [filters.state_name, geoData, meta.clusters]);
 
   const selectStateDrill = (stateName) => {
@@ -340,6 +356,7 @@ export default function GeographicalLeadMapPage() {
             <option value="franchisee_leads">Franchisee Leads</option>
             <option value="epc_signup_leads">EPC Signup Leads</option>
             <option value="epc_sales_leads">EPC Sales Leads</option>
+            <option value="custom_segment">Segment</option>
           </select>
 
           <select
@@ -454,18 +471,18 @@ export default function GeographicalLeadMapPage() {
             ))}
           </select>
 
-          <div className="flex items-center gap-2">
+          <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onClick={() => openDistrictLeadModal('Currently Filtered Marketing Leads', null, {})}
-              className="flex-1 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               View Leads ({filteredLeads.length}) <FaArrowRight />
             </button>
             <button
               type="button"
               onClick={() => handleRunCampaignForScope({}, 'Geo Filtered Leads', filteredLeads)}
-              className="flex-1 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               title="Run Campaign on currently filtered leads"
             >
               <FaBullhorn /> Run Campaign
@@ -610,6 +627,10 @@ export default function GeographicalLeadMapPage() {
                 <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30">
                   <div className="text-emerald-600 dark:text-emerald-300">EPC Sales Leads</div>
                   <div className="text-lg font-black">{selectedStateStats.epc_sales_leads}</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 col-span-2 flex items-center justify-between">
+                  <div className="text-amber-700 dark:text-amber-300 font-semibold">Segment (Custom Groups)</div>
+                  <div className="text-lg font-black text-amber-800 dark:text-amber-200">{selectedStateStats.custom_segment || 0}</div>
                 </div>
               </div>
 

@@ -197,16 +197,23 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return undefined;
-    const streamUrl = `${ROOT_API}/api/v1/sync/stream?scopes=suppliers`;
+    const streamUrl = `${ROOT_API}/api/india/v1/sync-stream`;
     const es = new EventSource(streamUrl);
-    const onChange = () => {
+    const onSync = (e) => {
+      try {
+        const parsed = JSON.parse(e.data || "{}");
+        const scopes = Array.isArray(parsed.scopes) ? parsed.scopes : [];
+        if (!scopes.includes("suppliers")) return;
+      } catch {
+        return;
+      }
       if (sseTimerRef.current) clearTimeout(sseTimerRef.current);
       sseTimerRef.current = setTimeout(() => { loadAll({ silent: true }); }, 2000);
     };
-    es.addEventListener("change", onChange);
+    es.addEventListener("sync", onSync);
     return () => {
       if (sseTimerRef.current) clearTimeout(sseTimerRef.current);
-      es.removeEventListener("change", onChange);
+      es.removeEventListener("sync", onSync);
       es.close();
     };
   }, [token, loadAll]);

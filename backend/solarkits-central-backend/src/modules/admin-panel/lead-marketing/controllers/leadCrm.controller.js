@@ -48,7 +48,7 @@ const { syncLiveConversions } = require('../services/leadAttribution.service');
 const { listAllGroups, createGroupAssignmentResolver } = require('../../marketing/services/groupCatalog.service');
 const { fetchUnifiedPlatformEpcs, getMultiStateEpcGroupSummary } = require('../services/epcUnifiedCatalog.service');
 
-const VALID_PRIMARY_SEGMENTS = ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'];
+const VALID_PRIMARY_SEGMENTS = ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'];
 
 const escapeRegex = (val) => String(val || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -225,7 +225,24 @@ const getLeadMarketingMeta = async (req, res) => {
       websiteForms,
       groupAreaAgg
     ] = await Promise.all([
-      LeadPrimarySegment.find({ is_active: true }).sort({ sort_order: 1 }).lean(),
+      LeadPrimarySegment.updateOne(
+        { key: 'custom_segment' },
+        {
+          $setOnInsert: {
+            key: 'custom_segment',
+            name: 'Segment',
+            description: 'Standalone custom groups where the group name itself is the segment and secondary group.',
+            color: '#D97706',
+            conversion_event_label: 'Converted',
+            sort_order: 4,
+            is_locked: true,
+            is_active: true
+          }
+        },
+        { upsert: true }
+      )
+        .then(() => LeadPrimarySegment.find({ is_active: true }).sort({ sort_order: 1 }).lean())
+        .catch(() => LeadPrimarySegment.find({ is_active: true }).sort({ sort_order: 1 }).lean()),
       LeadSubgroup.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean(),
       listAllGroups({ scope: 'all' }).catch(() => []),
       LeadMaster.distinct('group_names', {
@@ -1282,6 +1299,7 @@ const getBdeTracking = async (req, res) => {
         franchisee_leads: 0,
         epc_signup_leads: 0,
         epc_sales_leads: 0,
+        custom_segment: 0,
         pending_followups: 0,
         converted_leads: 0
       });
@@ -1527,6 +1545,48 @@ const executeLeadImport = async (req, res) => {
       : [];
     const subgroupNames = subgroups.map((s) => s.name);
 
+    // For `custom_segment`, automatically mirror every Group Name as a Secondary Group (`LeadSubgroup`)
+    const customSubgroupCache = new Map();
+    const ensureCustomSubgroups = async (groupNamesArr = []) => {
+      if (effectivePrimarySegment !== 'custom_segment' || !Array.isArray(groupNamesArr) || groupNamesArr.length === 0) {
+        return subgroups;
+      }
+      const combined = [...subgroups];
+      const seenIds = new Set(combined.map((s) => String(s._id)));
+      for (const rawName of groupNamesArr) {
+        const cleanName = String(rawName || '').trim().slice(0, 150);
+        if (!cleanName) continue;
+        const slug = slugify(cleanName) || cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        if (!slug) continue;
+        let sgDoc = customSubgroupCache.get(slug);
+        if (!sgDoc) {
+          sgDoc = await LeadSubgroup.findOneAndUpdate(
+            { primary_segment_key: 'custom_segment', slug },
+            {
+              $setOnInsert: {
+                primary_segment_key: 'custom_segment',
+                name: cleanName,
+                slug,
+                description: `Auto-created segment group for "${cleanName}"`,
+                color: '#D97706',
+                sort_order: 20,
+                is_active: true,
+                created_by: req.user?._id || null,
+                deleted_at: null
+              }
+            },
+            { upsert: true, new: true }
+          ).lean().catch(() => null);
+          if (sgDoc) customSubgroupCache.set(slug, sgDoc);
+        }
+        if (sgDoc && !seenIds.has(String(sgDoc._id))) {
+          seenIds.add(String(sgDoc._id));
+          combined.push(sgDoc);
+        }
+      }
+      return combined;
+    };
+
     // Panel-scoped deduplication:
     // - EPC Marketing (upload_scope === 'epc_marketing'): STATE-WISE UNIQUE!
     //     Same email/phone inside the SAME state is blocked; across DIFFERENT states is ALLOWED
@@ -1678,6 +1738,10 @@ const executeLeadImport = async (req, res) => {
             defaultGroupNames: default_group_names,
             rowGroupText
           });
+      const rowSubgroups = effectivePrimarySegment === 'custom_segment'
+        ? await ensureCustomSubgroups(groupMeta.group_names)
+        : subgroups;
+      const rowSubgroupNames = rowSubgroups.map((s) => s.name);
 
       const rowStateKey = cleanStateKey(geo.state_name);
       const emailLookupKey = isEpcMarketingUpload && email ? `${rowStateKey}::${email}` : email;
@@ -1730,9 +1794,9 @@ const executeLeadImport = async (req, res) => {
         const addToSet = { import_batch_ids: batchId };
         if (newIds.length > 0) addToSet.group_ids = { $each: newIds };
         if (newNames.length > 0) addToSet.group_names = { $each: newNames };
-        if (subgroups.length > 0) {
-          addToSet.subgroup_ids = { $each: subgroups.map((s) => s._id) };
-          addToSet.subgroup_names = { $each: subgroupNames };
+        if (rowSubgroups.length > 0) {
+          addToSet.subgroup_ids = { $each: rowSubgroups.map((s) => s._id) };
+          addToSet.subgroup_names = { $each: rowSubgroupNames };
         }
         const setBlank = {};
         if (!existingEntry.email && email) setBlank.email = email;
@@ -1756,6 +1820,15 @@ const executeLeadImport = async (req, res) => {
           setBlank.cluster_name = geo.cluster_name;
           setBlank.cluster_code = geo.cluster_code || null;
         }
+        // Merge non-empty uploaded custom CSV/Excel columns onto existing leads as well
+        if (raw.custom_fields && typeof raw.custom_fields === 'object') {
+          for (const [ck, cv] of Object.entries(raw.custom_fields)) {
+            if (cv === undefined || cv === null || String(cv).trim() === '') continue;
+            const safeKey = String(ck).trim();
+            if (!safeKey || safeKey.includes('$') || safeKey.includes('.')) continue;
+            setBlank[`custom_fields.${safeKey}`] = typeof cv === 'string' ? cv.trim() : cv;
+          }
+        }
 
         const mergeUpdate = {
           $addToSet: addToSet,
@@ -1770,11 +1843,11 @@ const executeLeadImport = async (req, res) => {
         if (email && !existingEntry.email) { existingEntry.email = email; dbLeadByEmail.set(email, existingEntry); }
         if (phone10 && !existingEntry.mobile_normalized) { existingEntry.mobile_normalized = phone10; dbLeadByPhone.set(phone10, existingEntry); }
 
-        if (subgroups.length > 0) {
+        if (rowSubgroups.length > 0) {
           await LeadSegmentMapping.insertMany(
-            subgroups.map((sg) => ({
+            rowSubgroups.map((sg) => ({
               lead_id: existingEntry._id,
-              primary_segment_key,
+              primary_segment_key: effectivePrimarySegment,
               subgroup_id: sg._id,
               assigned_by_name: actorName
             })),
@@ -1808,8 +1881,8 @@ const executeLeadImport = async (req, res) => {
         pincode,
         address_line: addressLine,
         primary_segment_key: effectivePrimarySegment,
-        subgroup_ids: subgroups.map((s) => s._id),
-        subgroup_names: subgroupNames,
+        subgroup_ids: rowSubgroups.map((s) => s._id),
+        subgroup_names: rowSubgroupNames,
         group_ids: groupMeta.group_ids,
         group_names: groupMeta.group_names,
         kit_capacity_kw: groupMeta.kit_capacity_kw,
@@ -1854,11 +1927,11 @@ const executeLeadImport = async (req, res) => {
         });
       }
 
-      if (subgroups.length > 0) {
+      if (rowSubgroups.length > 0) {
         await LeadSegmentMapping.insertMany(
-          subgroups.map((sg) => ({
+          rowSubgroups.map((sg) => ({
             lead_id: created._id,
-            primary_segment_key,
+            primary_segment_key: effectivePrimarySegment,
             subgroup_id: sg._id,
             assigned_by_name: actorName
           })),
@@ -1872,6 +1945,26 @@ const executeLeadImport = async (req, res) => {
     if (bdeAssignmentsToInsert.length > 0) {
       await LeadBdeMapping.insertMany(bdeAssignmentsToInsert, { ordered: false }).catch(() => { });
     }
+
+    // Sync uploaded CSV/Excel column definitions onto MarketingGroup docs for optional template personalization
+    try {
+      const { MarketingGroup } = require('../../marketing/models');
+      const { syncGroupFieldDefinitions } = require('../../marketing/utils/dynamicFields.util');
+      const defaultGrpIds = Array.isArray(req.body?.default_group_ids) ? req.body.default_group_ids : [];
+      const defaultGrpNames = Array.isArray(req.body?.default_group_names) ? req.body.default_group_names : [];
+      const rowGroupNames = rows
+        .map((r) => String(r?.group || r?.group_name || r?.custom_fields?.group || '').trim())
+        .filter(Boolean);
+      const uniqueGrpNames = [...new Set([...defaultGrpNames, ...rowGroupNames])];
+      if (defaultGrpIds.length > 0 || uniqueGrpNames.length > 0) {
+        await syncGroupFieldDefinitions(MarketingGroup, {
+          groupIds: defaultGrpIds,
+          groupNames: uniqueGrpNames,
+          rows: rows.slice(0, 200),
+          fileName: file_name
+        });
+      }
+    } catch (_) {}
 
     const history = await LeadImportHistory.create({
       batch_id: batchId,

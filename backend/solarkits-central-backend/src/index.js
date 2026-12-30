@@ -725,6 +725,12 @@ process.on('unhandledRejection', (reason, promise) => {
 
 const gracefulShutdown = (signal, exitCode = 0) => {
   console.log(`[Shutdown] Received ${signal}. Closing HTTP server and DB connections...`);
+  try {
+    const emailQueueService = require('./modules/admin-panel/marketing/services/emailQueue.service');
+    if (emailQueueService && typeof emailQueueService.requestShutdown === 'function') {
+      emailQueueService.requestShutdown();
+    }
+  } catch (_) {}
   const forceTimer = setTimeout(() => {
     console.error('[Shutdown] Forced exit after 10s timeout');
     process.exit(exitCode || 1);

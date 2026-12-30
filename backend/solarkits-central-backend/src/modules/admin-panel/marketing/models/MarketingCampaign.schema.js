@@ -108,6 +108,8 @@ const campaignSchema = new mongoose.Schema(
     // Dates & Scheduling
     start_date: { type: Date, default: null },
     end_date: { type: Date, default: null },
+    scheduled_at: { type: Date, default: null, index: true },
+    next_run_at: { type: Date, default: null, index: true },
     send_mode: { type: String, enum: ['one_time', 'recurring', 'event_triggered'], default: 'one_time' },
     repeat_frequency: { type: String, enum: ['daily', 'weekly', 'monthly', 'custom'], default: 'daily' },
     repeat_day: { type: String, default: 'Monday' },
@@ -115,6 +117,14 @@ const campaignSchema = new mongoose.Schema(
     timezone: { type: String, default: 'Asia/Kolkata' },
     wa_language_mode: { type: String, enum: ['fixed', 'region_mapped'], default: 'fixed' },
     wa_state_language_map: { type: mongoose.Schema.Types.Mixed, default: {} },
+
+    // Archive Metadata (controlled via Admin Login approval workflow)
+    is_archived: { type: Boolean, default: false, index: true },
+    archived_at: { type: Date, default: null },
+    archived_by: { type: String, default: null },
+    archived_by_type: { type: String, default: null },
+    archived_by_name: { type: String, default: null },
+    archive_reason: { type: String, default: null },
 
     // Financial & Goal Targets
     budget: { type: Number, default: 0 },
@@ -203,6 +213,8 @@ const campaignSchema = new mongoose.Schema(
     email_subject_override: { type: String, default: null },
     email_html_override: { type: String, default: null },
     whatsapp_body_override: { type: String, default: null },
+    // Optional Dynamic Group Title & Uploaded Column Controls (default OFF -> legacy behavior untouched)
+    dynamic_data_config: { type: mongoose.Schema.Types.Mixed, default: { enabled: false } },
 
     // Dynamic audience & offer linkage
     state_names: [{ type: String, trim: true }],
@@ -282,7 +294,9 @@ const campaignSchema = new mongoose.Schema(
     tracking_full_url: { type: String, default: '' },
     mapped_website_forms: [{ type: String }],
 
-    // Recipients array (Deduplicated EPCs)
+    // Recipients storage mode ('external' = marketing_campaign_recipients collection for 45,000+ scale)
+    recipients_storage: { type: String, enum: ['embedded', 'external'], default: 'embedded', index: true },
+    // Recipients array (legacy embedded storage only; kept empty for 'external' campaigns)
     recipients: [recipientSchema],
     total_recipients: { type: Number, default: 0 },
 
@@ -332,9 +346,12 @@ campaignSchema.pre('validate', function () {
 });
 
 campaignSchema.index({ status: 1, created_at: -1 });
+campaignSchema.index({ is_archived: 1, panel: 1, status: 1, next_run_at: 1 });
 campaignSchema.index({ campaign_type: 1, created_at: -1 });
 campaignSchema.index({ campaign_objective: 1, created_at: -1 });
 campaignSchema.index({ 'recipients.epc_id': 1 });
 campaignSchema.index({ 'recipients.email': 1 });
+campaignSchema.index({ 'recipients.wa_message_id': 1 }, { sparse: true });
+campaignSchema.index({ 'recipients.email_message_id': 1 }, { sparse: true });
 
 module.exports = db.model('marketing_campaigns', campaignSchema);

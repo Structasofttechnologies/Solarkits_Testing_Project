@@ -16,6 +16,7 @@ const schema = new mongoose.Schema(
         'bde_lead',
         'epc_lead',
         'marketing_lead',
+        'marketing_campaign',
       ],
       index: true,
     },

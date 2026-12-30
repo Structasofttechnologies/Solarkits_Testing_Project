@@ -45,6 +45,7 @@ router.use(marketing_auth);
 
 // Dynamic Reference Resources (States, Clusters, Warehouses, Kits, Owners, Industries, Coupons)
 router.get('/resources', controller.getMarketingResources);
+router.get('/dynamic-variables', controller.getDynamicVariables);
 
 // Media Upload to Cloudinary
 router.post('/media/upload', upload_files('marketing-creatives', 10, 'file', 1), controller.uploadMarketingMedia);
@@ -74,6 +75,7 @@ router.post('/campaigns/:id/pause', controller.pauseCampaign);
 router.post('/campaigns/:id/cancel', controller.cancelCampaign);
 router.post('/campaigns/:id/draft', controller.draftCampaign);
 router.post('/campaigns/:id/rerun', controller.rerunCampaign);
+router.post('/campaigns/:id/request-archive', controller.requestArchiveCampaign);
 router.post('/campaigns/:id/request-credits', controller.requestCampaignCredits);
 
 // Audience Hub, CSV Import, Segments & Suppression

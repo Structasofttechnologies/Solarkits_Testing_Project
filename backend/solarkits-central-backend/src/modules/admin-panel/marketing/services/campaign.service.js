@@ -2,9 +2,11 @@ const mongoose = require('mongoose');
 const axios = require('axios');
 const {
   MarketingCampaign,
+  MarketingCampaignRecipient,
   MarketingDeliveryLog,
   MarketingUnsubscribe,
   MarketingTrackingLink,
+  MarketingQueueJob,
   UtmVisit
 } = require('../models');
 const emailService = require('./email.service');
@@ -17,6 +19,23 @@ const { sendAdminNotification } = require('../../services/admin.notification.ser
 const QuotaService = require('../../email-management/services/quota.service');
 const syncVersion = require('../../../../utils/syncVersion.util');
 const { signTrackingPayload, verifyTrackingSignature } = require('../utils/crypto.util');
+const {
+  MAX_CAMPAIGN_RECIPIENTS,
+  getPanelMeta,
+  computeNextRunAtUtc,
+  computeRecipientStats,
+  mapCampaignRecipientDocs,
+  replaceExternalRecipients,
+  recomputeCampaignStatsViaAgg,
+  getIstDateKey
+} = require('../utils/campaignHelpers');
+const {
+  compactCustomFields,
+  buildMergedVars,
+  interpolateWithFallbacks,
+  injectEmailDynamicBlock,
+  renderWhatsAppDynamicLines
+} = require('../utils/dynamicFields.util');
 const {
   parseOnboardingChecklistConfig,
   buildBdeLookup,
@@ -422,11 +441,11 @@ const launchCampaign = async (campaignId, options = {}) => {
   const now = new Date();
 
   const campaign = await MarketingCampaign.findOneAndUpdate(
-    { _id: campaignId, status: { $in: ['draft', 'scheduled', 'paused'] } },
+    { _id: campaignId, status: { $in: ['draft', 'scheduled', 'paused'] }, is_archived: { $ne: true } },
     {
       $set: {
         status: 'running',
-        start_date: now,
+        ...(existingMeta?.status === 'scheduled' ? {} : { start_date: existingMeta?.start_date || now }),
         last_run_at: now,
         paused_at: null,
         last_error: null
@@ -464,17 +483,31 @@ const launchCampaign = async (campaignId, options = {}) => {
     }
   }
 
-  const alreadySentKeys = new Set();
-  for (const r of campaign.recipients || []) {
-    if (['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)) {
-      const k = String(r.epc_id || r.lead_id || r.email || r.phone || r._id);
-      alreadySentKeys.add(k);
+  const isExternalStorage = campaign.recipients_storage === 'external';
+  let alreadySentCount = 0;
+  let hasResolvedRecipients = false;
+
+  if (isExternalStorage) {
+    const [totalExt, sentExt] = await Promise.all([
+      MarketingCampaignRecipient.countDocuments({ campaign_id: campaign._id }),
+      MarketingCampaignRecipient.countDocuments({
+        campaign_id: campaign._id,
+        status: { $in: ['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'] }
+      })
+    ]);
+    hasResolvedRecipients = totalExt > 0;
+    alreadySentCount = sentExt;
+  } else {
+    for (const r of campaign.recipients || []) {
+      if (['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)) {
+        alreadySentCount += 1;
+      }
     }
+    hasResolvedRecipients = Array.isArray(campaign.recipients) && campaign.recipients.length > 0;
   }
 
   // Refresh audience when empty or explicitly requested (preserving already-sent statuses on resume)
-  const hasResolvedRecipients = Array.isArray(campaign.recipients) && campaign.recipients.length > 0;
-  if (!hasResolvedRecipients || (!options.skipInitialAudienceRefresh && campaign.audience_refresh_on_send && alreadySentKeys.size === 0)) {
+  if (!hasResolvedRecipients || (!options.skipInitialAudienceRefresh && campaign.audience_refresh_on_send && alreadySentCount === 0)) {
     const audience = await audienceService.resolveAudience({
       panel: campaign.panel || 'epc_marketing',
       scope: campaign.panel || 'epc_marketing',
@@ -511,38 +544,93 @@ const launchCampaign = async (campaignId, options = {}) => {
       segment_district_filter: campaign.segment_district_filter || ''
     });
 
-    campaign.recipients = audience.recipients.map((r) => ({
-      epc_id: r.epc_id || null,
-      lead_id: r.lead_id || null,
-      segment_id: r.segment_id || null,
-      segment_contact_id: r.segment_contact_id || null,
-      custom_fields: r.custom_fields || {},
-      source_type: r.source_type || 'epc_account',
-      name: r.name,
-      phone: r.phone,
-      email: r.email,
-      channel: campaign.campaign_type,
-      status: 'queued'
-    }));
-    campaign.total_recipients = campaign.recipients.length;
-    await campaign.save();
+    if (audience.recipients.length > MAX_CAMPAIGN_RECIPIENTS) {
+      const capErr = new Error(`Audience size (${audience.recipients.length.toLocaleString('en-IN')}) exceeds max single-campaign limit of ${MAX_CAMPAIGN_RECIPIENTS.toLocaleString('en-IN')} recipients.`);
+      capErr.statusCode = 400;
+      throw capErr;
+    }
+
+    const mappedDocs = mapCampaignRecipientDocs(campaign._id, audience.recipients, campaign.campaign_type, compactCustomFields);
+    await replaceExternalRecipients(MarketingCampaignRecipient, campaign._id, mappedDocs, 1000);
+    await MarketingCampaign.updateOne(
+      { _id: campaign._id },
+      {
+        $set: {
+          recipients_storage: 'external',
+          recipients: [],
+          total_recipients: mappedDocs.length
+        }
+      }
+    );
+    campaign.recipients_storage = 'external';
+    campaign.total_recipients = mappedDocs.length;
+    campaign.recipients = [];
   }
 
-  // Filter indices needing dispatch (queued, and not suppressed by completed goal)
-  const pendingIndices = [];
   const goalEvt = campaign.goal_event && campaign.goal_event !== 'none' ? campaign.goal_event : null;
-  campaign.recipients.forEach((r, idx) => {
-    if (r.status !== 'queued') return;
-    const completedEvts = Array.isArray(r.completed_events) ? r.completed_events : [];
-    const goalAlreadyMet = Boolean(r.goal_completed_at) || (goalEvt && completedEvts.includes(goalEvt));
-    if (campaign.suppress_if_goal_completed !== false && goalAlreadyMet) {
-      r.suppressed_reason = r.suppressed_reason || `goal_completed:${goalEvt || 'goal'}`;
-      return;
-    }
-    pendingIndices.push(idx);
-  });
+  const runNumberToUse = Number(campaign.run_count || nextRunNumber);
+  let queuedCount = 0;
 
-  if (pendingIndices.length === 0) {
+  if (campaign.recipients_storage === 'external') {
+    const extPendingFilter = {
+      campaign_id: campaign._id,
+      status: 'queued',
+      ...(campaign.suppress_if_goal_completed !== false
+        ? {
+          goal_completed_at: null,
+          ...(goalEvt ? { completed_events: { $ne: goalEvt } } : {})
+        }
+        : {})
+    };
+    queuedCount = await MarketingCampaignRecipient.countDocuments(extPendingFilter);
+    if (queuedCount > 0) {
+      const streamEnqueue = async () => {
+        const cursor = MarketingCampaignRecipient.find(extPendingFilter)
+          .select('_id channel email phone')
+          .lean()
+          .cursor({ batchSize: 1000 });
+        let chunk = [];
+        for await (const rec of cursor) {
+          chunk.push(rec);
+          if (chunk.length >= 1000) {
+            await emailQueueService.enqueueCampaignJobs(campaign._id, chunk, runNumberToUse);
+            chunk = [];
+          }
+        }
+        if (chunk.length > 0) {
+          await emailQueueService.enqueueCampaignJobs(campaign._id, chunk, runNumberToUse);
+        }
+      };
+
+      // For huge campaigns (>2,500), return immediately after persisting recipients so proxy never 504s;
+      // recoverStuckCampaigns() also guarantees resume if server restarts mid-enqueue.
+      if (queuedCount > 2500) {
+        streamEnqueue().catch((err) => {
+          console.error(`❌ [CAMPAIGN_ENQUEUE] Stream enqueue error for ${campaign._id}:`, err.message);
+        });
+      } else {
+        await streamEnqueue();
+      }
+    }
+  } else {
+    const pendingIndices = [];
+    campaign.recipients.forEach((r, idx) => {
+      if (r.status !== 'queued') return;
+      const completedEvts = Array.isArray(r.completed_events) ? r.completed_events : [];
+      const goalAlreadyMet = Boolean(r.goal_completed_at) || (goalEvt && completedEvts.includes(goalEvt));
+      if (campaign.suppress_if_goal_completed !== false && goalAlreadyMet) {
+        r.suppressed_reason = r.suppressed_reason || `goal_completed:${goalEvt || 'goal'}`;
+        return;
+      }
+      pendingIndices.push(idx);
+    });
+    queuedCount = pendingIndices.length;
+    if (queuedCount > 0) {
+      await enqueueCampaignDispatch(campaign, pendingIndices, { ...options, runNumber: runNumberToUse });
+    }
+  }
+
+  if (queuedCount === 0) {
     const message =
       campaign.total_recipients === 0
         ? 'No eligible consented recipients matched this campaign audience.'
@@ -563,36 +651,161 @@ const launchCampaign = async (campaignId, options = {}) => {
     };
   }
 
-  await enqueueCampaignDispatch(campaign, pendingIndices, options);
-
+  const pMeta = getPanelMeta(campaign.panel);
   sendAdminNotification({
-    title: `EPC Campaign Started: ${campaign.campaign_name}`,
-    message: `Campaign "${campaign.campaign_name}" (${campaign.campaign_code || ''}) is now running for ${pendingIndices.length} recipients.`,
+    title: `${pMeta.label} Started: ${campaign.campaign_name}`,
+    message: `Campaign "${campaign.campaign_name}" (${campaign.campaign_code || ''}) is now running for ${queuedCount.toLocaleString('en-IN')} recipients.`,
     category: 'marketing',
     priority: 'normal',
-    action_url: '/marketing-panel/campaigns',
+    action_url: pMeta.campaignsUrl,
     metadata: {
-      panel: 'epc_marketing',
+      panel: pMeta.panelKey,
       event: 'campaign_started',
       campaign_id: String(campaign._id),
       campaign_code: campaign.campaign_code,
-      queued: pendingIndices.length
+      queued: queuedCount
     }
   }).catch(() => { });
 
   return {
     success: true,
-    message: `Campaign "${campaign.campaign_name}" launched (${pendingIndices.length} recipients queued).`,
+    message: `Campaign "${campaign.campaign_name}" launched (${queuedCount.toLocaleString('en-IN')} recipients queued).`,
     total_recipients: campaign.total_recipients,
-    queued_for_dispatch: pendingIndices.length
+    queued_for_dispatch: queuedCount
   };
 };
 
 /**
- * Enqueue per-recipient campaign dispatch tasks into the unified sequential queue.
+ * Enqueue per-recipient campaign dispatch tasks into the durable MongoDB queue.
  */
 const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) => {
-  const campaignId = String(campaign._id);
+  const recipientsToQueue = pendingIndices
+    .map((idx) => campaign.recipients[idx])
+    .filter((r) => r && r._id && r.status === 'queued');
+  if (recipientsToQueue.length === 0) return;
+
+  const runNumber = Number(options.runNumber || campaign.run_count || 1);
+  await emailQueueService.enqueueCampaignJobs(campaign._id, recipientsToQueue, runNumber);
+};
+
+// Lightweight in-process cache for campaign metadata + populated templates/senders (cuts 20k DB joins on 5k-lead blasts)
+const _stepTemplatesCache = new Map();
+const _campaignMetaCache = new Map();
+const _loadStepTemplate = async (tplId) => {
+  if (!tplId) return null;
+  const key = String(tplId);
+  if (_stepTemplatesCache.has(key)) return _stepTemplatesCache.get(key);
+  const { MarketingTemplate } = require('../models');
+  const doc = await MarketingTemplate.findById(tplId).lean().catch(() => null);
+  if (_stepTemplatesCache.size > 200) _stepTemplatesCache.clear();
+  _stepTemplatesCache.set(key, doc);
+  return doc;
+};
+const _loadCampaignMetaCached = async (campaignId) => {
+  const key = String(campaignId);
+  const now = Date.now();
+  const cached = _campaignMetaCache.get(key);
+  if (cached && cached.expiresAt > now) return cached.doc;
+  const doc = await MarketingCampaign.findById(campaignId)
+    .select('-recipients')
+    .populate('email_template_id')
+    .populate('whatsapp_template_id')
+    .populate('email_sender_id')
+    .populate('whatsapp_sender_id')
+    .lean();
+  if (_campaignMetaCache.size > 50) _campaignMetaCache.clear();
+  if (doc) _campaignMetaCache.set(key, { doc, expiresAt: now + 15000 });
+  return doc;
+};
+
+/**
+ * Stateless durable worker handler: loads only the target recipient subdoc
+ * and cached campaign metadata so restarts/redeploys never lose state or leak RAM.
+ */
+const dispatchCampaignRecipientJob = async (jobDoc) => {
+  const campaignId = jobDoc.campaign_id;
+  const recipientId = jobDoc.recipient_id;
+  if (!campaignId || !recipientId) {
+    return { skipped: true, reason: 'Missing campaign_id or recipient_id' };
+  }
+
+  // Fast 1ms live status check so Pause / Stop / Archive reacts immediately even with metadata cached
+  const liveState = await MarketingCampaign.findById(campaignId)
+    .select('status is_archived run_count')
+    .lean();
+  if (!liveState || liveState.is_archived || ['paused', 'cancelled'].includes(liveState.status)) {
+    emailQueueService.clearCampaignJobs(campaignId);
+    _campaignMetaCache.delete(String(campaignId));
+    return { cancelled: true, reason: 'Campaign paused, cancelled, or archived' };
+  }
+  if (liveState.status !== 'running') {
+    return { cancelled: true, reason: `Campaign status is ${liveState.status}` };
+  }
+
+  const campaign = await _loadCampaignMetaCached(campaignId);
+  if (!campaign) {
+    return { cancelled: true, reason: 'Campaign metadata not found' };
+  }
+
+  const isExternal = campaign.recipients_storage === 'external';
+  let recipient = null;
+  if (isExternal) {
+    recipient = await MarketingCampaignRecipient.findOne({ _id: recipientId, campaign_id: campaignId }).lean();
+  } else {
+    const recProjection = await MarketingCampaign.findOne(
+      { _id: campaignId, 'recipients._id': recipientId },
+      { recipients: { $elemMatch: { _id: recipientId } } }
+    ).lean();
+    recipient = recProjection?.recipients?.[0] || null;
+  }
+  if (!recipient) {
+    return { skipped: true, reason: 'Recipient not found' };
+  }
+  if (recipient.status !== 'queued') {
+    return { skipped: true, reason: `Recipient already ${recipient.status}` };
+  }
+
+  const updateRecipientDoc = async (setFields = {}, extraOps = {}) => {
+    if (isExternal) {
+      return MarketingCampaignRecipient.updateOne(
+        { _id: recipient._id },
+        { $set: setFields, ...extraOps }
+      );
+    }
+    const mappedSet = {};
+    for (const [k, v] of Object.entries(setFields)) {
+      mappedSet[`recipients.$.${k}`] = v;
+    }
+    return MarketingCampaign.updateOne(
+      { _id: campaign._id, 'recipients._id': recipient._id },
+      { $set: mappedSet, ...extraOps }
+    );
+  };
+
+  const cleanEmail = (recipient.email || '').toLowerCase().trim();
+  const cleanPhone10 = String(recipient.phone || '').replace(/\D/g, '').slice(-10);
+
+  // Per-recipient opt-out check (indexed query, avoids loading full suppression table)
+  const unsubConds = [];
+  if (cleanEmail) unsubConds.push({ email: cleanEmail });
+  if (cleanPhone10.length === 10) unsubConds.push({ phone: cleanPhone10 });
+  const isUnsub = unsubConds.length > 0
+    ? await MarketingUnsubscribe.findOne({ is_active: true, $or: unsubConds }).select('_id').lean().catch(() => null)
+    : null;
+
+  if (isUnsub) {
+    await updateRecipientDoc({
+      status: 'unsubscribed',
+      error_message: 'Recipient is on the marketing opt-out / suppression list'
+    });
+    await MarketingCampaign.updateOne(
+      { _id: campaign._id },
+      { $inc: { 'stats.unsubscribed': 1, 'delivery_summary.skipped_unsubscribed': 1 } }
+    ).catch(() => {});
+    syncVersion.bump('campaigns');
+    return { skipped: true, reason: 'unsubscribed' };
+  }
+
   const emailTemplate = campaign.email_template_id || (
     (campaign.email_html_content || campaign.email_subject)
       ? {
@@ -603,366 +816,524 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
   );
   const waTemplate = campaign.whatsapp_template_id;
   const channel = campaign.campaign_type || 'both';
-  const backendBase = resolveBackendBaseUrl(options.req || null);
+  const backendBase = resolveBackendBaseUrl(null);
   const fullDestinationUrl = buildUtmDestinationUrl(campaign);
   const shortTrackingUrl = campaign.tracking_short_code
     ? `${backendBase}/api/marketing/t/${campaign.tracking_short_code}`
     : fullDestinationUrl;
 
-  const unsubRecords = await MarketingUnsubscribe.find({ is_active: true }).select('email phone').lean().catch(() => []);
-  const unsubEmailSet = new Set(unsubRecords.filter((u) => u.email).map((u) => u.email.toLowerCase().trim()));
-  const unsubPhoneSet = new Set(unsubRecords.filter((u) => u.phone).map((u) => String(u.phone).replace(/\D/g, '').slice(-10)));
-
   const onboardingFlags = parseOnboardingChecklistConfig(campaign.step3_payload);
   const bdeLookup = onboardingFlags.isBdeEnabled ? await buildBdeLookup() : null;
+  const unsubsUrl = `${backendBase}/api/marketing/unsubscribe?email=${encodeURIComponent(cleanEmail)}&c=${campaign._id}`;
+  const customFields = (recipient.custom_fields && typeof recipient.custom_fields === 'object')
+    ? recipient.custom_fields
+    : {};
+  const bdeInfo =
+    onboardingFlags.isBdeEnabled && bdeLookup
+      ? bdeLookup.resolveRecipientBde({
+        assigned_bde_id: recipient.assigned_bde_id || customFields.assigned_bde_id,
+        state_name: recipient.state_name || customFields.state_name || customFields.state,
+        district_name: recipient.district_name || customFields.district_name || customFields.district
+      })
+      : null;
 
-  const stepTemplatesCache = new Map();
-  const loadStepTemplate = async (tplId) => {
-    if (!tplId) return null;
-    const key = String(tplId);
-    if (stepTemplatesCache.has(key)) return stepTemplatesCache.get(key);
-    const { MarketingTemplate } = require('../models');
-    const doc = await MarketingTemplate.findById(tplId).lean().catch(() => null);
-    stepTemplatesCache.set(key, doc);
-    return doc;
+  const campaignCfgObj = campaign.dynamic_data_config && typeof campaign.dynamic_data_config === 'object'
+    ? campaign.dynamic_data_config
+    : null;
+  const campaignDynCfg = campaignCfgObj?.enabled ? campaignCfgObj : null;
+  const campaignExplicitlyOff = Boolean(campaignCfgObj?.user_configured && !campaignCfgObj.enabled);
+  const tplEmailDynCfg = emailTemplate?.dynamic_data_config?.enabled ? emailTemplate.dynamic_data_config : null;
+  const tplWaDynCfg = waTemplate?.dynamic_data_config?.enabled ? waTemplate.dynamic_data_config : null;
+  const activeEmailDynCfg = campaignExplicitlyOff ? null : (campaignDynCfg || tplEmailDynCfg || null);
+  const activeWaDynCfg = campaignExplicitlyOff ? null : (campaignDynCfg || tplWaDynCfg || null);
+  const baseVars = {
+    name: recipient.name || customFields.name || 'Solar Partner',
+    company: customFields.company || customFields.company_name || recipient.name || 'Solar Partner EPC',
+    company_name: customFields.company_name || customFields.company || recipient.name || 'Solar Partner EPC',
+    group_name: customFields.group_name || customFields.segment_name || (Array.isArray(campaign.group_names) && campaign.group_names[0]) || '',
+    kit_name: campaign.kit_category || 'Solar Combo Kit',
+    campaign_price: campaign.campaign_price ? `₹${Number(campaign.campaign_price).toLocaleString('en-IN')}` : '',
+    price: campaign.campaign_price ? `₹${Number(campaign.campaign_price).toLocaleString('en-IN')}` : '',
+    coupon_code: campaign.coupon_code || '',
+    warehouse_name: (campaign.warehouse_names && campaign.warehouse_names[0]) || 'Regional Warehouse',
+    tracking_url: shortTrackingUrl,
+    destination_url: fullDestinationUrl,
+    unsubscribe_url: unsubsUrl,
+    ...(onboardingFlags.isKycEnabled ? { kyc_verification_link: onboardingFlags.kycVerificationUrl } : {}),
+    ...(bdeInfo
+      ? {
+        bde_name: bdeInfo.bde_name,
+        bde_phone: bdeInfo.bde_phone,
+        bde_email: bdeInfo.bde_email
+      }
+      : {})
   };
+  const vars = buildMergedVars({
+    customFields,
+    baseVars,
+    dynamicConfig: campaignDynCfg || activeEmailDynCfg || activeWaDynCfg
+  });
 
-  let remainingJobs = pendingIndices.length;
+  let emailRes = null;
+  let waRes = null;
 
-  const finalizeBatchIfDone = async () => {
-    remainingJobs--;
-    if (remainingJobs > 0) return;
+  const rStep = Number(recipient.current_step || 1);
+  const stepCfg = rStep > 1 && Array.isArray(campaign.automation_steps)
+    ? campaign.automation_steps.find((s) => Number(s.step_order) === rStep && s.is_active !== false)
+    : null;
+  const activeChannel = stepCfg?.channel || recipient.channel || channel;
+  const stepEmailTpl = stepCfg
+    ? (await _loadStepTemplate(stepCfg.email_template_id || stepCfg.template_id)) ||
+      ((stepCfg.email_subject || stepCfg.email_html_content)
+        ? { subject: stepCfg.email_subject || campaign.campaign_name, html_content: stepCfg.email_html_content || '' }
+        : emailTemplate)
+    : emailTemplate;
+  const stepWaTpl = stepCfg?.whatsapp_template_id
+    ? (await _loadStepTemplate(stepCfg.whatsapp_template_id)) || waTemplate
+    : waTemplate;
 
-    const latest = await MarketingCampaign.findById(campaign._id).lean();
-    if (!latest) return;
+  const attemptNum = Number(jobDoc.attempt || 1);
 
-    const recipients = latest.recipients || [];
-    const summary = {
-      email_sent: recipients.filter((r) => Boolean(r.email_message_id)).length,
-      email_failed: recipients.filter((r) => (r.channel === 'email' || r.channel === 'both') && r.status === 'failed' && !r.email_message_id).length,
-      wa_sent: recipients.filter((r) => Boolean(r.wa_message_id)).length,
-      wa_failed: recipients.filter((r) => (r.channel === 'whatsapp' || r.channel === 'both') && r.status === 'failed' && !r.wa_message_id).length,
-      skipped_unsubscribed: recipients.filter((r) => r.status === 'unsubscribed' || r.status === 'skipped_unsubscribed').length
-    };
+  if ((activeChannel === 'email' || activeChannel === 'both') && cleanEmail) {
+    const rawSubject = (stepCfg?.email_subject || (rStep === 1 ? campaign.email_subject_override : '')) || stepEmailTpl?.subject || campaign.campaign_name;
+    const subject = activeEmailDynCfg
+      ? interpolateWithFallbacks(rawSubject, vars, { htmlEscape: false })
+      : rawSubject;
+    const baseHtml =
+      (stepCfg?.email_html_content || (rStep === 1 ? campaign.email_html_override : '')) ||
+      stepEmailTpl?.html_content ||
+      `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2>${campaign.campaign_name}</h2><p>Hello {{name}},</p><p>Explore our latest B2B offer on <strong>{{kit_name}}</strong>.</p><p><a href="{{tracking_url}}" data-cta-label="View Offer Details" data-cta-slot="primary_cta" style="display:inline-block;padding:12px 20px;background:#263880;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold;">View Offer Details</a></p><hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0;"/><p style="font-size:12px;color:#64748b;"><a href="{{unsubscribe_url}}">Unsubscribe from marketing emails</a></p></div>`;
+    const htmlWithDynBlock = activeEmailDynCfg
+      ? injectEmailDynamicBlock(baseHtml, activeEmailDynCfg, vars)
+      : baseHtml;
+    const rawHtml = injectOnboardingStep3Blocks(htmlWithDynBlock, {
+      ...onboardingFlags,
+      bdeInfo
+    });
 
-    const totalSent = recipients.filter((r) => ['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)).length;
-    const totalFailed = recipients.filter((r) => r.status === 'failed').length;
-    const lastFailedRec = [...recipients].reverse().find((r) => r.status === 'failed' && r.error_message);
+    const trackedHtml = prepareEmailHtmlWithTracking(rawHtml, {
+      variables: vars,
+      campaign,
+      campaignId: campaign._id,
+      recipientId: recipient._id,
+      backendBase,
+      fullDestinationUrl,
+      isTest: false
+    });
 
-    const updateSet = {
-      'stats.messages_sent': totalSent,
-      'stats.failed': totalFailed,
-      'stats.unsubscribed': summary.skipped_unsubscribed,
-      delivery_summary: summary,
-      last_error: lastFailedRec ? lastFailedRec.error_message : null
-    };
+    const runNum = Number(jobDoc.payload?.run_number || liveState.run_count || campaign.run_count || 1);
+    const emailUniqueKey = `email:${campaign._id}:r${runNum}:${cleanEmail}:${getIstDateKey()}`;
+    emailRes = await emailService.sendEmail({
+      senderId: campaign.email_sender_id?._id || campaign.email_sender_id,
+      fromEmailOverride: campaign.sender_email || null,
+      purpose: campaign.purpose || 'marketing',
+      to: cleanEmail,
+      subject,
+      htmlContent: trackedHtml,
+      variables: vars,
+      trackingUrl: shortTrackingUrl,
+      unsubscribeUrl: unsubsUrl,
+      campaignId: campaign._id,
+      templateId: emailTemplate?._id || null,
+      epcId: recipient.epc_id || null,
+      leadId: recipient.lead_id || null,
+      recipientName: recipient.name,
+      sourceType: 'campaign',
+      jobId: String(jobDoc._id),
+      uniqueSendKey: emailUniqueKey,
+      attempt: attemptNum
+    });
+  }
 
-    // Only transition to completed if admin did not pause or cancel mid-run
-    if (latest.status === 'running') {
-      if (latest.send_mode === 'recurring') {
-        const nextDate = new Date();
-        const freq = latest.repeat_frequency || 'weekly';
-        if (freq === 'daily') {
-          nextDate.setDate(nextDate.getDate() + 1);
-        } else if (freq === 'monthly') {
-          nextDate.setMonth(nextDate.getMonth() + 1);
-        } else {
-          // weekly (align to repeat_day if provided)
-          const dayMap = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
-          const targetDay = dayMap[latest.repeat_day] ?? nextDate.getDay();
-          const diff = (targetDay - nextDate.getDay() + 7) % 7 || 7;
-          nextDate.setDate(nextDate.getDate() + diff);
+  if ((activeChannel === 'whatsapp' || activeChannel === 'both') && cleanPhone10.length >= 10) {
+    if (stepWaTpl?.wa_template_name) {
+      const resolvedTpl = await whatsappService.resolveRegionalTemplateVersion({
+        baseTemplate: stepWaTpl,
+        templateName: stepWaTpl.wa_template_name,
+        defaultLanguage: stepWaTpl.language || 'en_US',
+        stateName: recipient.state_name || '',
+        waLanguageMode: campaign.wa_language_mode || 'fixed',
+        stateLanguageMap: campaign.wa_state_language_map || {}
+      });
+      const activeWaTpl = resolvedTpl.template || stepWaTpl;
+      const waTrackVars = buildWaTrackingVars({
+        campaignId: campaign._id,
+        recipientId: recipient._id,
+        waTemplate: activeWaTpl,
+        backendBase,
+        fullDestinationUrl
+      });
+      waRes = await whatsappService.sendTemplateMessage({
+        senderId: campaign.whatsapp_sender_id?._id || campaign.whatsapp_sender_id,
+        to: recipient.phone,
+        templateName: resolvedTpl.templateName,
+        language: resolvedTpl.language,
+        components: whatsappService.buildWhatsAppComponents(activeWaTpl, { ...vars, ...waTrackVars }, { dynamicConfig: activeWaDynCfg }),
+        campaignId: campaign._id,
+        templateId: resolvedTpl.template?._id || waTemplate._id,
+        epcId: recipient.epc_id || null,
+        leadId: recipient.lead_id || null,
+        recipientName: recipient.name,
+        sourceType: 'campaign',
+        jobId: String(jobDoc._id),
+        attempt: attemptNum
+      });
+    } else {
+      const baseWaBody = emailService.interpolate(
+        campaign.whatsapp_body_override || waTemplate?.body_text || `Hello {{name}}, check out {{kit_name}} on SolarKits: {{tracking_url}}`,
+        vars
+      );
+      const waDynBlock = activeWaDynCfg ? renderWhatsAppDynamicLines(activeWaDynCfg, vars) : '';
+      const msgBody = waDynBlock ? `${baseWaBody}\n\n${waDynBlock}` : baseWaBody;
+      waRes = await whatsappService.sendTextMessage({
+        senderId: campaign.whatsapp_sender_id?._id || campaign.whatsapp_sender_id,
+        to: recipient.phone,
+        text: msgBody,
+        campaignId: campaign._id,
+        epcId: recipient.epc_id || null,
+        leadId: recipient.lead_id || null,
+        recipientName: recipient.name,
+        sourceType: 'campaign'
+      });
+    }
+  }
+
+  const emailOk = Boolean(emailRes?.success);
+  if (emailOk) {
+    QuotaService.incrementPanelUsage(
+      emailRes?.provider || campaign.email_sender_id?.email_provider || 'resend',
+      campaign.panel || 'epc_marketing',
+      1
+    ).catch(() => {});
+  }
+  const waOk = Boolean(waRes?.success);
+  const errors = [];
+  if (emailRes && !emailRes.success) errors.push(`Email (${emailRes.provider || 'config'}): ${emailRes.error}`);
+  if (waRes && !waRes.success) errors.push(`WhatsApp (${waRes.provider || 'config'}): ${waRes.error}`);
+  if (!emailRes && !waRes) errors.push(`No valid contact channel (${channel}) for recipient.`);
+
+  if (emailOk || waOk) {
+    const nowSent = new Date();
+    const hasPipeline = Array.isArray(campaign.automation_steps) && campaign.automation_steps.length > 0;
+    const hasGoal = Boolean((campaign.goal_event && campaign.goal_event !== 'none') || campaign.stop_on_purchase);
+    const extraSet = {};
+
+    if (hasPipeline && !recipient.goal_completed_at && !recipient.suppressed_reason) {
+      if (rStep === 1) {
+        const step2 = campaign.automation_steps.find((s) => Number(s.step_order) === 2 && s.is_active !== false);
+        if (step2 && (!step2.required_previous_step_event || step2.required_previous_step_event === 'none')) {
+          extraSet.current_step = 2;
+          extraSet.next_step_due_at = computeStepDueAt(nowSent, step2);
+        } else if (hasGoal) {
+          extraSet.current_step = 1;
+          extraSet.next_step_due_at = computeRepeatDueAt(nowSent, step2 || stepCfg, campaign);
         }
-        const [hh, mm] = String(latest.send_time || '10:00').split(':').map((n) => parseInt(n, 10));
-        if (!Number.isNaN(hh) && !Number.isNaN(mm)) {
-          nextDate.setHours(hh, mm, 0, 0);
-        }
-        updateSet.status = 'scheduled';
-        updateSet.start_date = nextDate;
-      } else {
-        updateSet.status = 'completed';
-        updateSet.end_date = new Date();
+      } else if (hasGoal) {
+        extraSet.next_step_due_at = computeRepeatDueAt(nowSent, stepCfg, campaign);
       }
     }
 
-    await MarketingCampaign.findByIdAndUpdate(campaign._id, { $set: updateSet });
+    await updateRecipientDoc({
+      status: 'sent',
+      sent_at: nowSent,
+      email_provider: emailOk ? emailRes.provider : null,
+      wa_provider: waOk ? waRes.provider : null,
+      email_message_id: emailOk ? emailRes.messageId : null,
+      wa_message_id: waOk ? waRes.messageId : null,
+      error_message: errors.length > 0 ? errors.join(' | ') : null,
+      ...extraSet
+    });
+
+    const incStats = { 'stats.messages_sent': 1 };
+    if (emailOk) incStats['delivery_summary.email_sent'] = 1;
+    if (waOk) incStats['delivery_summary.wa_sent'] = 1;
+    await MarketingCampaign.updateOne({ _id: campaign._id }, { $inc: incStats }).catch(() => {});
     syncVersion.bump('campaigns');
-    if (latest.status === 'running') {
-      sendAdminNotification({
-        title: `EPC Campaign Completed: ${campaign.campaign_name}`,
-        message: `Campaign "${campaign.campaign_name}" (${campaign.campaign_code || ''}) finished dispatching. Sent: ${totalSent}, Failed: ${totalFailed}, Skipped Opt-Out: ${summary.skipped_unsubscribed}.`,
-        category: 'marketing',
-        priority: totalFailed > 0 ? 'high' : 'normal',
-        action_url: '/marketing-panel/campaigns',
-        metadata: {
-          panel: 'epc_marketing',
-          event: 'campaign_completed',
-          campaign_id: String(campaign._id),
-          campaign_code: campaign.campaign_code,
-          sent: totalSent,
-          failed: totalFailed
-        }
-      }).catch(() => { });
-    }
-    console.log(`✅ [CAMPAIGN] "${campaign.campaign_name}" batch finished. Sent: ${totalSent}, Failed: ${totalFailed}, Unsubscribed: ${summary.skipped_unsubscribed}`);
+
+    return { success: true, provider: emailOk ? emailRes.provider : waRes.provider };
+  }
+
+  const errMessage = errors.join(' | ');
+  const errCode = emailRes?.errorCode || waRes?.errorCode || 'DELIVERY_FAILED';
+  await updateRecipientDoc({
+    status: 'failed',
+    error_code: errCode,
+    error_message: errMessage
+  });
+  const incFail = { 'stats.failed': 1 };
+  if (emailRes && !emailRes.success) incFail['delivery_summary.email_failed'] = 1;
+  if (waRes && !waRes.success) incFail['delivery_summary.wa_failed'] = 1;
+  await MarketingCampaign.updateOne(
+    { _id: campaign._id },
+    { $inc: incFail, $set: { last_error: errMessage } }
+  ).catch(() => {});
+  syncVersion.bump('campaigns');
+
+  return {
+    success: false,
+    provider: emailRes?.provider || waRes?.provider || null,
+    errorCode: errCode,
+    retryAfterSec: emailRes?.retryAfterSec || waRes?.retryAfterSec || null,
+    error: errMessage
+  };
+};
+
+/**
+ * Reconcile campaign stats via MongoDB aggregation (zero full-array download!) and
+ * transition to `completed` or next IST `scheduled` run using arrayFilters.
+ */
+const finalizeCampaignIfComplete = async (campaignId) => {
+  const latest = await MarketingCampaign.findById(campaignId)
+    .select('_id campaign_name campaign_code panel status is_archived recipients_storage send_mode repeat_frequency repeat_day send_time')
+    .lean();
+  if (!latest || latest.is_archived) return;
+
+  const isExternal = latest.recipients_storage === 'external';
+  const computed = await recomputeCampaignStatsViaAgg(
+    MarketingCampaign,
+    latest._id,
+    MarketingCampaignRecipient,
+    isExternal
+  );
+  if (!computed) return;
+
+  const lastFailedDoc = await MarketingDeliveryLog.findOne({ campaign_id: latest._id, status: 'failed' })
+    .sort({ dispatched_at: -1 })
+    .select('error_message')
+    .lean()
+    .catch(() => null);
+
+  const updateSet = {
+    'stats.messages_sent': computed.messages_sent,
+    'stats.delivered': computed.delivered,
+    'stats.opened_or_read': computed.opened_or_read,
+    'stats.failed': computed.failed,
+    'stats.unsubscribed': computed.unsubscribed,
+    delivery_summary: computed.delivery_summary,
+    last_error: computed.failed > 0 ? (lastFailedDoc?.error_message || null) : null
   };
 
-  const jobs = pendingIndices.map((recIdx) => {
-    const recipient = campaign.recipients[recIdx];
-    return {
-      campaignId,
-      to: recipient.email || recipient.phone,
-      phone: recipient.phone,
-      maxRetries: 1,
-      run: async (job) => {
-        // Check mid-batch Pause / Cancel status directly from MongoDB
-        const liveState = await MarketingCampaign.findById(campaign._id).select('status').lean();
-        if (!liveState || ['paused', 'cancelled'].includes(liveState.status)) {
-          emailQueueService.clearCampaignJobs(campaign._id);
-          return { cancelled: true };
+  let resetRecurring = false;
+  if (latest.status === 'running' && computed.queued === 0) {
+    _campaignMetaCache.delete(String(latest._id));
+    if (latest.send_mode === 'recurring') {
+      const nextDate = computeNextRunAtUtc({
+        repeatFrequency: latest.repeat_frequency || 'daily',
+        repeatDay: latest.repeat_day || 'Monday',
+        sendTime: latest.send_time || '10:00',
+        baseDate: new Date(),
+        allowSameDay: false
+      });
+      updateSet.status = 'scheduled';
+      updateSet.start_date = nextDate;
+      updateSet.next_run_at = nextDate;
+      updateSet.end_date = null;
+      resetRecurring = true;
+    } else {
+      updateSet.status = 'completed';
+      updateSet.end_date = new Date();
+      updateSet.next_run_at = null;
+    }
+  }
+
+  await MarketingCampaign.updateOne({ _id: latest._id }, { $set: updateSet });
+
+  // Reset non-suppressed recipients server-side (external updateMany or legacy arrayFilters)
+  if (resetRecurring) {
+    if (isExternal) {
+      await MarketingCampaignRecipient.updateMany(
+        {
+          campaign_id: latest._id,
+          goal_completed_at: null,
+          suppressed_reason: null,
+          status: { $nin: ['unsubscribed', 'skipped_unsubscribed'] }
+        },
+        {
+          $set: {
+            status: 'queued',
+            wa_message_id: null,
+            email_message_id: null,
+            sent_at: null,
+            delivered_at: null,
+            read_at: null,
+            error_code: null,
+            error_message: null
+          }
         }
-
-        const cleanEmail = (recipient.email || '').toLowerCase().trim();
-        const cleanPhone10 = String(recipient.phone || '').replace(/\D/g, '').slice(-10);
-
-        if ((cleanEmail && unsubEmailSet.has(cleanEmail)) || (cleanPhone10 && unsubPhoneSet.has(cleanPhone10))) {
-          await MarketingCampaign.updateOne(
-            { _id: campaign._id, 'recipients._id': recipient._id },
+      );
+    } else {
+      await MarketingCampaign.updateOne(
+        { _id: latest._id },
+        {
+          $set: {
+            'recipients.$[rec].status': 'queued',
+            'recipients.$[rec].wa_message_id': null,
+            'recipients.$[rec].email_message_id': null,
+            'recipients.$[rec].sent_at': null,
+            'recipients.$[rec].delivered_at': null,
+            'recipients.$[rec].read_at': null,
+            'recipients.$[rec].error_code': null,
+            'recipients.$[rec].error_message': null
+          }
+        },
+        {
+          arrayFilters: [
             {
-              $set: {
-                'recipients.$.status': 'unsubscribed',
-                'recipients.$.error_message': 'Recipient is on the marketing opt-out / suppression list'
-              }
+              'rec.goal_completed_at': null,
+              'rec.suppressed_reason': null,
+              'rec.status': { $nin: ['unsubscribed', 'skipped_unsubscribed'] }
             }
-          );
-          return { skipped: true };
+          ]
         }
+      );
+    }
+  }
+  syncVersion.bump('campaigns');
 
-        const unsubsUrl = `${backendBase}/api/marketing/unsubscribe?email=${encodeURIComponent(cleanEmail)}&c=${campaign._id}`;
-        const customFields = (recipient.custom_fields && typeof recipient.custom_fields === 'object')
-          ? recipient.custom_fields
-          : {};
-        const bdeInfo =
-          onboardingFlags.isBdeEnabled && bdeLookup
-            ? bdeLookup.resolveRecipientBde({
-              assigned_bde_id: recipient.assigned_bde_id || customFields.assigned_bde_id,
-              state_name: recipient.state_name || customFields.state_name || customFields.state,
-              district_name: recipient.district_name || customFields.district_name || customFields.district
-            })
-            : null;
-        const vars = {
-          ...customFields,
-          name: recipient.name || customFields.name || 'Solar Partner',
-          company: customFields.company || customFields.company_name || recipient.name || 'Solar Partner EPC',
-          company_name: customFields.company_name || customFields.company || recipient.name || 'Solar Partner EPC',
-          kit_name: campaign.kit_category || 'Solar Combo Kit',
-          campaign_price: campaign.campaign_price ? `₹${Number(campaign.campaign_price).toLocaleString('en-IN')}` : '',
-          price: campaign.campaign_price ? `₹${Number(campaign.campaign_price).toLocaleString('en-IN')}` : '',
-          coupon_code: campaign.coupon_code || '',
-          warehouse_name: (campaign.warehouse_names && campaign.warehouse_names[0]) || 'Regional Warehouse',
-          tracking_url: shortTrackingUrl,
-          destination_url: fullDestinationUrl,
-          unsubscribe_url: unsubsUrl,
-          ...(onboardingFlags.isKycEnabled ? { kyc_verification_link: onboardingFlags.kycVerificationUrl } : {}),
-          ...(bdeInfo
-            ? {
-              bde_name: bdeInfo.bde_name,
-              bde_phone: bdeInfo.bde_phone,
-              bde_email: bdeInfo.bde_email
-            }
-            : {})
-        };
-
-        let emailRes = null;
-        let waRes = null;
-
-        const rStep = Number(recipient.current_step || 1);
-        const stepCfg = rStep > 1 && Array.isArray(campaign.automation_steps)
-          ? campaign.automation_steps.find((s) => Number(s.step_order) === rStep && s.is_active !== false)
-          : null;
-        const activeChannel = stepCfg?.channel || recipient.channel || channel;
-        const stepEmailTpl = stepCfg
-          ? (await loadStepTemplate(stepCfg.email_template_id || stepCfg.template_id)) ||
-            ((stepCfg.email_subject || stepCfg.email_html_content)
-              ? { subject: stepCfg.email_subject || campaign.campaign_name, html_content: stepCfg.email_html_content || '' }
-              : emailTemplate)
-          : emailTemplate;
-        const stepWaTpl = stepCfg?.whatsapp_template_id
-          ? (await loadStepTemplate(stepCfg.whatsapp_template_id)) || waTemplate
-          : waTemplate;
-
-        if ((activeChannel === 'email' || activeChannel === 'both') && cleanEmail) {
-          const subject = (stepCfg?.email_subject || (rStep === 1 ? campaign.email_subject_override : '')) || stepEmailTpl?.subject || campaign.campaign_name;
-          const baseHtml =
-            (stepCfg?.email_html_content || (rStep === 1 ? campaign.email_html_override : '')) ||
-            stepEmailTpl?.html_content ||
-            `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2>${campaign.campaign_name}</h2><p>Hello {{name}},</p><p>Explore our latest B2B offer on <strong>{{kit_name}}</strong>.</p><p><a href="{{tracking_url}}" data-cta-label="View Offer Details" data-cta-slot="primary_cta" style="display:inline-block;padding:12px 20px;background:#263880;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold;">View Offer Details</a></p><hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0;"/><p style="font-size:12px;color:#64748b;"><a href="{{unsubscribe_url}}">Unsubscribe from marketing emails</a></p></div>`;
-          const rawHtml = injectOnboardingStep3Blocks(baseHtml, {
-            ...onboardingFlags,
-            bdeInfo
-          });
-
-          const trackedHtml = prepareEmailHtmlWithTracking(rawHtml, {
-            variables: vars,
-            campaign,
-            campaignId: campaign._id,
-            recipientId: recipient._id,
-            backendBase,
-            fullDestinationUrl,
-            isTest: false
-          });
-
-          emailRes = await emailService.sendEmail({
-            senderId: campaign.email_sender_id?._id || campaign.email_sender_id,
-            fromEmailOverride: campaign.sender_email || null,
-            purpose: campaign.purpose || 'marketing',
-            to: cleanEmail,
-            subject,
-            htmlContent: trackedHtml,
-            variables: vars,
-            trackingUrl: shortTrackingUrl,
-            unsubscribeUrl: unsubsUrl,
-            campaignId: campaign._id,
-            templateId: emailTemplate?._id || null,
-            epcId: recipient.epc_id || null,
-            leadId: recipient.lead_id || null,
-            recipientName: recipient.name,
-            sourceType: 'campaign',
-            jobId: job.id,
-            attempt: job.retryCount + 1
-          });
-        }
-
-        if ((activeChannel === 'whatsapp' || activeChannel === 'both') && cleanPhone10.length >= 10) {
-          if (stepWaTpl?.wa_template_name) {
-            const resolvedTpl = await whatsappService.resolveRegionalTemplateVersion({
-              baseTemplate: stepWaTpl,
-              templateName: stepWaTpl.wa_template_name,
-              defaultLanguage: stepWaTpl.language || 'en_US',
-              stateName: recipient.state_name || '',
-              waLanguageMode: campaign.wa_language_mode || 'fixed',
-              stateLanguageMap: campaign.wa_state_language_map || {}
-            });
-            const activeWaTpl = resolvedTpl.template || stepWaTpl;
-            const waTrackVars = buildWaTrackingVars({
-              campaignId: campaign._id,
-              recipientId: recipient._id,
-              waTemplate: activeWaTpl,
-              backendBase,
-              fullDestinationUrl
-            });
-            waRes = await whatsappService.sendTemplateMessage({
-              senderId: campaign.whatsapp_sender_id?._id || campaign.whatsapp_sender_id,
-              to: recipient.phone,
-              templateName: resolvedTpl.templateName,
-              language: resolvedTpl.language,
-              components: whatsappService.buildWhatsAppComponents(activeWaTpl, { ...vars, ...waTrackVars }),
-              campaignId: campaign._id,
-              templateId: resolvedTpl.template?._id || waTemplate._id,
-              epcId: recipient.epc_id || null,
-              leadId: recipient.lead_id || null,
-              recipientName: recipient.name,
-              sourceType: 'campaign',
-              jobId: job.id,
-              attempt: job.retryCount + 1
-            });
-          } else {
-            const msgBody = emailService.interpolate(
-              campaign.whatsapp_body_override || waTemplate?.body_text || `Hello {{name}}, check out {{kit_name}} on SolarKits: {{tracking_url}}`,
-              vars
-            );
-            waRes = await whatsappService.sendTextMessage({
-              senderId: campaign.whatsapp_sender_id?._id || campaign.whatsapp_sender_id,
-              to: recipient.phone,
-              text: msgBody,
-              campaignId: campaign._id,
-              epcId: recipient.epc_id || null,
-              leadId: recipient.lead_id || null,
-              recipientName: recipient.name,
-              sourceType: 'campaign'
-            });
-          }
-        }
-
-        const emailOk = Boolean(emailRes?.success);
-        if (emailOk) {
-          QuotaService.incrementPanelUsage(
-            emailRes?.provider || campaign.email_sender_id?.email_provider || 'resend',
-            campaign.panel || 'epc_marketing',
-            1
-          ).catch(() => {});
-        }
-        const waOk = Boolean(waRes?.success);
-        const errors = [];
-        if (emailRes && !emailRes.success) errors.push(`Email (${emailRes.provider || 'config'}): ${emailRes.error}`);
-        if (waRes && !waRes.success) errors.push(`WhatsApp (${waRes.provider || 'config'}): ${waRes.error}`);
-        if (!emailRes && !waRes) errors.push(`No valid contact channel (${channel}) for recipient.`);
-
-        if (emailOk || waOk) {
-          const nowSent = new Date();
-          const hasPipeline = Array.isArray(campaign.automation_steps) && campaign.automation_steps.length > 0;
-          const hasGoal = Boolean((campaign.goal_event && campaign.goal_event !== 'none') || campaign.stop_on_purchase);
-          const extraSet = {};
-
-          if (hasPipeline && !recipient.goal_completed_at && !recipient.suppressed_reason) {
-            if (rStep === 1) {
-              const step2 = campaign.automation_steps.find((s) => Number(s.step_order) === 2 && s.is_active !== false);
-              if (step2 && (!step2.required_previous_step_event || step2.required_previous_step_event === 'none')) {
-                extraSet['recipients.$.current_step'] = 2;
-                extraSet['recipients.$.next_step_due_at'] = computeStepDueAt(nowSent, step2);
-              } else if (hasGoal) {
-                extraSet['recipients.$.current_step'] = 1;
-                extraSet['recipients.$.next_step_due_at'] = computeRepeatDueAt(nowSent, step2 || stepCfg, campaign);
-              }
-            } else if (hasGoal) {
-              extraSet['recipients.$.next_step_due_at'] = computeRepeatDueAt(nowSent, stepCfg, campaign);
-            }
-          }
-
-          await MarketingCampaign.updateOne(
-            { _id: campaign._id, 'recipients._id': recipient._id },
-            {
-              $set: {
-                'recipients.$.status': 'sent',
-                'recipients.$.sent_at': nowSent,
-                'recipients.$.email_provider': emailOk ? emailRes.provider : null,
-                'recipients.$.wa_provider': waOk ? waRes.provider : null,
-                'recipients.$.email_message_id': emailOk ? emailRes.messageId : null,
-                'recipients.$.wa_message_id': waOk ? waRes.messageId : null,
-                'recipients.$.error_message': errors.length > 0 ? errors.join(' | ') : null,
-                ...extraSet
-              }
-            }
-          );
-          return { success: true, provider: emailOk ? emailRes.provider : waRes.provider };
-        }
-
-        const errMessage = errors.join(' | ');
-        const errCode = emailRes?.errorCode || waRes?.errorCode || 'DELIVERY_FAILED';
-        await MarketingCampaign.updateOne(
-          { _id: campaign._id, 'recipients._id': recipient._id },
-          {
-            $set: {
-              'recipients.$.status': 'failed',
-              'recipients.$.error_code': errCode,
-              'recipients.$.error_message': errMessage
-            }
-          }
-        );
-
-        return {
-          success: false,
-          provider: emailRes?.provider || waRes?.provider || null,
-          errorCode: errCode,
-          error: errMessage
-        };
-      },
-      onComplete: finalizeBatchIfDone
-    };
-  });
-
-  await emailQueueService.enqueue(jobs);
+  if (latest.status === 'running' && computed.queued === 0) {
+    const pMeta = getPanelMeta(latest.panel);
+    const nextRunNote = updateSet.next_run_at
+      ? ` Next run scheduled: ${new Date(updateSet.next_run_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.`
+      : '';
+    sendAdminNotification({
+      title: `${pMeta.label} Completed: ${latest.campaign_name}`,
+      message: `Campaign "${latest.campaign_name}" (${latest.campaign_code || ''}) finished. Sent: ${computed.messages_sent}, Delivered: ${computed.delivered}, Failed: ${computed.failed}, Skipped Opt-Out: ${computed.unsubscribed}.${nextRunNote}`,
+      category: 'marketing',
+      priority: computed.failed > 0 ? 'high' : 'normal',
+      action_url: pMeta.campaignsUrl,
+      metadata: {
+        panel: pMeta.panelKey,
+        event: 'campaign_completed',
+        campaign_id: String(latest._id),
+        campaign_code: latest.campaign_code,
+        sent: computed.messages_sent,
+        failed: computed.failed
+      }
+    }).catch(() => { });
+    console.log(`✅ [CAMPAIGN] "${latest.campaign_name}" batch finished. Sent: ${computed.messages_sent}, Delivered: ${computed.delivered}, Failed: ${computed.failed}, Unsubscribed: ${computed.unsubscribed}`);
+  }
 };
+
+/**
+ * Automatic recovery for interrupted `running` campaigns after server restart/crash.
+ */
+const recoverStuckCampaigns = async () => {
+  await emailQueueService.reclaimStaleLocks(2 * 60 * 1000);
+
+  const runningCamps = await MarketingCampaign.find({
+    status: 'running',
+    is_archived: { $ne: true }
+  })
+    .select('_id campaign_name campaign_code recipients_storage run_count last_run_at updated_at')
+    .limit(20)
+    .lean();
+
+  if (runningCamps.length === 0) return { recovered: 0, kicked: false };
+
+  let recovered = 0;
+  let shouldKick = false;
+
+  for (const camp of runningCamps) {
+    const activeJobs = await MarketingQueueJob.countDocuments({
+      campaign_id: camp._id,
+      status: { $in: ['pending', 'processing'] }
+    }).catch(() => 0);
+
+    if (activeJobs > 0) {
+      shouldKick = true;
+      continue;
+    }
+
+    if (camp.recipients_storage === 'external') {
+      const extQueuedFilter = {
+        campaign_id: camp._id,
+        status: 'queued',
+        goal_completed_at: null,
+        suppressed_reason: null
+      };
+      const queuedCount = await MarketingCampaignRecipient.countDocuments(extQueuedFilter).catch(() => 0);
+      if (queuedCount === 0) {
+        await finalizeCampaignIfComplete(camp._id).catch(() => {});
+        recovered += 1;
+        continue;
+      }
+
+      const lastSentRec = await MarketingCampaignRecipient.findOne({ campaign_id: camp._id, sent_at: { $ne: null } })
+        .sort({ sent_at: -1 })
+        .select('sent_at')
+        .lean()
+        .catch(() => null);
+      const refMs = Math.max(
+        lastSentRec?.sent_at ? new Date(lastSentRec.sent_at).getTime() : 0,
+        camp.last_run_at ? new Date(camp.last_run_at).getTime() : 0
+      );
+      if (Date.now() - refMs >= 90 * 1000) {
+        console.log(`🔁 [RECOVERY] Stream re-queuing ${queuedCount} stuck external recipient(s) for "${camp.campaign_name}" (${camp.campaign_code})`);
+        const cursor = MarketingCampaignRecipient.find(extQueuedFilter)
+          .select('_id channel email phone')
+          .lean()
+          .cursor({ batchSize: 1000 });
+        let chunk = [];
+        for await (const rec of cursor) {
+          chunk.push(rec);
+          if (chunk.length >= 1000) {
+            await emailQueueService.enqueueCampaignJobs(camp._id, chunk, camp.run_count || 1);
+            chunk = [];
+          }
+        }
+        if (chunk.length > 0) {
+          await emailQueueService.enqueueCampaignJobs(camp._id, chunk, camp.run_count || 1);
+        }
+        recovered += 1;
+        shouldKick = true;
+      }
+      continue;
+    }
+
+    // Legacy embedded campaign recovery
+    const embCamp = await MarketingCampaign.findById(camp._id)
+      .select('recipients._id recipients.status recipients.channel recipients.email recipients.phone recipients.goal_completed_at recipients.suppressed_reason recipients.sent_at')
+      .lean()
+      .catch(() => null);
+    const queuedRecs = (embCamp?.recipients || []).filter(
+      (r) => r.status === 'queued' && !r.goal_completed_at && !r.suppressed_reason
+    );
+
+    if (queuedRecs.length === 0) {
+      await finalizeCampaignIfComplete(camp._id).catch(() => {});
+      recovered += 1;
+      continue;
+    }
+
+    const lastSentMs = (embCamp?.recipients || []).reduce((mx, r) => {
+      const t = r.sent_at ? new Date(r.sent_at).getTime() : 0;
+      return t > mx ? t : mx;
+    }, 0);
+    const refMs = Math.max(
+      lastSentMs,
+      camp.last_run_at ? new Date(camp.last_run_at).getTime() : 0
+    );
+    const idleMs = Date.now() - refMs;
+
+    if (idleMs >= 90 * 1000) {
+      console.log(`🔁 [RECOVERY] Re-queuing ${queuedRecs.length} stuck recipient(s) for "${camp.campaign_name}" (${camp.campaign_code})`);
+      await emailQueueService.enqueueCampaignJobs(camp._id, queuedRecs, camp.run_count || 1);
+      recovered += 1;
+      shouldKick = true;
+    }
+  }
+
+  if (shouldKick) {
+    emailQueueService.kick();
+  }
+  return { recovered, kicked: shouldKick };
+};
+
+// Register durable queue runner & finalizer (avoids circular imports)
+emailQueueService.registerCampaignHandlers({
+  runJob: dispatchCampaignRecipientJob,
+  finalizeCampaign: finalizeCampaignIfComplete
+});
 
 /**
  * Handle Short URL redirection and click attribution for both Campaigns and standalone Tracking Links.
@@ -1108,17 +1479,29 @@ const recordCtaClick = async (query = {}, req = {}) => {
 
   if (!isTest && cid && mongoose.Types.ObjectId.isValid(String(cid))) {
     const validRid = rid && mongoose.Types.ObjectId.isValid(String(rid)) ? rid : null;
-    const projection = {
+    const baseProj = {
       campaign_code: 1,
       campaign_name: 1,
+      recipients_storage: 1,
       utm_source: 1,
       utm_medium: 1,
-      utm_campaign: 1,
-      ...(validRid ? { recipients: { $elemMatch: { _id: validRid } } } : {})
+      utm_campaign: 1
     };
-    const campaign = await MarketingCampaign.findById(cid, projection).lean().catch(() => null);
+    const campaign = await MarketingCampaign.findById(cid, baseProj).lean().catch(() => null);
     if (campaign) {
-      const recipient = validRid ? (campaign.recipients?.[0] || null) : null;
+      const isExtCamp = campaign.recipients_storage === 'external';
+      let recipient = null;
+      if (validRid) {
+        if (isExtCamp) {
+          recipient = await MarketingCampaignRecipient.findOne({ _id: validRid, campaign_id: campaign._id }).lean().catch(() => null);
+        } else {
+          const embRec = await MarketingCampaign.findOne(
+            { _id: campaign._id, 'recipients._id': validRid },
+            { recipients: { $elemMatch: { _id: validRid } } }
+          ).lean().catch(() => null);
+          recipient = embRec?.recipients?.[0] || null;
+        }
+      }
       const siteInfo = resolveWebsiteInfo({ landing_url: safeDest });
       const now = new Date();
 
@@ -1157,26 +1540,49 @@ const recordCtaClick = async (query = {}, req = {}) => {
 
         if (recipient) {
           const keepStatus = ['converted', 'submitted_form', 'visited'].includes(recipient.status);
-          await MarketingCampaign.updateOne(
-            { _id: campaign._id, 'recipients._id': recipient._id },
-            {
-              $inc: { 'recipients.$.click_count': 1 },
-              $set: {
-                'recipients.$.last_clicked_at': now,
-                ...(recipient.clicked_at ? {} : { 'recipients.$.clicked_at': now }),
-                ...(keepStatus ? {} : { 'recipients.$.status': 'clicked' })
-              },
-              $push: {
-                'recipients.$.cta_clicks': {
-                  cta_label: ctaLabel,
-                  cta_slot: ctaSlot,
-                  target_url: safeDest,
-                  device_type: deviceType,
-                  clicked_at: now
+          if (isExtCamp) {
+            await MarketingCampaignRecipient.updateOne(
+              { _id: recipient._id },
+              {
+                $inc: { click_count: 1 },
+                $set: {
+                  last_clicked_at: now,
+                  ...(recipient.clicked_at ? {} : { clicked_at: now }),
+                  ...(keepStatus ? {} : { status: 'clicked' })
+                },
+                $push: {
+                  cta_clicks: {
+                    cta_label: ctaLabel,
+                    cta_slot: ctaSlot,
+                    target_url: safeDest,
+                    device_type: deviceType,
+                    clicked_at: now
+                  }
                 }
               }
-            }
-          ).catch((e) => console.warn('Recipient CTA click update warning:', e.message));
+            ).catch((e) => console.warn('Recipient CTA click update warning:', e.message));
+          } else {
+            await MarketingCampaign.updateOne(
+              { _id: campaign._id, 'recipients._id': recipient._id },
+              {
+                $inc: { 'recipients.$.click_count': 1 },
+                $set: {
+                  'recipients.$.last_clicked_at': now,
+                  ...(recipient.clicked_at ? {} : { 'recipients.$.clicked_at': now }),
+                  ...(keepStatus ? {} : { 'recipients.$.status': 'clicked' })
+                },
+                $push: {
+                  'recipients.$.cta_clicks': {
+                    cta_label: ctaLabel,
+                    cta_slot: ctaSlot,
+                    target_url: safeDest,
+                    device_type: deviceType,
+                    clicked_at: now
+                  }
+                }
+              }
+            ).catch((e) => console.warn('Recipient CTA click update warning:', e.message));
+          }
           MarketingDeliveryLog.updateMany(
             { campaign_id: campaign._id, recipient_id: recipient._id },
             { $set: { status: 'clicked', clicked_at: now } }
@@ -1275,10 +1681,16 @@ const attributeConversionToCampaign = async ({
             ? eventType
             : 'order_completed';
       if (eventType === 'conversion' || mappedEvt === 'order_completed') {
-        await MarketingCampaign.updateOne(
-          { _id: targetCampaignId, 'recipients._id': targetRecipientId },
-          { $set: { 'recipients.$.status': 'converted', 'recipients.$.converted_at': new Date() } }
-        ).catch(() => { });
+        const extRes = await MarketingCampaignRecipient.updateOne(
+          { _id: targetRecipientId, campaign_id: targetCampaignId },
+          { $set: { status: 'converted', converted_at: new Date() } }
+        ).catch(() => ({ matchedCount: 0 }));
+        if (!extRes?.matchedCount) {
+          await MarketingCampaign.updateOne(
+            { _id: targetCampaignId, 'recipients._id': targetRecipientId },
+            { $set: { 'recipients.$.status': 'converted', 'recipients.$.converted_at': new Date() } }
+          ).catch(() => { });
+        }
       }
       await evaluateAutomationTriggers(targetCampaignId, targetRecipientId, mappedEvt).catch(() => {});
     }
@@ -1341,11 +1753,23 @@ const evaluateAutomationTriggers = async (campaignId, recipientId, eventName) =>
   try {
     if (!campaignId || !recipientId || !eventName) return null;
     const campaign = await MarketingCampaign.findById(campaignId)
-      .select('goal_event suppress_if_goal_completed stop_on_purchase automation_steps recipients._id recipients.current_step recipients.completed_events recipients.goal_completed_at')
+      .select('recipients_storage goal_event suppress_if_goal_completed stop_on_purchase automation_steps')
       .lean();
     if (!campaign) return null;
 
-    const recipient = (campaign.recipients || []).find((r) => String(r._id) === String(recipientId));
+    const isExternal = campaign.recipients_storage === 'external';
+    let recipient = null;
+    if (isExternal) {
+      recipient = await MarketingCampaignRecipient.findOne({ _id: recipientId, campaign_id: campaignId })
+        .select('_id current_step completed_events goal_completed_at')
+        .lean();
+    } else {
+      const embCamp = await MarketingCampaign.findOne(
+        { _id: campaignId, 'recipients._id': recipientId },
+        { recipients: { $elemMatch: { _id: recipientId } } }
+      ).lean();
+      recipient = embCamp?.recipients?.[0] || null;
+    }
     if (!recipient) return null;
 
     const now = new Date();
@@ -1355,9 +1779,9 @@ const evaluateAutomationTriggers = async (campaignId, recipientId, eventName) =>
       (campaign.stop_on_purchase && eventName === 'order_completed');
 
     if (isGoalMet && campaign.suppress_if_goal_completed !== false) {
-      updateSet['recipients.$.goal_completed_at'] = now;
-      updateSet['recipients.$.suppressed_reason'] = `goal_completed:${eventName}`;
-      updateSet['recipients.$.next_step_due_at'] = null;
+      updateSet.goal_completed_at = now;
+      updateSet.suppressed_reason = `goal_completed:${eventName}`;
+      updateSet.next_step_due_at = null;
     } else if (Array.isArray(campaign.automation_steps) && campaign.automation_steps.length > 0) {
       const currentStep = Number(recipient.current_step || 1);
       const nextStep = campaign.automation_steps
@@ -1366,18 +1790,32 @@ const evaluateAutomationTriggers = async (campaignId, recipientId, eventName) =>
         .find((s) => !s.required_previous_step_event || s.required_previous_step_event === 'none' || s.required_previous_step_event === eventName);
 
       if (nextStep) {
-        updateSet['recipients.$.current_step'] = Number(nextStep.step_order);
-        updateSet['recipients.$.next_step_due_at'] = computeStepDueAt(now, nextStep);
+        updateSet.current_step = Number(nextStep.step_order);
+        updateSet.next_step_due_at = computeStepDueAt(now, nextStep);
       }
     }
 
-    await MarketingCampaign.updateOne(
-      { _id: campaignId, 'recipients._id': recipientId },
-      {
-        $addToSet: { 'recipients.$.completed_events': eventName },
-        ...(Object.keys(updateSet).length > 0 ? { $set: updateSet } : {})
+    if (isExternal) {
+      await MarketingCampaignRecipient.updateOne(
+        { _id: recipientId },
+        {
+          $addToSet: { completed_events: eventName },
+          ...(Object.keys(updateSet).length > 0 ? { $set: updateSet } : {})
+        }
+      );
+    } else {
+      const mappedSet = {};
+      for (const [k, v] of Object.entries(updateSet)) {
+        mappedSet[`recipients.$.${k}`] = v;
       }
-    );
+      await MarketingCampaign.updateOne(
+        { _id: campaignId, 'recipients._id': recipientId },
+        {
+          $addToSet: { 'recipients.$.completed_events': eventName },
+          ...(Object.keys(mappedSet).length > 0 ? { $set: mappedSet } : {})
+        }
+      );
+    }
 
     return { evaluated: true, eventName, goal_met: Boolean(isGoalMet) };
   } catch (err) {
@@ -1393,9 +1831,78 @@ const evaluateAutomationTriggers = async (campaignId, recipientId, eventName) =>
 const processDueAutomationSteps = async () => {
   try {
     const now = new Date();
+    const extDueCampIds = await MarketingCampaignRecipient.distinct('campaign_id', {
+      next_step_due_at: { $lte: now },
+      goal_completed_at: null,
+      suppressed_reason: null
+    }).catch(() => []);
+
+    const extCampaigns = extDueCampIds.length > 0
+      ? await MarketingCampaign.find({
+        _id: { $in: extDueCampIds.slice(0, 5) },
+        'automation_steps.0': { $exists: true },
+        status: { $in: ['running', 'completed'] },
+        is_archived: { $ne: true }
+      })
+        .select('_id campaign_type automation_steps')
+        .lean()
+      : [];
+
+    for (const camp of extCampaigns) {
+      const dueRecs = await MarketingCampaignRecipient.find({
+        campaign_id: camp._id,
+        next_step_due_at: { $lte: now },
+        goal_completed_at: null,
+        suppressed_reason: null
+      })
+        .select('_id current_step')
+        .limit(1000)
+        .lean();
+
+      const bulkOps = [];
+      for (const r of dueRecs) {
+        const stepNum = Number(r.current_step || 1);
+        if (stepNum === 1) {
+          bulkOps.push({
+            updateOne: {
+              filter: { _id: r._id },
+              update: { $set: { next_step_due_at: null, status: 'queued', channel: camp.campaign_type || 'email' } }
+            }
+          });
+        } else {
+          const stepCfg = (camp.automation_steps || []).find(
+            (s) => Number(s.step_order) === stepNum && s.is_active !== false
+          );
+          if (stepCfg) {
+            bulkOps.push({
+              updateOne: {
+                filter: { _id: r._id },
+                update: { $set: { next_step_due_at: null, status: 'queued', channel: stepCfg.channel || camp.campaign_type } }
+              }
+            });
+          } else {
+            bulkOps.push({
+              updateOne: {
+                filter: { _id: r._id },
+                update: { $set: { next_step_due_at: null } }
+              }
+            });
+          }
+        }
+      }
+      if (bulkOps.length > 0) {
+        await MarketingCampaignRecipient.bulkWrite(bulkOps, { ordered: false }).catch(() => {});
+        await MarketingCampaign.updateOne({ _id: camp._id }, { $set: { status: 'paused' } }).catch(() => {});
+        await launchCampaign(camp._id, { skipInitialAudienceRefresh: true }).catch(() => {});
+      }
+    }
+
+    // Legacy embedded automation campaigns
     const campaigns = await MarketingCampaign.find({
+      recipients_storage: { $ne: 'external' },
       'automation_steps.0': { $exists: true },
       status: { $in: ['running', 'completed'] },
+      is_archived: { $ne: true },
       recipients: {
         $elemMatch: {
           next_step_due_at: { $lte: now },
@@ -1452,6 +1959,9 @@ module.exports = {
   buildWaTrackingVars,
   prepareEmailHtmlWithTracking,
   launchCampaign,
+  dispatchCampaignRecipientJob,
+  finalizeCampaignIfComplete,
+  recoverStuckCampaigns,
   handleShortUrlClick,
   recordCtaClick,
   attributeConversionToCampaign,

@@ -173,6 +173,7 @@ const getOverviewDashboard = async (req, res) => {
           franchisee_leads: 0,
           epc_signup_leads: 0,
           epc_sales_leads: 0,
+          custom_segment: 0,
           active_leads: 0,
           converted_leads: 0,
           ...extra
@@ -713,12 +714,33 @@ const getSegmentDashboard = async (req, res) => {
 const getGeoLeadMap = async (req, res) => {
   try {
     const isEpcMarketingScope = req.query.scope === 'epc_marketing';
+    const rawStateFilter = req.query.state_name && req.query.state_name !== 'ALL' ? String(req.query.state_name).trim() : '';
+    const rawDistrictFilter = req.query.district_name && req.query.district_name !== 'ALL' ? String(req.query.district_name).trim() : '';
+    const rawClusterFilter = req.query.cluster_name && req.query.cluster_name !== 'ALL' ? String(req.query.cluster_name).trim() : '';
+    const hasNonGeoFilter = Boolean(
+      (req.query.primary_segment_key && req.query.primary_segment_key !== 'ALL') ||
+      req.query.subgroup_id ||
+      (req.query.group && req.query.group !== 'ALL') ||
+      (req.query.country_name && req.query.country_name !== 'ALL') ||
+      (req.query.assigned_bde_id && req.query.assigned_bde_id !== 'ALL') ||
+      (req.query.lead_status && req.query.lead_status !== 'ALL') ||
+      (req.query.date_preset && req.query.date_preset !== 'all')
+    );
+    const hasGeoFilter = Boolean(rawStateFilter || rawDistrictFilter || rawClusterFilter);
+
+    // Strip state/district/cluster from raw Mongo regex filter so comma-separated states
+    // and leads mapped to a cluster via district_names / cluster_code are matched accurately.
+    const dbQueryParams = { ...req.query, scope: isEpcMarketingScope ? 'epc_marketing' : 'lead_marketing' };
+    delete dbQueryParams.state_name;
+    delete dbQueryParams.district_name;
+    delete dbQueryParams.cluster_name;
+
     const filter = isEpcMarketingScope
       ? null
-      : buildLeadFilterQuery({ ...req.query, scope: 'lead_marketing' });
-    const [leads, clusters] = await Promise.all([
+      : buildLeadFilterQuery(dbQueryParams);
+    const [rawLeads, clusters] = await Promise.all([
       isEpcMarketingScope
-        ? fetchUnifiedPlatformEpcs(req.query)
+        ? fetchUnifiedPlatformEpcs(dbQueryParams)
         : LeadMaster.find(filter)
           .select('lead_id company_name contact_person email mobile_number country_name state_name district_name cluster_name cluster_code primary_segment_key subgroup_names lead_status is_active assigned_bde_name milestones created_at')
           .lean(),
@@ -732,6 +754,11 @@ const getGeoLeadMap = async (req, res) => {
     ]);
 
     const normTok = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const stateFilterTok = rawStateFilter ? (cleanStateToken(rawStateFilter) || normTok(rawStateFilter)) : '';
+    const districtFilterTok = rawDistrictFilter ? (cleanGeoToken(rawDistrictFilter) || normTok(rawDistrictFilter)) : '';
+    const clusterFilterTok = rawClusterFilter ? (cleanGeoToken(rawClusterFilter) || normTok(rawClusterFilter)) : '';
+    const clusterFilterNorm = rawClusterFilter ? normTok(rawClusterFilter) : '';
+
     const countryMap = new Map();
     const stateMap = new Map();
     const districtMap = new Map();
@@ -748,6 +775,7 @@ const getGeoLeadMap = async (req, res) => {
           franchisee_leads: 0,
           epc_signup_leads: 0,
           epc_sales_leads: 0,
+          custom_segment: 0,
           active_leads: 0,
           inactive_leads: 0,
           registered_epcs: 0,
@@ -760,21 +788,46 @@ const getGeoLeadMap = async (req, res) => {
       return map.get(key);
     };
 
+    // Always build cluster & district lookup maps from ALL live clusters for accurate lead resolution,
+    // but only seed empty UI buckets for clusters matching active filters.
+    const allClustersFormatted = [];
     for (const clu of clusters) {
       const cTok = cleanGeoToken(clu.cluster_name) || normTok(clu.cluster_name);
-      const stTok = cleanStateToken(clu.state_name);
+      const cNorm = normTok(clu.cluster_name);
+      const cCodeNorm = normTok(clu.cluster_code);
+      const stTok = cleanStateToken(clu.state_name) || normTok(clu.state_name);
       clusterByCodeOrName.set(cTok, clu);
-      if (clu.cluster_code) clusterByCodeOrName.set(normTok(clu.cluster_code), clu);
+      if (cNorm) clusterByCodeOrName.set(cNorm, clu);
+      if (cCodeNorm) clusterByCodeOrName.set(cCodeNorm, clu);
 
-      ensureBucket(clusterMap, cTok, clu.cluster_name, {
+      allClustersFormatted.push({
+        _id: clu._id,
         cluster_id: clu._id,
+        name: clu.cluster_name,
+        cluster_name: clu.cluster_name,
         cluster_code: clu.cluster_code,
-        color_code: clu.color_code || '',
         state_name: clu.state_name || '',
-        status: clu.status || 'available',
-        district_names: clu.district_names || []
+        district_names: clu.district_names || [],
+        color_code: clu.color_code || '',
+        status: clu.status || 'available'
       });
-      if (clu.state_name) ensureBucket(stateMap, stTok || clu.state_name.toLowerCase(), clu.state_name);
+
+      const matchesStateSeed = !stateFilterTok || stTok === stateFilterTok;
+      const matchesClusterSeed = !clusterFilterTok || cTok === clusterFilterTok || cNorm === clusterFilterNorm || (cCodeNorm && cCodeNorm === clusterFilterNorm);
+      const shouldSeed = !hasNonGeoFilter && !districtFilterTok && matchesStateSeed && matchesClusterSeed;
+
+      if (shouldSeed) {
+        ensureBucket(clusterMap, cTok, clu.cluster_name, {
+          cluster_id: clu._id,
+          cluster_code: clu.cluster_code,
+          color_code: clu.color_code || '',
+          state_name: clu.state_name || '',
+          status: clu.status || 'available',
+          district_names: clu.district_names || []
+        });
+        if (clu.state_name) ensureBucket(stateMap, stTok || clu.state_name.toLowerCase(), clu.state_name);
+      }
+
       for (const dn of clu.district_names || []) {
         const dTok = cleanGeoToken(dn) || normTok(dn);
         const dk = `${stTok}::${dTok}`;
@@ -783,15 +836,18 @@ const getGeoLeadMap = async (req, res) => {
           cluster_name: clu.cluster_name,
           cluster_code: clu.cluster_code,
           color_code: clu.color_code || '',
-          status: clu.status || 'available'
+          status: clu.status || 'available',
+          state_name: clu.state_name || ''
         };
-        ensureBucket(districtMap, dk, dn, {
-          state_name: clu.state_name || '',
-          cluster_id: clu._id,
-          cluster_name: clu.cluster_name,
-          cluster_code: clu.cluster_code,
-          color_code: clu.color_code || ''
-        });
+        if (shouldSeed) {
+          ensureBucket(districtMap, dk, dn, {
+            state_name: clu.state_name || '',
+            cluster_id: clu._id,
+            cluster_name: clu.cluster_name,
+            cluster_code: clu.cluster_code,
+            color_code: clu.color_code || ''
+          });
+        }
       }
     }
 
@@ -811,29 +867,62 @@ const getGeoLeadMap = async (req, res) => {
       return entry;
     };
 
-    for (const l of leads) {
-      const cn = l.country_name || 'India';
-      bump(countryMap, cn.toLowerCase(), cn, l);
-      const rawFirstState = String(l.state_name || '').split(',')[0].trim();
-      const stTok = cleanStateToken(rawFirstState);
-      if (l.state_name) {
-        const stateParts = String(l.state_name).split(',').map((s) => s.trim()).filter(Boolean);
-        for (const stName of stateParts) {
-          bump(stateMap, cleanStateToken(stName) || stName.toLowerCase(), stName, l);
-        }
-      }
-      const dTok = cleanGeoToken(l.district_name || '');
+    const leads = [];
+    for (const l of rawLeads) {
+      const stateParts = String(l.state_name || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const stateTokens = stateParts.map((s) => cleanStateToken(s) || normTok(s));
+      const rawFirstState = stateParts[0] || '';
+      const stTok = stateTokens[0] || '';
+      const dTok = cleanGeoToken(l.district_name || '') || normTok(l.district_name || '');
       const dkNorm = `${stTok}::${dTok}`;
       const linkedClu =
         districtClusterMap[dkNorm] ||
         (l.cluster_code && clusterByCodeOrName.get(normTok(l.cluster_code))) ||
         (l.cluster_name && clusterByCodeOrName.get(cleanGeoToken(l.cluster_name))) ||
+        (l.cluster_name && clusterByCodeOrName.get(normTok(l.cluster_name))) ||
         null;
       const resolvedClusterName = linkedClu?.cluster_name || l.cluster_name || '';
       const resolvedClusterCode = linkedClu?.cluster_code || l.cluster_code || '';
+      const resolvedClusterTok = cleanGeoToken(resolvedClusterName) || normTok(resolvedClusterName);
+      const resolvedClusterNorm = normTok(resolvedClusterName);
+      const resolvedClusterCodeNorm = normTok(resolvedClusterCode);
+      const linkedStateTok = linkedClu?.state_name ? (cleanStateToken(linkedClu.state_name) || normTok(linkedClu.state_name)) : '';
+
+      // Apply geo filters accurately against resolved tokens
+      if (stateFilterTok && !stateTokens.includes(stateFilterTok) && linkedStateTok !== stateFilterTok) {
+        continue;
+      }
+      if (districtFilterTok && dTok !== districtFilterTok) {
+        continue;
+      }
+      if (clusterFilterTok) {
+        const matchesClu =
+          resolvedClusterTok === clusterFilterTok ||
+          resolvedClusterNorm === clusterFilterNorm ||
+          (resolvedClusterCodeNorm && resolvedClusterCodeNorm === clusterFilterNorm);
+        if (!matchesClu) continue;
+      }
+
+      leads.push({
+        ...l,
+        cluster_name: resolvedClusterName || l.cluster_name || '',
+        cluster_code: resolvedClusterCode || l.cluster_code || ''
+      });
+
+      const cn = l.country_name || 'India';
+      bump(countryMap, cn.toLowerCase(), cn, l);
+      if (stateParts.length > 0) {
+        for (const stName of stateParts) {
+          const thisTok = cleanStateToken(stName) || normTok(stName);
+          if (stateFilterTok && thisTok !== stateFilterTok) continue;
+          bump(stateMap, thisTok || stName.toLowerCase(), stName, l);
+        }
+      } else if (linkedClu?.state_name) {
+        bump(stateMap, linkedStateTok || linkedClu.state_name.toLowerCase(), linkedClu.state_name, l);
+      }
 
       if (l.district_name && dTok) {
-        const dk = `${stTok}::${dTok}`;
+        const dk = `${stTok || linkedStateTok}::${dTok}`;
         const dEntry = bump(districtMap, dk, l.district_name, l, {
           state_name: linkedClu?.state_name || rawFirstState || l.state_name || '',
           cluster_id: linkedClu?.cluster_id || linkedClu?._id || null,
@@ -848,7 +937,7 @@ const getGeoLeadMap = async (req, res) => {
         }
       }
       if (resolvedClusterName) {
-        const cKey = cleanGeoToken(resolvedClusterName) || normTok(resolvedClusterName);
+        const cKey = resolvedClusterTok || resolvedClusterNorm;
         const cEntry = bump(clusterMap, cKey, resolvedClusterName, l, {
           cluster_id: linkedClu?.cluster_id || linkedClu?._id || null,
           cluster_code: resolvedClusterCode,
@@ -860,6 +949,20 @@ const getGeoLeadMap = async (req, res) => {
       }
     }
 
+    const visibleClusterMasters = hasGeoFilter
+      ? clusters.filter((clu) => {
+        const cTok = cleanGeoToken(clu.cluster_name) || normTok(clu.cluster_name);
+        const cNorm = normTok(clu.cluster_name);
+        const cCodeNorm = normTok(clu.cluster_code);
+        const stTok = cleanStateToken(clu.state_name) || normTok(clu.state_name);
+        if (stateFilterTok && stTok !== stateFilterTok) return false;
+        if (clusterFilterTok && cTok !== clusterFilterTok && cNorm !== clusterFilterNorm && cCodeNorm !== clusterFilterNorm) return false;
+        return true;
+      })
+      : hasNonGeoFilter
+        ? []
+        : clusters;
+
     res.json({
       success: true,
       data: {
@@ -868,7 +971,8 @@ const getGeoLeadMap = async (req, res) => {
         states: Array.from(stateMap.values()).sort((a, b) => b.unique_leads - a.unique_leads),
         districts: Array.from(districtMap.values()).sort((a, b) => b.unique_leads - a.unique_leads),
         clusters: Array.from(clusterMap.values()).sort((a, b) => b.unique_leads - a.unique_leads),
-        cluster_masters: clusters,
+        all_clusters: allClustersFormatted,
+        cluster_masters: visibleClusterMasters,
         district_cluster_map: districtClusterMap,
         filtered_leads: leads.slice(0, 500)
       }

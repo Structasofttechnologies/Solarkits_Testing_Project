@@ -32,7 +32,10 @@ import {
   FaBullhorn,
   FaGift,
   FaChartBar,
-  FaBolt
+  FaBolt,
+  FaCalendarAlt,
+  FaArchive,
+  FaLayerGroup
 } from "react-icons/fa";
 
 const LeadOverviewPage = lazy(() => import("../pages/LeadOverviewPage"));
@@ -77,7 +80,7 @@ const menus = [
           unique_id: "LM_GEO_MAP"
         },
         {
-          name: "03 Campaigns Performance",
+          name: "03 Single Campaign Funnel",
           icon: <FaBullseye />,
           path: "/lead-marketing-panel/campaign-analytics",
           unique_id: "LM_INDIV_ANALYTICS"
@@ -101,18 +104,18 @@ const menus = [
           unique_id: "LM_COUPONS"
         },
         {
-          name: "07 Area-wise Conversions",
+          name: "07 All-Campaigns Attribution",
           icon: <FaChartBar />,
           path: "/lead-marketing-panel/conversions",
           unique_id: "LM_OVERALL_CONV"
-        },
-        {
-          name: "08 Central Lead Database",
-          icon: <FaDatabase />,
-          path: "/lead-marketing-panel/leads",
-          unique_id: "LM_CENTRAL_DB"
         }
       ]
+    },
+    {
+      name: "Central Lead Database",
+      icon: <FaDatabase />,
+      path: "/lead-marketing-panel/leads",
+      unique_id: "LM_CENTRAL_DB"
     },
     {
       name: "Franchisee Leads",
@@ -133,9 +136,21 @@ const menus = [
       unique_id: "LM_EPC_SALES"
     },
     {
+      name: "Segment Groups",
+      icon: <FaLayerGroup />,
+      path: "/lead-marketing-panel/segments",
+      unique_id: "LM_LEADS"
+    },
+    {
       name: "Campaign Management",
       icon: <FaBullhorn />,
       path: "/lead-marketing-panel/campaigns",
+      unique_id: "LM_CAMPAIGNS"
+    },
+    {
+      name: "Archived Campaigns",
+      icon: <FaArchive />,
+      path: "/lead-marketing-panel/archived-campaigns",
       unique_id: "LM_CAMPAIGNS"
     },
     {
@@ -178,12 +193,6 @@ const menus = [
     }
   ],
   [
-    {
-      name: "Campaign Geo Analytics",
-      icon: <FaMapMarkedAlt />,
-      path: "/lead-marketing-panel/geo-analytics",
-      unique_id: "LM_GEO_ANALYTICS"
-    },
     {
       name: "Automation & Follow-ups",
       icon: <FaBolt />,
@@ -285,6 +294,9 @@ export default function LeadMarketingDashboardPortal() {
       if (item.path === "/lead-marketing-panel/epc-sales-leads") {
         return { ...item, badge: leadCounts.bySegment.epc_sales_leads || 0 };
       }
+      if (item.path === "/lead-marketing-panel/segments") {
+        return { ...item, badge: leadCounts.bySegment.custom_segment || 0 };
+      }
       if (Array.isArray(item.subMenu)) {
         return { ...item, subMenu: item.subMenu.map(applyBadge) };
       }
@@ -352,12 +364,28 @@ export default function LeadMarketingDashboardPortal() {
                     }
                   />
                   <Route
+                    path="/segments"
+                    element={
+                      <Suspense fallback={<Loader text="Loading Segment Groups..." />}>
+                        <SegmentDashboardPage key="custom_segment" segmentKey="custom_segment" />
+                      </Suspense>
+                    }
+                  />
+                  <Route
                     path="/geo-map"
                     element={<Suspense fallback={<Loader text="Loading Geo Lead Map..." />}><GeographicalLeadMapPage /></Suspense>}
                   />
                   <Route
                     path="/campaigns"
                     element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><CampaignsListPage panelMode="lead_marketing" /></Suspense>}
+                  />
+                  <Route
+                    path="/scheduled-campaigns"
+                    element={<Suspense fallback={<Loader text="Loading Scheduled Campaigns..." />}><CampaignsListPage panelMode="lead_marketing" initialView="scheduled" /></Suspense>}
+                  />
+                  <Route
+                    path="/archived-campaigns"
+                    element={<Suspense fallback={<Loader text="Loading Archived Campaigns..." />}><CampaignsListPage panelMode="lead_marketing" initialView="archived" /></Suspense>}
                   />
                   <Route
                     path="/create-campaign"

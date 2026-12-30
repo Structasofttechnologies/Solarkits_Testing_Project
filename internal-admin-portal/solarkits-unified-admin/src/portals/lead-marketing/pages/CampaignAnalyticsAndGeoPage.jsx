@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -40,6 +40,7 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
   }, [defaultMode]);
 
   const [campaigns, setCampaigns] = useState([]);
+  const [campaignTypeFilter, setCampaignTypeFilter] = useState('ALL'); // 'ALL' | 'email' | 'whatsapp' | 'both' | 'ai_voice'
   const [selectedCampaignId, setSelectedCampaignId] = useState(urlCampaignId);
   const [meta, setMeta] = useState({ countries: [], states: [], districts: [], clusters: [] });
 
@@ -66,11 +67,13 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
     ])
       .then(([cmpRes, wizRes, metaRes]) => {
         const wizList = (wizRes.data?.data || []).map((c) => ({ ...c, _source: 'wizard' }));
-        const legList = cmpRes.data?.data || [];
+        const legList = (cmpRes.data?.data || []).map((c) => ({ ...c, campaign_type: c.campaign_type || c.channel || 'email' }));
         const list = [...wizList, ...legList];
         setCampaigns(list);
-        if (!selectedCampaignId && list.length > 0) {
-          setSelectedCampaignId(urlCampaignId || list[0]._id);
+        if (urlCampaignId) {
+          setSelectedCampaignId(urlCampaignId);
+        } else if (list.length > 0) {
+          setSelectedCampaignId((prev) => prev || list[0]._id);
         }
         if (metaRes.data?.data) setMeta(metaRes.data.data);
         if (list.length === 0) setLoading(false);
@@ -79,7 +82,49 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
         setError(extractError(err, 'Failed loading campaign list'));
         setLoading(false);
       });
-  }, [urlCampaignId, selectedCampaignId]);
+  }, [urlCampaignId]);
+
+  const filteredCampaigns = useMemo(() => {
+    if (campaignTypeFilter === 'ALL') return campaigns;
+    return campaigns.filter((c) => {
+      const t = String(c.campaign_type || c.channel || 'email').toLowerCase();
+      if (campaignTypeFilter === 'email') return t === 'email' || t === 'both';
+      if (campaignTypeFilter === 'whatsapp') return t === 'whatsapp' || t === 'both';
+      if (campaignTypeFilter === 'both') return t === 'both';
+      if (campaignTypeFilter === 'ai_voice') return t === 'ai_voice' || t === 'voice' || t === 'ai_calling';
+      return t === campaignTypeFilter;
+    });
+  }, [campaigns, campaignTypeFilter]);
+
+  useEffect(() => {
+    if (filteredCampaigns.length === 0) {
+      setSelectedCampaignId('');
+      setAnalytics(null);
+      setLoading(false);
+      return;
+    }
+    const stillVisible = filteredCampaigns.some((c) => String(c._id) === String(selectedCampaignId));
+    if (!stillVisible) {
+      setSelectedCampaignId(filteredCampaigns[0]._id);
+    }
+  }, [filteredCampaigns, selectedCampaignId]);
+
+  const cascadingDistricts = useMemo(() => {
+    if (!subFilters.state_name || subFilters.state_name === 'ALL') return meta.districts || [];
+    const targetSt = subFilters.state_name.trim().toLowerCase();
+    const stObj = (meta.states || []).find((s) => String(s.name || '').trim().toLowerCase() === targetSt);
+    if (!stObj) return (meta.districts || []).filter((d) => String(d.state_name || '').trim().toLowerCase() === targetSt);
+    return (meta.districts || []).filter((d) => {
+      const parentId = d.level_1 || d.state_id;
+      if (parentId) return String(parentId) === String(stObj._id);
+      return String(d.state_name || '').trim().toLowerCase() === targetSt;
+    });
+  }, [meta.districts, meta.states, subFilters.state_name]);
+
+  const cascadingClusters = useMemo(() => {
+    if (!subFilters.state_name || subFilters.state_name === 'ALL') return meta.clusters || [];
+    return (meta.clusters || []).filter((cl) => String(cl.state_name || '').toLowerCase() === subFilters.state_name.toLowerCase());
+  }, [meta.clusters, subFilters.state_name]);
 
   const loadAnalytics = useCallback(
     async (runSync = false) => {
@@ -96,25 +141,45 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
           const res = await marketingHttp.get(`/campaigns/${selectedCampaignId}/logs`);
           if (res.data?.success && res.data?.data) {
             const { campaign: c, recipients: recs = [] } = res.data.data;
-            const totalTarget = c?.total_recipients || recs.length || 0;
-            const sentCount = recs.filter((r) => ['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)).length || c?.stats?.messages_sent || 0;
-            const deliveredCount = recs.filter((r) => ['delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)).length || c?.stats?.delivered || 0;
-            const openedCount = recs.filter((r) => ['read', 'opened', 'clicked', 'converted'].includes(r.status)).length || c?.stats?.opened_or_read || 0;
-            const clickedCount = recs.filter((r) => ['clicked', 'converted'].includes(r.status) || Number(r.click_count || 0) > 0).length || c?.stats?.link_clicks || 0;
-            const convertedCount = recs.filter((r) => r.status === 'converted').length || c?.stats?.conversions || 0;
+            const totalTarget = Number(c?.total_recipients || recs.length || 0);
+            const sentCount = Math.max(Number(c?.stats?.messages_sent || 0), recs.filter((r) => ['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)).length);
+            const deliveredCount = Math.max(Number(c?.stats?.delivered || 0), recs.filter((r) => ['delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)).length);
+            const bouncedCount = Math.max(Number(c?.stats?.failed || 0), recs.filter((r) => r.status === 'failed').length);
+            const openedCount = Math.max(Number(c?.stats?.opened_or_read || 0), recs.filter((r) => ['read', 'opened', 'clicked', 'converted'].includes(r.status)).length);
+            const clickedCount = Math.max(Number(c?.stats?.link_clicks || 0), recs.filter((r) => ['clicked', 'converted'].includes(r.status) || Number(r.click_count || 0) > 0).length);
+            const unsubCount = Math.max(Number(c?.stats?.unsubscribed || 0), recs.filter((r) => ['unsubscribed', 'skipped_unsubscribed'].includes(r.status)).length);
+            const convertedCount = Math.max(Number(c?.stats?.conversions || 0), recs.filter((r) => r.status === 'converted').length);
+            const inquiriesCount = Number(c?.stats?.form_submissions || 0);
+            const deliveryRate = sentCount > 0 ? Math.round((deliveredCount / sentCount) * 1000) / 10 : 0;
+            const openRate = deliveredCount > 0 ? Math.round((openedCount / deliveredCount) * 1000) / 10 : 0;
+            const clickRate = sentCount > 0 ? Math.round((clickedCount / sentCount) * 1000) / 10 : 0;
+            const inquiryRate = totalTarget > 0 ? Math.round((inquiriesCount / totalTarget) * 1000) / 10 : 0;
+            const conversionRate = totalTarget > 0 ? Math.round((convertedCount / totalTarget) * 1000) / 10 : 0;
             setAnalytics({
               kpis: {
+                target_leads: totalTarget,
+                emails_sent: sentCount,
+                delivered: deliveredCount,
+                bounced: bouncedCount,
+                unique_opens: openedCount,
+                suspected_bot_opens: 0,
+                unique_clicks: clickedCount,
+                unsubscribed: unsubCount,
+                inquiries: inquiriesCount,
+                quotations: 0,
+                converted_leads: convertedCount,
+                delivery_rate: deliveryRate,
+                open_rate: openRate,
+                click_rate: clickRate,
+                inquiry_rate: inquiryRate,
+                conversion_ratio: conversionRate,
+                // keep legacy aliases
                 total_targeted: totalTarget,
                 sent_count: sentCount,
                 delivered_count: deliveredCount,
-                unique_opens: openedCount,
-                unique_clicks: clickedCount,
-                website_visits: c?.stats?.website_visits || 0,
-                form_submissions: c?.stats?.form_submissions || 0,
                 conversions: convertedCount,
-                open_rate: sentCount > 0 ? Math.round((openedCount / sentCount) * 1000) / 10 : 0,
-                ctr: sentCount > 0 ? Math.round((clickedCount / sentCount) * 1000) / 10 : 0,
-                conversion_rate: sentCount > 0 ? Math.round((convertedCount / sentCount) * 1000) / 10 : 0
+                ctr: clickRate,
+                conversion_rate: conversionRate
               },
               funnel: [
                 { stage: 'Targeted', count: totalTarget },
@@ -199,10 +264,10 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
         <div>
           <h1 className="text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
             {mode === 'geo_compare' ? <FaMapMarkedAlt className="text-teal-600" /> : <FaBullseye className="text-teal-600" />}
-            <span>{mode === 'geo_compare' ? '10 · Campaign Geographical Analytics' : '09 · Individual Campaign Analytics'}</span>
+            <span>{mode === 'geo_compare' ? 'Campaign Geographical Comparison' : '03 · Single Campaign Funnel & KPIs'}</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Per-campaign 7-stage conversion funnel, click/inquiry attribution &amp; state/district/cluster breakdown.
+            Per-campaign drill-down: 7-stage funnel, Sent/Delivered/Open/Click KPIs &amp; region reach for one selected campaign. (Combined multi-campaign revenue is in 07 · All-Campaigns Attribution.)
           </p>
         </div>
 
@@ -255,20 +320,45 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
         </div>
       )}
 
-      {/* Campaign & Geo Selector Filter Bar */}
-      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 grid grid-cols-1 md:grid-cols-6 gap-2.5 text-xs">
+      {/* Campaign Type, Campaign & Geo Selector Filter Bar */}
+      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 grid grid-cols-1 md:grid-cols-7 gap-2.5 text-xs">
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-teal-600 dark:text-teal-400 mb-1">Main Campaign Type</label>
+          <select
+            value={campaignTypeFilter}
+            onChange={(e) => setCampaignTypeFilter(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-teal-300 dark:border-teal-700 bg-teal-50/50 dark:bg-teal-950/30 font-bold text-slate-900 dark:text-white"
+          >
+            <option value="ALL">All Types ({campaigns.length})</option>
+            <option value="email">Email</option>
+            <option value="whatsapp">WhatsApp</option>
+            <option value="both">Both (Email + WhatsApp)</option>
+            <option value="ai_voice">AI Voice</option>
+          </select>
+        </div>
+
         <div className="md:col-span-2">
-          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Select Campaign</label>
+          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Select Campaign ({filteredCampaigns.length})</label>
           <select
             value={selectedCampaignId}
             onChange={(e) => setSelectedCampaignId(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-bold"
+            disabled={filteredCampaigns.length === 0}
+            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-bold disabled:opacity-60"
           >
-            {campaigns.map((c) => (
-              <option key={c._id} value={c._id}>
-                {c.campaign_code} — {c.campaign_name} ({c.total_target_leads || 0} leads)
+            {filteredCampaigns.length === 0 ? (
+              <option value="">
+                {campaignTypeFilter === 'ai_voice' ? 'No AI Voice campaigns yet (Coming Soon)' : 'No campaigns match this type'}
               </option>
-            ))}
+            ) : (
+              filteredCampaigns.map((c) => {
+                const chLabel = String(c.campaign_type || c.channel || 'email').toUpperCase();
+                return (
+                  <option key={c._id} value={c._id}>
+                    [{chLabel}] {c.campaign_code} — {c.campaign_name} ({c.total_target_leads || c.total_recipients || 0} leads)
+                  </option>
+                );
+              })
+            )}
           </select>
         </div>
 
@@ -283,6 +373,7 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
             <option value="franchisee_leads">Franchisee Leads</option>
             <option value="epc_signup_leads">EPC Signup Leads</option>
             <option value="epc_sales_leads">EPC Sales Leads</option>
+            <option value="custom_segment">Segment</option>
           </select>
         </div>
 
@@ -290,7 +381,7 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
           <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">State</label>
           <select
             value={subFilters.state_name}
-            onChange={(e) => setSubFilters((f) => ({ ...f, state_name: e.target.value, district_name: 'ALL' }))}
+            onChange={(e) => setSubFilters((f) => ({ ...f, state_name: e.target.value, district_name: 'ALL', cluster_name: 'ALL' }))}
             className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
           >
             <option value="ALL">All States</option>
@@ -306,7 +397,7 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
             className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
           >
             <option value="ALL">All Districts</option>
-            {meta.districts.map((d) => <option key={d._id || d.name} value={d.name}>{d.name}</option>)}
+            {cascadingDistricts.map((d) => <option key={d._id || d.name} value={d.name}>{d.name}</option>)}
           </select>
         </div>
 
@@ -318,13 +409,21 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
             className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
           >
             <option value="ALL">All Clusters</option>
-            {meta.clusters.map((cl) => {
+            {cascadingClusters.map((cl) => {
               const lbl = cl.cluster_name || cl.name;
               return <option key={cl._id || lbl} value={lbl}>{lbl}</option>;
             })}
           </select>
         </div>
       </div>
+
+      {filteredCampaigns.length === 0 && (
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-dashed border-slate-300 dark:border-slate-600 text-center text-xs text-slate-600 dark:text-slate-300">
+          {campaignTypeFilter === 'ai_voice'
+            ? 'AI Voice campaign analytics ready — abhi koi AI Voice campaign run nahi hua hai. Email ya WhatsApp select karke active campaigns dekhein.'
+            : 'Is Campaign Type ke liye koi campaign nahi mila.'}
+        </div>
+      )}
 
       {/* FRD 16.2 Proxy/Prefetch Tracking Notice */}
       <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
@@ -522,7 +621,7 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
       </div>
 
       {/* Multi-Campaign Geo Comparison Strip when in geo_compare mode */}
-      {mode === 'geo_compare' && campaigns.length > 0 && (
+      {mode === 'geo_compare' && filteredCampaigns.length > 0 && (
         <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
           <div className="p-4 border-b border-slate-200 dark:border-slate-700 text-sm font-black">
             All Campaigns Geographical Footprint Comparison
@@ -532,6 +631,7 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
               <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[11px]">
                 <tr>
                   <th className="px-4 py-2.5">Campaign</th>
+                  <th className="px-4 py-2.5">Type</th>
                   <th className="px-4 py-2.5">Target States / Clusters</th>
                   <th className="px-4 py-2.5 text-right">Target Leads</th>
                   <th className="px-4 py-2.5 text-right">Delivered</th>
@@ -541,16 +641,17 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                {campaigns.map((c) => (
+                {filteredCampaigns.map((c) => (
                   <tr key={c._id} className={c._id === selectedCampaignId ? 'bg-teal-50/50 dark:bg-teal-950/20' : ''}>
                     <td className="px-4 py-2.5 font-bold">{c.campaign_code} · {c.campaign_name}</td>
+                    <td className="px-4 py-2.5 uppercase font-bold text-teal-600">{c.campaign_type || c.channel || 'email'}</td>
                     <td className="px-4 py-2.5 text-slate-500">
                       {[...(c.state_names || []), ...(c.cluster_names || [])].join(', ') || 'All Regions'}
                     </td>
-                    <td className="px-4 py-2.5 text-right font-bold">{c.total_target_leads || 0}</td>
-                    <td className="px-4 py-2.5 text-right">{c.delivered_count || 0}</td>
-                    <td className="px-4 py-2.5 text-right">{c.unique_clicks_count || 0}</td>
-                    <td className="px-4 py-2.5 text-right font-black text-emerald-600">{c.conversions_count || 0}</td>
+                    <td className="px-4 py-2.5 text-right font-bold">{c.total_target_leads || c.total_recipients || 0}</td>
+                    <td className="px-4 py-2.5 text-right">{c.delivered_count || c.stats?.delivered || 0}</td>
+                    <td className="px-4 py-2.5 text-right">{c.unique_clicks_count || c.stats?.link_clicks || 0}</td>
+                    <td className="px-4 py-2.5 text-right font-black text-emerald-600">{c.conversions_count || c.stats?.conversions || 0}</td>
                     <td className="px-4 py-2.5 text-right">
                       <button
                         type="button"

@@ -8,7 +8,7 @@ const primarySegmentSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'],
       trim: true
     },
     name: { type: String, required: true, trim: true },
@@ -31,7 +31,7 @@ const subgroupSchema = new mongoose.Schema(
     primary_segment_key: {
       type: String,
       required: true,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'],
       index: true
     },
     name: { type: String, required: true, trim: true, maxlength: 150 },
@@ -63,7 +63,7 @@ const leadSegmentMappingSchema = new mongoose.Schema(
     primary_segment_key: {
       type: String,
       required: true,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads']
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment']
     },
     subgroup_id: {
       type: mongoose.Schema.Types.ObjectId,
@@ -90,7 +90,7 @@ const leadCustomFieldSchema = new mongoose.Schema(
     },
     options: [{ type: String, trim: true }],
     applicable_segments: [
-      { type: String, enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'] }
+      { type: String, enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'] }
     ],
     is_required: { type: Boolean, default: false },
     is_active: { type: Boolean, default: true },
@@ -110,7 +110,7 @@ const leadImportHistorySchema = new mongoose.Schema(
     sheet_names: [{ type: String, trim: true }],
     primary_segment_key: {
       type: String,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment'],
       required: true
     },
     subgroup_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'lm_subgroups' }],
@@ -137,7 +137,7 @@ const leadImportMappingSchema = new mongoose.Schema(
     template_name: { type: String, required: true, trim: true },
     primary_segment_key: {
       type: String,
-      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'all'],
+      enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads', 'custom_segment', 'all'],
       default: 'all'
     },
     column_mapping: { type: mongoose.Schema.Types.Mixed, required: true },

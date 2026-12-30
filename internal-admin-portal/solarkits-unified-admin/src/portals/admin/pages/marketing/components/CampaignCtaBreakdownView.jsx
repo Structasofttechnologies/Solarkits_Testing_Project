@@ -38,12 +38,17 @@ const renderDeviceBadge = (device) => {
   );
 };
 
-export default function CampaignCtaBreakdownView({ ctaAnalytics }) {
+export default function CampaignCtaBreakdownView({ ctaAnalytics, conversionRatios = null }) {
   const totalClicks = Number(ctaAnalytics?.total_clicks || 0);
   const uniqueClickers = Number(ctaAnalytics?.unique_clickers || 0);
   const byCta = Array.isArray(ctaAnalytics?.by_cta) ? ctaAnalytics.by_cta : [];
   const userClicks = Array.isArray(ctaAnalytics?.user_clicks) ? ctaAnalytics.user_clicks : [];
   const maxCtaClicks = Math.max(1, ...byCta.map((b) => Number(b.clicks || 0)));
+  const readCount = Number(conversionRatios?.read_count || 0);
+  const deliveredCount = Number(conversionRatios?.delivered_count || 0);
+  const readToCtaUnique = Number(conversionRatios?.read_to_cta_unique_pct ?? (readCount > 0 ? ((uniqueClickers / readCount) * 100).toFixed(1) : 0));
+  const readToCtaTotal = Number(conversionRatios?.read_to_cta_total_pct ?? (readCount > 0 ? ((totalClicks / readCount) * 100).toFixed(1) : 0));
+  const deliveredToCta = Number(conversionRatios?.delivered_to_cta_pct ?? (deliveredCount > 0 ? ((uniqueClickers / deliveredCount) * 100).toFixed(1) : 0));
 
   if (byCta.length === 0 && userClicks.length === 0) {
     return (
@@ -62,7 +67,7 @@ export default function CampaignCtaBreakdownView({ ctaAnalytics }) {
   return (
     <div className="space-y-5">
       {/* Quick Summary Pills */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60">
           <div className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">Total CTA Clicks</div>
           <div className="text-xl font-black text-indigo-900 dark:text-white mt-0.5">{totalClicks.toLocaleString('en-IN')}</div>
@@ -70,6 +75,20 @@ export default function CampaignCtaBreakdownView({ ctaAnalytics }) {
         <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60">
           <div className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Unique Users Clicked</div>
           <div className="text-xl font-black text-emerald-900 dark:text-white mt-0.5">{uniqueClickers.toLocaleString('en-IN')}</div>
+        </div>
+        <div className="p-3 rounded-xl bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800/60" title="Unique users who clicked CTA divided by recipients who read the message (includes read-receipt-off clicks if any).">
+          <div className="text-[10px] font-bold uppercase text-violet-600 dark:text-violet-400">Read → CTA %</div>
+          <div className="text-xl font-black text-violet-900 dark:text-white mt-0.5">{readToCtaUnique}%</div>
+          <div className="text-[10px] text-violet-600/80 dark:text-violet-300 font-semibold">
+            {uniqueClickers}/{readCount} read • Total: {readToCtaTotal}%
+          </div>
+        </div>
+        <div className="p-3 rounded-xl bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/60">
+          <div className="text-[10px] font-bold uppercase text-cyan-600 dark:text-cyan-400">Delivered → CTA (CTR)</div>
+          <div className="text-xl font-black text-cyan-900 dark:text-white mt-0.5">{deliveredToCta}%</div>
+          <div className="text-[10px] text-cyan-600/80 dark:text-cyan-300 font-semibold">
+            {uniqueClickers}/{deliveredCount} delivered
+          </div>
         </div>
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
           <div className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">Distinct CTAs Pressed</div>

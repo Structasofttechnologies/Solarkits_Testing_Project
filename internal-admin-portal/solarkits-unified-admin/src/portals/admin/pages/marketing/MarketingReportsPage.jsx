@@ -27,7 +27,7 @@ export default function MarketingReportsPage() {
     setErrorMsg(null);
     try {
       const res = await marketingHttp.get('/reports', {
-        params: { report_type: selectedReport, period: dateFilter }
+        params: { report_type: selectedReport, period: dateFilter, panel: 'epc_marketing' }
       });
       if (res.data?.success) {
         setRows(res.data.data || []);
