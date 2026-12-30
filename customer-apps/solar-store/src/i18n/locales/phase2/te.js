@@ -350,7 +350,7 @@ const phase2Te = {
   cart_res_expired_title: 'రిజర్వేషన్ గడువు ముగిసింది',
   cart_res_expired_desc: 'మీ సోలార్ ప్యానెల్ రిజర్వేషన్ గడువు ముగిసింది మరియు మీ కార్ట్ ఖాళీ చేయబడింది.',
   cart_subtitle: 'చెక్‌అవుట్‌కు ముందు మీరు ఎంచుకున్న సోలార్ కిట్లను సమీక్షించి నిర్వహించండి',
-  cart_in_cart_count: 'కార్ట్‌లో {count} {unit}',
+  cart_in_cart_count: 'కార్ట్‌లో {unit}',
   cart_timer_critical_title: '⚠️ రిజర్వేషన్ చాలా త్వరలో ముగియనుంది!',
   cart_timer_urgent_title: '⏳ రిజర్వేషన్ త్వరలో ముగుస్తుంది',
   cart_timer_ok_title: '✅ సోలార్ ప్యానెల్ స్టాక్ మీ కోసం రిజర్వ్ చేయబడింది',
