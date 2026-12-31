@@ -28,7 +28,7 @@ export default function KnowledgeCenter() {
     try {
       const res = await api.get("/knowledge-center/list", {
         params: { audience: "franchisee" },
-        timeout: 8000
+        timeout: 0
       });
       if (res.data?.success && Array.isArray(res.data?.data)) {
         setVideos(res.data.data);

@@ -488,7 +488,7 @@ export default function OnboardingPortal() {
                 <FiShield size={16} className="text-emerald-600 shrink-0" />
                 <span>Lead & GST</span>
               </div>
-              <p className="text-[11px] text-slate-600 font-medium">QuickeKYC Authenticated</p>
+              <p className="text-[11px] text-slate-600 font-medium">GSTIN Verified</p>
             </div>
             <div className="mt-3 pt-2 border-t border-emerald-200 text-[10px] font-bold text-emerald-800 truncate">
               GST: {reseller?.gst_number || "24AAACS1234F1Z8"}

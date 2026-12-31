@@ -3,6 +3,7 @@ import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
 import axios from "axios";
 import Drawer from "../Components/Drawer";
 import Header from "../Components/Header";
+import FestivalAnnouncementBar from "../Components/storefront/FestivalAnnouncementBar";
 import ProtectedRoute from "../Components/ProtectedRoute";
 import LocationChangeCartWarning from "../Components/LocationChangeCartWarning";
 import EpcBusinessPreferenceModal from "../Components/EpcBusinessPreferenceModal";
@@ -378,6 +379,7 @@ export default function Board() {
       <Drawer isOpen={isOpen} setIsOpen={setIsOpen} isMobile={isMobile} menuItems={menuItems} />
 
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+        <FestivalAnnouncementBar site="solar-store" isLoggedIn={true} />
         <Header isOpen={isOpen} setIsOpen={setIsOpen} isMobile={isMobile} />
 
         <main className="flex-1 min-w-0 p-3 sm:p-4 overflow-y-auto scrollbar-hover">

@@ -64,7 +64,7 @@ export default function EpcStateWarehouseSelector({
     setErrorMsg("");
     axiosInstance
       .get(`/india/v1/shop/checkout/eligible-warehouses?state_id=${encodeURIComponent(selectedStateId)}`, {
-        timeout: 15000,
+        timeout: 0,
       })
       .then((res) => {
         if (reqId !== whRequestIdRef.current) return;

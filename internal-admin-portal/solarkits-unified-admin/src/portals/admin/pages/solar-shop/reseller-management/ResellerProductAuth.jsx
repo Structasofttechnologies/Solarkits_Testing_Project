@@ -116,23 +116,28 @@ export default function ResellerProductAuth() {
 
   const handleSaveClusterPricing = async (e) => {
     e.preventDefault();
-    if (!selectedState || !selectedCluster || !pricingModalKit) {
-      dispatch(setAlert({ type: "error", message: "Please select State and Cluster filters first." }));
+    const isAllClusters = !selectedCluster;
+    if (!selectedState || !pricingModalKit || (isAllClusters && availableClusters.length === 0)) {
+      dispatch(setAlert({ type: "error", message: "Please select a State with active clusters first." }));
       return;
     }
     try {
       setPricingSaving(true);
-      const stateObj = states.find((s) => String(s._id || s.id) === String(selectedState));
-      const clusterObj = clusters.find((c) => String(c._id || c.id) === String(selectedCluster));
+      const stateObj = states.find((s) => (s.name || "").toLowerCase() === selectedState.toLowerCase());
+      const clusterObj = isAllClusters
+        ? null
+        : clusters.find((c) => String(c._id || c.id) === String(selectedCluster));
       await axios.post(
         `${API_BASE}/solarshop/kit-cluster-auth/upsert-cluster-pricing`,
         {
-          state_id: selectedState,
-          state_name: stateObj?.name || "State",
-          cluster_id: selectedCluster,
-          cluster_code: clusterObj?.cluster_code || "CL",
-          cluster_name: clusterObj?.cluster_name || "Cluster",
-          district_id: selectedDistrict || null,
+          state_id: stateObj?.id || stateObj?._id || selectedState,
+          state_name: stateObj?.name || selectedState || "State",
+          cluster_id: isAllClusters ? "all" : selectedCluster,
+          apply_to_all_clusters: isAllClusters,
+          cluster_ids: isAllClusters ? availableClusters.map((c) => c.id || c.cluster_id) : undefined,
+          cluster_code: clusterObj?.cluster_code || "ALL",
+          cluster_name: clusterObj?.cluster_name || "All Clusters",
+          district_id: isAllClusters ? null : (selectedDistrict || null),
           warehouse_id: pricingForm.warehouse_id || null,
           routing_priority: Number(pricingForm.routing_priority || 1),
           combo_kit_id: pricingModalKit.id || pricingModalKit._id,
@@ -151,12 +156,21 @@ export default function ResellerProductAuth() {
         },
         { headers: authHeaderObj() }
       );
-      dispatch(setAlert({ type: "success", message: "Cluster pricing & authorization saved!" }));
+      dispatch(
+        setAlert({
+          type: "success",
+          message: isAllClusters
+            ? `Cluster pricing & authorization saved across all ${availableClusters.length} clusters!`
+            : "Cluster pricing & authorization saved!"
+        })
+      );
       const res = await axios.get(
-        `${API_BASE}/solarshop/kit-cluster-auth/cluster-pricing?combo_kit_id=${pricingModalKit.id || pricingModalKit._id}&cluster_id=${selectedCluster}`,
+        `${API_BASE}/solarshop/kit-cluster-auth/cluster-pricing?combo_kit_id=${pricingModalKit.id || pricingModalKit._id}${selectedCluster ? `&cluster_id=${selectedCluster}` : ""}`,
         { headers: authHeaderObj() }
       );
       setPricingRules(res.data?.data || []);
+      fetchClusterKits();
+      refreshMapCoverage();
     } catch (err) {
       dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to save cluster pricing." }));
     } finally {
@@ -398,30 +412,65 @@ export default function ResellerProductAuth() {
     fetchClusterKits();
   }, [fetchClusterKits]);
 
+  const refreshMapCoverage = useCallback(async () => {
+    try {
+      const mapRes = await axios.get(`${API_BASE}/reseller-mgmt/product-auth/map-coverage-summary`, {
+        headers: authHeaderObj()
+      });
+      if (mapRes.data?.status === "success") {
+        setMapCoverage(mapRes.data.data || []);
+      }
+    } catch {}
+  }, []);
+
   // ── 5. Toggle Individual Kit Authorization ──────────────────────────────────
   const handleToggleKit = async (kit, newAuthorizedState) => {
-    if (!currentClusterObj) return;
+    const isAllClusters = !selectedCluster;
+    if (!isAllClusters && !currentClusterObj) return;
+    if (isAllClusters && availableClusters.length === 0) return;
 
     setActionLoadingId(kit.id);
 
     // Optimistic UI Update
     setKits(prev =>
-      prev.map(k => (k.id === kit.id ? { ...k, is_authorized: newAuthorizedState } : k))
+      prev.map(k => (k.id === kit.id ? {
+        ...k,
+        is_authorized: newAuthorizedState,
+        cluster_scope_summary: isAllClusters && k.cluster_scope_summary
+          ? {
+              ...k.cluster_scope_summary,
+              authorized_clusters: newAuthorizedState ? k.cluster_scope_summary.total_clusters : 0,
+              restricted_clusters: newAuthorizedState ? 0 : k.cluster_scope_summary.total_clusters,
+              all_authorized: newAuthorizedState,
+              all_restricted: !newAuthorizedState
+            }
+          : k.cluster_scope_summary
+      } : k))
     );
 
     try {
       const headers = authHeaderObj();
-      const payload = {
-        state_id: currentClusterObj.state_id,
-        state_name: currentClusterObj.state_name || selectedState,
-        cluster_id: currentClusterObj.id || currentClusterObj.cluster_id,
-        cluster_code: currentClusterObj.cluster_code,
-        cluster_name: currentClusterObj.cluster_name,
-        combo_kit_id: kit.combo_kit_id || kit.id,
-        is_authorized: newAuthorizedState,
-        district_id: selectedDistrict || null,
-        district_name: selectedDistrict || null
-      };
+      const payload = isAllClusters
+        ? {
+            state_name: selectedState,
+            warehouse_id: selectedWarehouse || null,
+            cluster_id: "all",
+            apply_to_all_clusters: true,
+            cluster_ids: availableClusters.map(c => c.id || c.cluster_id),
+            combo_kit_id: kit.combo_kit_id || kit.id,
+            is_authorized: newAuthorizedState
+          }
+        : {
+            state_id: currentClusterObj.state_id,
+            state_name: currentClusterObj.state_name || selectedState,
+            cluster_id: currentClusterObj.id || currentClusterObj.cluster_id,
+            cluster_code: currentClusterObj.cluster_code,
+            cluster_name: currentClusterObj.cluster_name,
+            combo_kit_id: kit.combo_kit_id || kit.id,
+            is_authorized: newAuthorizedState,
+            district_id: selectedDistrict || null,
+            district_name: selectedDistrict || null
+          };
 
       const res = await axios.post(
         `${API_BASE}/reseller-mgmt/product-auth/toggle-auth`,
@@ -433,17 +482,16 @@ export default function ResellerProductAuth() {
         dispatch(
           setAlert({
             type: newAuthorizedState ? "success" : "info",
-            message: `${kit.kit_name} is now ${newAuthorizedState ? "Active (Visible)" : "Hidden (Suppressed)"
-              } in Solar Store for ${currentClusterObj.cluster_name}`
+            message: isAllClusters
+              ? `${kit.kit_name} is now ${newAuthorizedState ? "Active (Visible)" : "Hidden (Suppressed)"} across all ${availableClusters.length} clusters in ${selectedState}`
+              : `${kit.kit_name} is now ${newAuthorizedState ? "Active (Visible)" : "Hidden (Suppressed)"} in Solar Store for ${currentClusterObj.cluster_name}`
           })
         );
+        refreshMapCoverage();
       }
     } catch (err) {
       console.error("[KitClusterAuth] Error toggling kit:", err);
-      // Revert optimistic update on failure
-      setKits(prev =>
-        prev.map(k => (k.id === kit.id ? { ...k, is_authorized: !newAuthorizedState } : k))
-      );
+      fetchClusterKits();
       dispatch(
         setAlert({
           type: "error",
@@ -455,27 +503,52 @@ export default function ResellerProductAuth() {
     }
   };
 
-  // ── 6. Bulk Toggle Authorization for All Kits in Cluster ───────────────────
+  // ── 6. Bulk Toggle Authorization for All Kits in Cluster (or All Clusters) ──
   const handleBulkToggle = async (authorizeAll) => {
-    if (!currentClusterObj || kits.length === 0) return;
+    const isAllClusters = !selectedCluster;
+    if (kits.length === 0) return;
+    if (!isAllClusters && !currentClusterObj) return;
+    if (isAllClusters && availableClusters.length === 0) return;
 
     setBulkLoading(true);
 
     // Optimistic UI Update
-    setKits(prev => prev.map(k => ({ ...k, is_authorized: authorizeAll })));
+    setKits(prev => prev.map(k => ({
+      ...k,
+      is_authorized: authorizeAll,
+      cluster_scope_summary: isAllClusters && k.cluster_scope_summary
+        ? {
+            ...k.cluster_scope_summary,
+            authorized_clusters: authorizeAll ? k.cluster_scope_summary.total_clusters : 0,
+            restricted_clusters: authorizeAll ? 0 : k.cluster_scope_summary.total_clusters,
+            all_authorized: authorizeAll,
+            all_restricted: !authorizeAll
+          }
+        : k.cluster_scope_summary
+    })));
 
     try {
       const headers = authHeaderObj();
-      const payload = {
-        state_id: currentClusterObj.state_id,
-        state_name: currentClusterObj.state_name || selectedState,
-        cluster_id: currentClusterObj.id || currentClusterObj.cluster_id,
-        cluster_code: currentClusterObj.cluster_code,
-        cluster_name: currentClusterObj.cluster_name,
-        district_id: selectedDistrict || null,
-        is_authorized: authorizeAll,
-        combo_kit_ids: kits.map(k => k.combo_kit_id || k.id)
-      };
+      const payload = isAllClusters
+        ? {
+            state_name: selectedState,
+            warehouse_id: selectedWarehouse || null,
+            cluster_id: "all",
+            apply_to_all_clusters: true,
+            cluster_ids: availableClusters.map(c => c.id || c.cluster_id),
+            is_authorized: authorizeAll,
+            combo_kit_ids: kits.map(k => k.combo_kit_id || k.id)
+          }
+        : {
+            state_id: currentClusterObj.state_id,
+            state_name: currentClusterObj.state_name || selectedState,
+            cluster_id: currentClusterObj.id || currentClusterObj.cluster_id,
+            cluster_code: currentClusterObj.cluster_code,
+            cluster_name: currentClusterObj.cluster_name,
+            district_id: selectedDistrict || null,
+            is_authorized: authorizeAll,
+            combo_kit_ids: kits.map(k => k.combo_kit_id || k.id)
+          };
 
       const res = await axios.post(
         `${API_BASE}/reseller-mgmt/product-auth/bulk-toggle-auth`,
@@ -487,10 +560,12 @@ export default function ResellerProductAuth() {
         dispatch(
           setAlert({
             type: authorizeAll ? "success" : "warning",
-            message: `All ${kits.length} kits in ${currentClusterObj.cluster_name} set to ${authorizeAll ? "Active in Solar Store" : "Hidden in Solar Store"
-              }`
+            message: isAllClusters
+              ? `All ${kits.length} kits across all ${availableClusters.length} clusters in ${selectedState} set to ${authorizeAll ? "Active in Solar Store" : "Hidden in Solar Store"}`
+              : `All ${kits.length} kits in ${currentClusterObj.cluster_name} set to ${authorizeAll ? "Active in Solar Store" : "Hidden in Solar Store"}`
           })
         );
+        refreshMapCoverage();
       }
     } catch (err) {
       console.error("[KitClusterAuth] Error in bulk toggle:", err);
@@ -594,7 +669,7 @@ export default function ResellerProductAuth() {
             className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-all flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
           >
             <FiEye />
-            <span>Authorize All in Cluster</span>
+            <span>{selectedCluster ? "Authorize All in Cluster" : `Authorize All (${availableClusters.length} Clusters)`}</span>
           </button>
 
           <button
@@ -603,7 +678,7 @@ export default function ResellerProductAuth() {
             className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition-all flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
           >
             <FiEyeOff />
-            <span>Hide All in Cluster</span>
+            <span>{selectedCluster ? "Hide All in Cluster" : `Hide All (${availableClusters.length} Clusters)`}</span>
           </button>
         </div>
       </div>
@@ -715,7 +790,7 @@ export default function ResellerProductAuth() {
           {/* Franchise Cluster Filter */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
-              3. Franchise Cluster *
+              3. Franchise Cluster
             </label>
             <select
               value={selectedCluster}
@@ -725,8 +800,10 @@ export default function ResellerProductAuth() {
               }}
               className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-lg text-text-primary focus:outline-none focus:border-primary font-medium"
             >
-              {availableClusters.length === 0 && (
+              {availableClusters.length === 0 ? (
                 <option value="">No active clusters</option>
+              ) : (
+                <option value="">All Clusters ({availableClusters.length})</option>
               )}
               {availableClusters.map(c => (
                 <option key={c.id || c.cluster_id} value={c.id || c.cluster_id}>
@@ -744,9 +821,12 @@ export default function ResellerProductAuth() {
             <select
               value={selectedDistrict}
               onChange={(e) => setSelectedDistrict(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-lg text-text-primary focus:outline-none focus:border-primary"
+              disabled={!selectedCluster}
+              className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-lg text-text-primary focus:outline-none focus:border-primary disabled:opacity-60"
             >
-              <option value="">All Districts in Cluster</option>
+              <option value="">
+                {selectedCluster ? "All Districts in Cluster" : "All Districts (Select 1 cluster to filter)"}
+              </option>
               {availableDistricts.map(d => (
                 <option key={d.id || d.name} value={d.id || d.name}>
                   {d.name}
@@ -827,14 +907,16 @@ export default function ResellerProductAuth() {
                   </span>
                 )}
                 <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                  {currentClusterObj?.cluster_code || "CLUSTER"}
+                  {currentClusterObj?.cluster_code || "ALL CLUSTERS"}
                 </span>
-                <h2 className="text-sm font-bold text-text-primary truncate" title={currentClusterObj?.cluster_name}>
-                  {currentClusterObj?.cluster_name || "Select Cluster"}
+                <h2 className="text-sm font-bold text-text-primary truncate" title={currentClusterObj?.cluster_name || `All ${availableClusters.length} Clusters in ${selectedState}`}>
+                  {currentClusterObj?.cluster_name || `${selectedState || "All States"} (${availableClusters.length} clusters)`}
                 </h2>
               </div>
               <p className="text-[11px] text-text-secondary mt-1">
-                Toggle kits ON to display in Solar Store for buyers in this cluster, or OFF to hide them.
+                {currentClusterObj
+                  ? "Toggle kits ON to display in Solar Store for buyers in this cluster, or OFF to hide them."
+                  : `Toggle kits ON or OFF across all ${availableClusters.length} clusters in ${selectedState || "this state"} at once, or click a cluster to edit individually.`}
               </p>
             </div>
 
@@ -859,7 +941,7 @@ export default function ResellerProductAuth() {
             <div className="p-16 bg-surface rounded-2xl border border-border text-center space-y-3">
               <FiLoader className="mx-auto text-3xl text-primary animate-spin" />
               <div className="text-xs font-semibold text-text-primary">
-                Loading activated kits for {currentClusterObj?.cluster_name}...
+                Loading activated kits for {currentClusterObj?.cluster_name || `all clusters in ${selectedState}`}...
               </div>
             </div>
           ) : filteredKits.length === 0 ? (
@@ -869,7 +951,7 @@ export default function ResellerProductAuth() {
                 No Activated Kits Found for this Selection
               </div>
               <p className="text-xs text-text-secondary max-w-md mx-auto">
-                No kits are active in the fulfilling warehouses mapped to {currentClusterObj?.cluster_name}. Please activate kits under{" "}
+                No kits are active in the fulfilling warehouses mapped to {currentClusterObj?.cluster_name || `all clusters in ${selectedState}`}. Please activate kits under{" "}
                 <span className="font-semibold text-primary">Solar Shop ➔ Warehouse Kit Activations</span> first.
               </p>
             </div>
@@ -946,24 +1028,53 @@ export default function ResellerProductAuth() {
 
                           {/* Store Status Pill */}
                           <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${kit.is_authorized
-                                  ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                                  : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                            {kit.cluster_scope_summary && !selectedCluster ? (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
+                                  kit.cluster_scope_summary.all_authorized
+                                    ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                                    : kit.cluster_scope_summary.all_restricted
+                                      ? "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                                      : "bg-amber-500/10 text-amber-700 border border-amber-500/30"
                                 }`}
-                            >
-                              {kit.is_authorized ? (
-                                <>
-                                  <FiCheckCircle className="text-[10px]" />
-                                  <span>Visible</span>
-                                </>
-                              ) : (
-                                <>
-                                  <FiXCircle className="text-[10px]" />
-                                  <span>Hidden</span>
-                                </>
-                              )}
-                            </span>
+                              >
+                                {kit.cluster_scope_summary.all_authorized ? (
+                                  <>
+                                    <FiCheckCircle className="text-[10px]" />
+                                    <span>Visible ({kit.cluster_scope_summary.authorized_clusters}/{kit.cluster_scope_summary.total_clusters})</span>
+                                  </>
+                                ) : kit.cluster_scope_summary.all_restricted ? (
+                                  <>
+                                    <FiXCircle className="text-[10px]" />
+                                    <span>Hidden (0/{kit.cluster_scope_summary.total_clusters})</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FiAlertCircle className="text-[10px]" />
+                                    <span>Mixed ({kit.cluster_scope_summary.authorized_clusters}/{kit.cluster_scope_summary.total_clusters})</span>
+                                  </>
+                                )}
+                              </span>
+                            ) : (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${kit.is_authorized
+                                    ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                                    : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                                  }`}
+                              >
+                                {kit.is_authorized ? (
+                                  <>
+                                    <FiCheckCircle className="text-[10px]" />
+                                    <span>Visible</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FiXCircle className="text-[10px]" />
+                                    <span>Hidden</span>
+                                  </>
+                                )}
+                              </span>
+                            )}
                           </td>
 
                           {/* Action Toggle */}
@@ -1027,24 +1138,42 @@ export default function ResellerProductAuth() {
                         </div>
                       </div>
 
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${kit.is_authorized
-                            ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                            : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                      {kit.cluster_scope_summary && !selectedCluster ? (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${
+                            kit.cluster_scope_summary.all_authorized
+                              ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                              : kit.cluster_scope_summary.all_restricted
+                                ? "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                                : "bg-amber-500/10 text-amber-700 border border-amber-500/30"
                           }`}
-                      >
-                        {kit.is_authorized ? (
-                          <>
-                            <FiCheckCircle className="text-[10px]" />
-                            <span>Store Visible</span>
-                          </>
-                        ) : (
-                          <>
-                            <FiXCircle className="text-[10px]" />
-                            <span>Hidden</span>
-                          </>
-                        )}
-                      </span>
+                        >
+                          {kit.cluster_scope_summary.all_authorized
+                            ? `Visible (${kit.cluster_scope_summary.authorized_clusters}/${kit.cluster_scope_summary.total_clusters})`
+                            : kit.cluster_scope_summary.all_restricted
+                              ? `Hidden (0/${kit.cluster_scope_summary.total_clusters})`
+                              : `Mixed (${kit.cluster_scope_summary.authorized_clusters}/${kit.cluster_scope_summary.total_clusters})`}
+                        </span>
+                      ) : (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${kit.is_authorized
+                              ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                              : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                            }`}
+                        >
+                          {kit.is_authorized ? (
+                            <>
+                              <FiCheckCircle className="text-[10px]" />
+                              <span>Store Visible</span>
+                            </>
+                          ) : (
+                            <>
+                              <FiXCircle className="text-[10px]" />
+                              <span>Hidden</span>
+                            </>
+                          )}
+                        </span>
+                      )}
                     </div>
 
                     {/* Middle: Fulfilling Warehouse & Pricing */}
@@ -1249,6 +1378,11 @@ export default function ResellerProductAuth() {
             </div>
 
             <form onSubmit={handleSaveClusterPricing} className="space-y-4 text-xs">
+              {!selectedCluster && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                  All Clusters mode active: Saving here will apply this price &amp; authorization rule to all {availableClusters.length} clusters in {selectedState}.
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-text-secondary block mb-1">Kit Variant (Optional — All or Specific)</label>

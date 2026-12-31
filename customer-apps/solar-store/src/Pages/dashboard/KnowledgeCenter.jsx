@@ -37,7 +37,7 @@ export default function KnowledgeCenter() {
     try {
       const res = await axios.get(`${API_URL}/knowledge-center/list`, {
         params: { audience: "epc" },
-        timeout: 8000
+        timeout: 0
       });
       if (res.data?.success && Array.isArray(res.data?.data)) {
         setVideos(res.data.data);

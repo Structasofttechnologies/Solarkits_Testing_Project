@@ -95,7 +95,13 @@
 </head>
 
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#f8fafc;color:#334155;font-family:system-ui,-apple-system,sans-serif;">
+      <div style="width:36px;height:36px;border:3px solid #e2e8f0;border-top-color:#253880;border-radius:50%;animation:sk-boot-spin 0.8s linear infinite;"></div>
+      <div style="font-size:13px;font-weight:600;">Loading SolarKits Store...</div>
+      <style>@keyframes sk-boot-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+    </div>
+  </div>
   <script type="module" src="/src/main.jsx"></script>
 </body>
 

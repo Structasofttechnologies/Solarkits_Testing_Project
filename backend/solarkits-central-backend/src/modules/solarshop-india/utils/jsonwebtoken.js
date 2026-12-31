@@ -3,7 +3,8 @@
 const { signToken, verifyToken } = require('../../../utils/jwtKeyProvider');
 
 const sign_token = (payload, options = {}) => {
-  return signToken(payload, options);
+  const finalOptions = options && options.expiresIn ? options : { ...(options || {}), expiresIn: '3h' };
+  return signToken(payload, finalOptions);
 };
 
 const generate_token = sign_token;

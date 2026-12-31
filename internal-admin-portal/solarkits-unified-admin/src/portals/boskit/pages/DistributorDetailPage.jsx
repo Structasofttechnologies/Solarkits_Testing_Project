@@ -234,7 +234,7 @@ export default function DistributorDetailPage() {
           <div className="p-6 rounded-2xl bg-surface border border-border shadow-sm space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2 text-blue-600 font-bold text-sm">
-                <FiShield /> QuickKYC Government GSTIN Record
+                <FiShield /> Government GSTIN Record
               </div>
               <span className="text-[10px] font-bold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 px-2.5 py-1 rounded-full flex items-center gap-1">
                 <FiCheckCircle size={12} /> Status: ACTIVE
@@ -414,7 +414,7 @@ export default function DistributorDetailPage() {
 
             <div className="space-y-3">
               {(app.status_history || [
-                { status: 'under_review', note: 'QuickKYC GST verified and documents submitted by applicant.', timestamp: new Date() }
+                { status: 'under_review', note: 'GSTIN verified and documents submitted by applicant.', timestamp: new Date() }
               ]).map((h, idx) => (
                 <div key={idx} className="relative pl-4 border-l-2 border-border space-y-0.5 text-xs">
                   <div className="font-bold text-text-primary uppercase text-[10px] tracking-wider">
@@ -504,7 +504,7 @@ export default function DistributorDetailPage() {
           <div className="bg-surface border border-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
             <h3 className="font-heading font-bold text-lg text-text-primary">Approve Distributor Dossier</h3>
             <p className="text-xs text-text-secondary">
-              Confirm that statutory QuickKYC GST records, business entity structure, and territory availability meet all criteria.
+              Confirm that statutory GST records, business entity structure, and territory availability meet all criteria.
             </p>
 
             <div>
@@ -512,7 +512,7 @@ export default function DistributorDetailPage() {
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="QuickKYC and statutory documents verified..."
+                placeholder="GSTIN and statutory documents verified..."
                 className="w-full px-3 py-2 rounded-xl bg-surface-hover/50 border border-border text-xs text-text-primary focus:border-primary focus:outline-none"
                 rows={3}
               />

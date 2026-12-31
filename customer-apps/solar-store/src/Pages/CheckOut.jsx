@@ -374,7 +374,7 @@ export default function CheckOut() {
       const epcId = user?._id || user?.id || user?.account_id || "";
       const res = await axios.get(
         `${API_URL}/india/v1/shop/active-offers?district_id=${encodeURIComponent(distId)}${epcId ? `&epc_id=${encodeURIComponent(epcId)}` : ""}`,
-        { withCredentials: true, timeout: 15000 }
+        { withCredentials: true, timeout: 0 }
       );
       if (reqId !== offersReqIdRef.current) return;
       if (res.data?.success) {
@@ -936,7 +936,7 @@ export default function CheckOut() {
     const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
     const userPhone = user?.whatsapp || user?.registered_whatsapp || user?.mobile || "7777939842";
 
-    axios.get(`${baseUrl}/api/v1/payments/icici/van-details?phone=${userPhone}`, { timeout: 15000 })
+    axios.get(`${baseUrl}/api/v1/payments/icici/van-details?phone=${userPhone}`, { timeout: 0 })
       .then((res) => {
         if (res.data?.success) setIciciVanDetails(res.data.data);
       })
@@ -1112,7 +1112,7 @@ export default function CheckOut() {
   const checkGstStatus = async () => {
     const stateId = epcDeliveryStateId || selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
     try {
-      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${encodeURIComponent(stateId)}`, { withCredentials: true, timeout: 15000 });
+      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${encodeURIComponent(stateId)}`, { withCredentials: true, timeout: 0 });
       if (res.data?.success && !res.data.verified) {
         setGstStateId(stateId);
         if (res.data.pending_admin) {
@@ -1710,7 +1710,7 @@ export default function CheckOut() {
       try {
         const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${encodeURIComponent(stateId)}`, {
           withCredentials: true,
-          timeout: 20000,
+          timeout: 0,
         });
         if (!res.data?.success || !res.data.verified) {
           setGstStateId(stateId);
@@ -1916,7 +1916,7 @@ export default function CheckOut() {
       const res = await axios.post(`${API_URL}/india/v1/shop/offline-checkout/create`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         withCredentials: true,
-        timeout: 30000,
+        timeout: 0,
       });
 
       if (res.data?.success) {

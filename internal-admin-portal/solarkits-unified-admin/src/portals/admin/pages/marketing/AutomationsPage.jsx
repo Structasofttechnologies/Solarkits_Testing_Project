@@ -246,6 +246,7 @@ export default function AutomationsPage({ panelMode = 'epc_marketing' }) {
           <option value="email">Email</option>
           <option value="whatsapp">WhatsApp</option>
           <option value="both">Omnichannel</option>
+          <option value="ai_voice">AI Voice</option>
         </select>
       </div>
 

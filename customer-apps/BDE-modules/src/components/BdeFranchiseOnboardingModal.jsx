@@ -765,7 +765,7 @@ export default function BdeFranchiseOnboardingModal({
                   <div className="flex items-center gap-2">
                     <Building className="w-4 h-4 text-[#0575B8]" />
                     <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                      QUICKEKYC GSTIN VERIFICATION
+                      GSTIN VERIFICATION
                     </h4>
                   </div>
                   {gstVerified && (

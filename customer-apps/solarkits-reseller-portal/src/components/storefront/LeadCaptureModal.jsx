@@ -867,7 +867,7 @@ export default function LeadCaptureModal({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 font-bold text-amber-900">
                       <FiShield className="text-amber-600" />
-                      <span>QuickeKYC GST-Linked Mobile Verification</span>
+                      <span>GST-Linked Mobile Verification</span>
                     </div>
                     <span className="text-[10px] text-amber-700 font-mono bg-white px-2 py-0.5 rounded border border-amber-200">
                       OTP Sent to {formData.mobileNumber}
@@ -913,7 +913,7 @@ export default function LeadCaptureModal({
                   <div className="flex items-center gap-2">
                     <FiCheckCircle className="text-emerald-600 shrink-0" size={16} />
                     <span>
-                      QuickeKYC Verified Entity: <strong>{gstLegalName}</strong> {gstTradeName ? `(${gstTradeName})` : ""}
+                      Verified GSTIN Entity: <strong>{gstLegalName}</strong> {gstTradeName ? `(${gstTradeName})` : ""}
                     </span>
                   </div>
                   <span className="text-[10px] font-bold text-emerald-700 bg-white px-2 py-0.5 rounded border border-emerald-200">

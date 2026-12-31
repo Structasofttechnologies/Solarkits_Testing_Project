@@ -459,11 +459,11 @@ export default function BdeEpcOnboardingWizard() {
                 <ShieldCheck className="w-5 h-5 text-blue-600" /> Enter EPC Contractor GST Number
               </h2>
               <p className="text-xs text-slate-500">
-                The system will perform live Quick eKYC GST validation, fetch verified company trade name and registered address, and ensure duplicate prevention.
+                The system will perform live GSTIN validation, fetch verified company trade name and registered address, and ensure duplicate prevention.
               </p>
             </div>
             <span className="px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-black uppercase tracking-wider self-start sm:self-auto flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Quick eKYC Engine
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Live GSTIN Verification
             </span>
           </div>
 
@@ -488,7 +488,7 @@ export default function BdeEpcOnboardingWizard() {
                 >
                   {verifyingGst ? (
                     <>
-                      <RotateCw className="w-4 h-4 animate-spin" /> Verifying via Quick eKYC...
+                      <RotateCw className="w-4 h-4 animate-spin" /> Verifying GSTIN...
                     </>
                   ) : (
                     <>
@@ -510,9 +510,9 @@ export default function BdeEpcOnboardingWizard() {
             )}
 
             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2 text-xs text-slate-600">
-              <strong className="block font-bold text-slate-800">Quick eKYC Validation Rules:</strong>
+              <strong className="block font-bold text-slate-800">GSTIN Validation Rules:</strong>
               <ul className="list-disc pl-4 space-y-1">
-                <li>Live verification directly with Government Taxpayer Registry via Quick eKYC API.</li>
+                <li>Live verification directly with Government Taxpayer Registry.</li>
                 <li>Extracts state code, registered territory, and official legal name.</li>
                 <li>Guarantees strict single EPC registration — prevents duplicate accounts.</li>
               </ul>
@@ -527,7 +527,7 @@ export default function BdeEpcOnboardingWizard() {
           <div className="flex items-center justify-between">
             <div className="space-y-1">
               <span className="text-[11px] font-bold text-emerald-600 uppercase flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Verified with Quick eKYC: {gstResult?.gstin}
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> GSTIN Verified: {gstResult?.gstin}
               </span>
               <h2 className="text-lg font-black text-slate-900">Confirm Company & Contact Details</h2>
             </div>

@@ -32,7 +32,7 @@ function formatOfferBenefit(b, t) {
   }
   const val = Number(b.discount_value || 0);
   if (val > 0) {
-    return b.discount_type === "percentage"
+    return b.discount_type === "percent" || b.discount_type === "percentage"
       ? { headline: t("cbs_pct_off", { val }), detail: t("cbs_special_deal") }
       : { headline: `₹${val.toLocaleString("en-IN")}`, detail: t("cbs_flat_off") };
   }
@@ -50,6 +50,7 @@ export default function CouponBannerStrip() {
   const isAuthenticated = useSelector((state) => state.auth_slice?.isAuthenticated);
   const navigate = useNavigate();
 
+  // Strictly respects Offer Master visibility settings (display_as_banner + guest/login flags)
   const fetchBanners = useCallback(() => {
     axiosInstance
       .get("/india/v1/shop/banners/coupons")

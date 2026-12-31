@@ -6,6 +6,151 @@
  */
 
 const axios = require('axios');
+const crypto = require('crypto');
+
+function extractRegisteredMobileInfo(resData = {}, dataObj = {}) {
+  const candidates = [
+    dataObj?.mobile_no,
+    dataObj?.mobile,
+    dataObj?.mobile_number,
+    dataObj?.phone,
+    dataObj?.phone_no,
+    dataObj?.phone_number,
+    dataObj?.contact_number,
+    dataObj?.contact_no,
+    dataObj?.registered_mobile,
+    dataObj?.reg_mobile,
+    dataObj?.contact_details?.principal?.mobile,
+    dataObj?.contact_details?.mobile,
+    dataObj?.pradr?.addr?.mobile,
+    dataObj?.pradr?.mobile,
+    resData?.mobile_no,
+    resData?.mobile,
+  ];
+  const raw = candidates.find((v) => v !== undefined && v !== null && String(v).trim() !== '');
+  if (!raw) {
+    return {
+      has_registered_mobile: false,
+      registered_mobile_masked: null,
+      registered_mobile_last3: null,
+      registered_mobile_suffix: null,
+      registered_mobile_hash: null,
+      registered_mobile_clean: null,
+    };
+  }
+  const str = String(raw).trim();
+  const hasMask = /[xX*]/.test(str);
+  const digitsOnly = str.replace(/\D/g, '');
+  if (digitsOnly.length < 3) {
+    return {
+      has_registered_mobile: false,
+      registered_mobile_masked: null,
+      registered_mobile_last3: null,
+      registered_mobile_suffix: null,
+      registered_mobile_hash: null,
+      registered_mobile_clean: null,
+    };
+  }
+
+  const trailingMatch = str.replace(/[\s-]/g, '').match(/(\d+)$/);
+  const trailingDigits = trailingMatch ? trailingMatch[1] : digitsOnly.slice(-3);
+  const last3 = trailingDigits.slice(-3);
+
+  const secret = process.env.JWT_SECRET || process.env.GST_MOBILE_HMAC_SECRET || 'solarkits_gst_mobile_hmac';
+  if (!hasMask && digitsOnly.length >= 10) {
+    const clean10 = digitsOnly.slice(-10);
+    return {
+      has_registered_mobile: true,
+      registered_mobile_masked: `•••••••${last3}`,
+      registered_mobile_last3: last3,
+      registered_mobile_suffix: clean10,
+      registered_mobile_hash: crypto.createHmac('sha256', secret).update(clean10).digest('hex'),
+      registered_mobile_clean: clean10,
+    };
+  }
+
+  const safeSuffix = trailingDigits.length >= 3 ? trailingDigits.slice(-10) : last3;
+  return {
+    has_registered_mobile: true,
+    registered_mobile_masked: `•••••••${last3}`,
+    registered_mobile_last3: last3,
+    registered_mobile_suffix: safeSuffix,
+    registered_mobile_hash: null,
+    registered_mobile_clean: null,
+  };
+}
+
+function parseGstRegistrationDate(raw) {
+  if (!raw) return null;
+  let dt = null;
+  if (raw instanceof Date) {
+    dt = Number.isNaN(raw.getTime()) ? null : raw;
+  } else {
+    const s = String(raw).trim();
+    if (!s) return null;
+    const dmyMatch = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+    if (dmyMatch) {
+      dt = new Date(`${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}T00:00:00.000Z`);
+    } else {
+      dt = new Date(s);
+    }
+  }
+  if (!dt || Number.isNaN(dt.getTime())) return null;
+  // Ignore sentinel placeholder dates such as 1800-01-01
+  if (dt.getUTCFullYear() < 1990) return null;
+  return dt;
+}
+
+function classifyEpcFromGstDate(rawRegDate, experiencedMinDays = 365) {
+  const regDate = parseGstRegistrationDate(rawRegDate);
+  const threshold = Number.isFinite(Number(experiencedMinDays)) && Number(experiencedMinDays) > 0
+    ? Math.round(Number(experiencedMinDays))
+    : 365;
+  if (!regDate) {
+    return {
+      gst_age_days: null,
+      gst_age_years: null,
+      verified_epc_subtype: 'pending_gst_date',
+      epc_type_code: null,
+      epc_experience_label: 'Pending Verification',
+      date_of_registration_iso: null,
+    };
+  }
+  const gstAgeDays = Math.max(0, Math.floor((Date.now() - regDate.getTime()) / (86400 * 1000)));
+  const isExperienced = gstAgeDays >= threshold;
+  return {
+    gst_age_days: gstAgeDays,
+    gst_age_years: Number((gstAgeDays / 365.25).toFixed(2)),
+    verified_epc_subtype: isExperienced ? 'experienced' : 'new',
+    epc_type_code: isExperienced ? 'experienced_epc' : 'new_epc',
+    epc_experience_label: isExperienced ? 'Experienced EPC' : 'New EPC',
+    date_of_registration_iso: regDate.toISOString().slice(0, 10),
+  };
+}
+
+function hashMobileForGstMatch(mobile10) {
+  const clean10 = String(mobile10 || '').replace(/\D/g, '').slice(-10);
+  if (clean10.length !== 10) return null;
+  const secret = process.env.JWT_SECRET || process.env.GST_MOBILE_HMAC_SECRET || 'solarkits_gst_mobile_hmac';
+  return crypto.createHmac('sha256', secret).update(clean10).digest('hex');
+}
+
+function doesMobileMatchGstRecord(inputMobile10, gstRecord = {}) {
+  const clean10 = String(inputMobile10 || '').replace(/\D/g, '').slice(-10);
+  if (!gstRecord || !gstRecord.has_registered_mobile) {
+    return { checked: false, matched: true, last3: null };
+  }
+  const last3 = gstRecord.registered_mobile_last3 || (gstRecord.registered_mobile_suffix ? String(gstRecord.registered_mobile_suffix).slice(-3) : null);
+  if (gstRecord.registered_mobile_hash) {
+    const inputHash = hashMobileForGstMatch(clean10);
+    return { checked: true, matched: Boolean(inputHash && inputHash === gstRecord.registered_mobile_hash), last3 };
+  }
+  if (gstRecord.registered_mobile_suffix) {
+    const suffix = String(gstRecord.registered_mobile_suffix).replace(/\D/g, '');
+    return { checked: true, matched: suffix.length >= 3 && clean10.endsWith(suffix), last3 };
+  }
+  return { checked: false, matched: true, last3 };
+}
 
 const STATE_CODE_MAP = {
   '01': { state: 'Jammu & Kashmir', district: 'Srinagar', pin: '190001' },
@@ -123,9 +268,9 @@ async function verifyGstinQuickEkyc(cleanGstin) {
     const response = await axios.post(
       endpointUrl,
       {
-        key: apiKey,       // QuickEkyc uses 'key' in the request body for authentication
+        key: apiKey,       // Auth key from env
         id_number: cleanGstin,
-        filing_status_get: false,
+        filing_status_get: process.env.QUICKEKYC_FILING_STATUS_GET === 'true',
       },
       {
         headers: {
@@ -187,11 +332,13 @@ async function verifyGstinQuickEkyc(cleanGstin) {
     }
 
     const pincode = dataObj.pradr?.addr?.pncd || (formattedAddress ? (formattedAddress.match(/\b[1-9][0-9]{5}\b/) || [])[0] : null) || stateMeta.pin;
+    const mobileInfo = extractRegisteredMobileInfo(resData, dataObj);
+    const parsedRegDate = parseGstRegistrationDate(dataObj.date_of_registration || dataObj.rgdt);
 
     return {
       is_valid: isValid,
       gstin: dataObj.gstin || cleanGstin,
-      provider: process.env.QUICKEKYC_PROVIDER || 'quickekyc',
+      provider: 'quickekyc',
       legal_name: legalName,
       trade_name: businessName,
       company_name: businessName || legalName,
@@ -207,8 +354,8 @@ async function verifyGstinQuickEkyc(cleanGstin) {
       state_code: cleanGstin.substring(0, 2),
       center_jurisdiction: dataObj.center_jurisdiction || null,
       state_jurisdiction: dataObj.state_jurisdiction || null,
-      date_of_registration: dataObj.date_of_registration ? new Date(dataObj.date_of_registration) : (dataObj.rgdt ? new Date(dataObj.rgdt) : null),
-      registration_date: dataObj.date_of_registration ? new Date(dataObj.date_of_registration) : (dataObj.rgdt ? new Date(dataObj.rgdt) : null),
+      date_of_registration: parsedRegDate,
+      registration_date: parsedRegDate,
       constitution_of_business: dataObj.constitution_of_business || null,
       taxpayer_type: dataObj.taxpayer_type || 'Regular',
       nature_bus_activities: dataObj.nature_bus_activities || [],
@@ -219,6 +366,7 @@ async function verifyGstinQuickEkyc(cleanGstin) {
       normalized_status: isValid ? 'active' : 'inactive',
       provider_reference_id: resData.request_id || resData.reference_id || null,
       error_message: isValid ? null : (resData.message || 'GSTIN verification failed or status inactive'),
+      ...mobileInfo,
       raw_response: resData,
     };
   } catch (error) {
@@ -231,7 +379,7 @@ async function verifyGstinQuickEkyc(cleanGstin) {
     const errorMsg = error.response?.data?.message
       || error.response?.data?.error
       || error.message
-      || 'QuickEkyc API call failed';
+      || 'GSTIN verification request failed';
 
     const httpStatus = error.response?.status;
     const isAuthError = httpStatus === 401 || httpStatus === 403;
@@ -257,10 +405,10 @@ async function verifyGstinQuickEkyc(cleanGstin) {
       provider_reference_id: null,
       normalized_status: 'error',
       error_message: isAuthError
-        ? `QuickEkyc: ${errorMsg}` // Shows exact message e.g. "Please whitelist ip, your IP is X.X.X.X"
+        ? `GSTIN verification failed: ${errorMsg}`
         : isClientError
-          ? `QuickEkyc API rejected request (${httpStatus}): ${errorMsg}`
-          : `QuickEkyc API unreachable or timed out: ${errorMsg}`,
+          ? `GSTIN verification rejected (${httpStatus}): ${errorMsg}`
+          : `GSTIN verification service unreachable or timed out: ${errorMsg}`,
       raw_response: error.response?.data || null,
     };
   }
@@ -268,5 +416,10 @@ async function verifyGstinQuickEkyc(cleanGstin) {
 
 module.exports = {
   verifyGstinQuickEkyc,
+  extractRegisteredMobileInfo,
+  hashMobileForGstMatch,
+  doesMobileMatchGstRecord,
+  parseGstRegistrationDate,
+  classifyEpcFromGstDate,
 };
 

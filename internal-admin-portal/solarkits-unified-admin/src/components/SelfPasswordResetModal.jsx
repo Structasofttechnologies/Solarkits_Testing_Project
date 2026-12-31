@@ -54,7 +54,7 @@ export default function SelfPasswordResetModal({ open, onClose, user }) {
           phone: channel === "phone" ? userPhone : undefined,
           phone_code: userPhoneCode,
         },
-        { timeout: 20000 }
+        { timeout: 0 }
       );
       setVerificationToken(res.data?.token || "");
       setStep("verify");

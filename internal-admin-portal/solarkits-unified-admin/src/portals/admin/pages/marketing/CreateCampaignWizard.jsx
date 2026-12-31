@@ -84,6 +84,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const editCampaignId = searchParams.get('edit') || '';
+  const [editingOriginalStatus, setEditingOriginalStatus] = useState('');
   const isLeadMarketingPanel =
     panelMode === 'lead_marketing' ||
     (typeof window !== 'undefined' && window.location.pathname.startsWith('/lead-marketing-panel'));
@@ -645,6 +646,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             const cmpRes = await marketingHttp.get(`/campaigns/${editCampaignId}`);
             const cmp = cmpRes?.data?.data;
             if (mounted && cmp) {
+              setEditingOriginalStatus(String(cmp.status || 'draft').toLowerCase());
               const matchedClusterIds = normClusters
                 .filter(
                   (c) =>
@@ -1679,13 +1681,30 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         }
       }
 
-      const effectiveSchedTime = formData.scheduledTime || formData.repeatTime || '10:00';
+      const isRecurring = Boolean(formData.enableRecurringSchedule && formData.repeatFrequency !== 'once');
+      const effectiveSchedTime = isRecurring
+        ? (formData.repeatTime || formData.scheduledTime || '10:00')
+        : (formData.scheduledTime || formData.repeatTime || '10:00');
       const todayIstStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
       const effectiveSchedDate = formData.scheduledDate || todayIstStr;
-      const startDateIso =
+      let startDateIso =
         mode === 'scheduled'
           ? new Date(`${effectiveSchedDate}T${effectiveSchedTime}:00+05:30`).toISOString()
           : new Date().toISOString();
+
+      if (mode === 'scheduled') {
+        const scheduledMs = new Date(startDateIso).getTime();
+        if (Number.isNaN(scheduledMs)) {
+          setErrorMessage('Please enter a valid scheduled date and time (IST).');
+          setSavingCampaign(false);
+          return;
+        }
+        if (scheduledMs <= Date.now() && !isRecurring) {
+          setErrorMessage('Selected scheduled date/time (IST) is in the past. Please choose a future time or click "Run Now Instead".');
+          setSavingCampaign(false);
+          return;
+        }
+      }
 
       const resolvedEmailSubject = formData.emailSubject || formData.customCreative?.headline || null;
       const resolvedEmailHtml = formData.selectedEmailTemplateId ? null : generatedEmailHtml;
@@ -1719,16 +1738,19 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         owner_email: formData.owner_email?.trim() || 'ravi.s@sunnovative.com',
         sender_email: formData.sender_email?.trim() || 'marketing@solarkits.in',
         budget: Number(formData.budget || 0),
-        status: mode === 'scheduled' ? 'scheduled' : 'draft',
-        launch_immediately: mode === 'launch',
+        status: mode === 'scheduled'
+          ? 'scheduled'
+          : (['paused', 'running'].includes(editingOriginalStatus) ? 'paused' : 'draft'),
+        launch_immediately: mode === 'launch' && !['paused', 'running'].includes(editingOriginalStatus),
+        resume_after_save: mode === 'resume' || (mode === 'launch' && ['paused', 'running'].includes(editingOriginalStatus)),
         start_date: startDateIso,
         scheduled_at: mode === 'scheduled' ? startDateIso : null,
         scheduled_date: mode === 'scheduled' ? effectiveSchedDate : null,
         timezone: 'Asia/Kolkata',
-        send_mode: formData.enableRecurringSchedule && formData.repeatFrequency !== 'once' ? 'recurring' : 'one_time',
+        send_mode: isRecurring ? 'recurring' : 'one_time',
         repeat_frequency: ['daily', 'weekly', 'monthly'].includes(formData.repeatFrequency) ? formData.repeatFrequency : 'weekly',
         repeat_day: formData.repeatDay || 'Monday',
-        send_time: (formData.enableRecurringSchedule ? (formData.repeatTime || effectiveSchedTime) : effectiveSchedTime) || '10:30',
+        send_time: effectiveSchedTime,
         followup_rules: formData.enableAutoFollowUp
           ? [{
               condition: ['epc_onboarding', 'lead_generation', 'store_visits'].includes(formData.objective)
@@ -1975,8 +1997,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             {loadingData && <span className="text-[11px] font-bold text-amber-600">Loading campaign data...</span>}
           </div>
           <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-            <FaRocket className="text-indigo-600" /> {editCampaignId ? 'Edit Draft Campaign' : 'Create Multi-Territory Campaign'}
+            <FaRocket className="text-indigo-600" /> {editCampaignId ? (['paused', 'running'].includes(editingOriginalStatus) ? 'Edit Paused / Running Campaign' : 'Edit Draft Campaign') : 'Create Multi-Territory Campaign'}
           </h1>
+          {editCampaignId && ['paused', 'running'].includes(editingOriginalStatus) && (
+            <div className="mt-2 px-3 py-2 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-[11px] font-semibold text-sky-900 dark:text-sky-200">
+              Live Safe Edit Mode: Jin logon ko message pehle ja chuka hai wo bilkul safe rahenge (double msg nahi jaayega). Save karke <strong>Save &amp; Resume</strong> dabayein — naya content sirf bache hue queued logon ko jaayega, aur har edit <strong>Run &amp; Edit Trail</strong> me record hoga.
+            </div>
+          )}
           <p className="text-xs text-slate-500 mt-0.5">
             Target verified EPC contractors, allocate real warehouse stock, auto-sync coupon voucher & studio creatives.
           </p>
@@ -5434,47 +5461,70 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-700/60">
-            <button
-              type="button"
-              disabled={savingCampaign}
-              onClick={() => handleLaunchCampaign('draft')}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
-            >
-              Save as Draft
-            </button>
-
-            {(formData.launchMode === 'scheduled' || formData.enableRecurringSchedule) ? (
+            {editCampaignId && ['paused', 'running'].includes(editingOriginalStatus) ? (
               <>
                 <button
                   type="button"
                   disabled={savingCampaign}
-                  onClick={() => handleLaunchCampaign('launch')}
-                  className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 font-semibold text-xs cursor-pointer"
-                  title="Skip schedule and start dispatching right now"
+                  onClick={() => handleLaunchCampaign('save_paused')}
+                  className="px-4 py-2.5 rounded-xl border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 text-xs font-bold hover:bg-sky-100 cursor-pointer disabled:opacity-50"
                 >
-                  Run Now Instead
+                  Save Changes (Stay Paused)
                 </button>
                 <button
                   type="button"
                   disabled={savingCampaign || previewLoading}
-                  onClick={() => handleLaunchCampaign('scheduled')}
-                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/25 transition-all cursor-pointer"
+                  onClick={() => handleLaunchCampaign('resume')}
+                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
                 >
-                  <FaCalendarAlt className="w-4 h-4" />
-                  {savingCampaign
-                    ? 'Scheduling...'
-                    : `Save & Schedule (${formData.scheduledTime || formData.repeatTime || '10:00'} IST${formData.enableRecurringSchedule ? ` • ${formData.repeatFrequency}` : ''})`}
+                  <FaRocket className="w-4 h-4" /> {savingCampaign ? 'Saving & Resuming...' : 'Save & Resume Remaining Leads'}
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                disabled={savingCampaign || previewLoading}
-                onClick={() => handleLaunchCampaign('launch')}
-                className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
-              >
-                <FaRocket className="w-4 h-4" /> {previewLoading ? 'Resolving Audience...' : savingCampaign ? 'Saving & Queuing...' : 'Launch & Dispatch Immediately'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={savingCampaign}
+                  onClick={() => handleLaunchCampaign('draft')}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+                >
+                  Save as Draft
+                </button>
+
+                {(formData.launchMode === 'scheduled' || formData.enableRecurringSchedule) ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={savingCampaign}
+                      onClick={() => handleLaunchCampaign('launch')}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 font-semibold text-xs cursor-pointer"
+                      title="Skip schedule and start dispatching right now"
+                    >
+                      Run Now Instead
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingCampaign || previewLoading}
+                      onClick={() => handleLaunchCampaign('scheduled')}
+                      className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/25 transition-all cursor-pointer"
+                    >
+                      <FaCalendarAlt className="w-4 h-4" />
+                      {savingCampaign
+                        ? 'Scheduling...'
+                        : `Save & Schedule (${formData.scheduledTime || formData.repeatTime || '10:00'} IST${formData.enableRecurringSchedule ? ` • ${formData.repeatFrequency}` : ''})`}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={savingCampaign || previewLoading}
+                    onClick={() => handleLaunchCampaign('launch')}
+                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
+                  >
+                    <FaRocket className="w-4 h-4" /> {previewLoading ? 'Resolving Audience...' : savingCampaign ? 'Saving & Queuing...' : 'Launch & Dispatch Immediately'}
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -5502,16 +5552,33 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           >
             Next Step <FaArrowRight className="w-3 h-3" />
           </button>
-        ) : (
-          <button
-            type="button"
-            disabled={savingCampaign || previewLoading}
-            onClick={() => handleLaunchCampaign('launch')}
-            className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 shadow-xs cursor-pointer transition-all"
-          >
-            {previewLoading ? 'Resolving Audience...' : savingCampaign ? 'Dispatching...' : 'Launch Campaign'} <FaCheck className="w-3 h-3" />
-          </button>
-        )}
+        ) : (() => {
+          const isScheduleSelected = formData.launchMode === 'scheduled' || (formData.enableRecurringSchedule && formData.repeatFrequency !== 'once');
+          const nextMode = (editCampaignId && ['paused', 'running'].includes(editingOriginalStatus) && !isScheduleSelected)
+            ? 'resume'
+            : (isScheduleSelected ? 'scheduled' : 'launch');
+          return (
+            <button
+              type="button"
+              disabled={savingCampaign || previewLoading}
+              onClick={() => handleLaunchCampaign(nextMode)}
+              className={`px-6 py-2.5 rounded-xl disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 shadow-xs cursor-pointer transition-all ${
+                isScheduleSelected
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              {previewLoading
+                ? 'Resolving Audience...'
+                : savingCampaign
+                  ? (isScheduleSelected ? 'Scheduling...' : 'Saving...')
+                  : isScheduleSelected
+                    ? `Save & Schedule (${formData.enableRecurringSchedule ? (formData.repeatTime || formData.scheduledTime || '10:00') : (formData.scheduledTime || formData.repeatTime || '10:00')} IST)`
+                    : (editCampaignId && ['paused', 'running'].includes(editingOriginalStatus) ? 'Save & Resume Campaign' : 'Launch Campaign')}
+              {isScheduleSelected ? <FaCalendarAlt className="w-3 h-3" /> : <FaCheck className="w-3 h-3" />}
+            </button>
+          );
+        })()}
       </div>
       {/* Quota Exhausted Pop-up Modal */}
       {quotaExhaustedModal.open && (

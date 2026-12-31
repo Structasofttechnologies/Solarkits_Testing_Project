@@ -158,6 +158,11 @@ async function performGstVerification({
       principal_address: principalAddressObj,
       taxpayer_type: result.taxpayer_type || null,
       normalized_status: result.normalized_status || (result.is_valid ? 'active' : 'inactive'),
+      has_registered_mobile: Boolean(result.has_registered_mobile),
+      registered_mobile_masked: result.registered_mobile_masked || null,
+      registered_mobile_last3: result.registered_mobile_last3 || null,
+      registered_mobile_suffix: result.registered_mobile_suffix || null,
+      registered_mobile_hash: result.registered_mobile_hash || null,
     });
     logId = logDoc?._id || null;
   } catch (logErr) {

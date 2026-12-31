@@ -913,6 +913,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
               <option value="WHATSAPP">WhatsApp</option>
               <option value="EMAIL">Email</option>
               <option value="BOTH">Dual</option>
+              <option value="AI_VOICE">AI Voice</option>
             </select>
           </div>
 

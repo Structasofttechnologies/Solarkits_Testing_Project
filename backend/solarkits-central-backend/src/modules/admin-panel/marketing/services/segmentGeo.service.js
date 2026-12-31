@@ -275,10 +275,29 @@ const cleanStateToken = (val) => {
   return STATE_ALIASES[base] || base;
 };
 
+let _geoResolverCache = null;
+let _geoResolverCachedAt = 0;
+let _geoResolverInFlight = null;
+const GEO_RESOLVER_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+const invalidateGeoResolverCache = () => {
+  _geoResolverCache = null;
+  _geoResolverCachedAt = 0;
+};
+
 /**
  * Loads live States, Districts, Urban Cities, and Franchisee Cluster masters from MongoDB for deterministic mapping.
+ * Cached in memory with single-flight deduplication to avoid reloading GeoLevel3 on every audience query.
  */
-const buildGeoAndClusterResolver = async () => {
+const buildGeoAndClusterResolver = async ({ forceRefresh = false } = {}) => {
+  if (!forceRefresh && _geoResolverCache && Date.now() - _geoResolverCachedAt < GEO_RESOLVER_TTL_MS) {
+    return _geoResolverCache;
+  }
+  if (!forceRefresh && _geoResolverInFlight) {
+    return _geoResolverInFlight;
+  }
+
+  const loadPromise = (async () => {
   const [states, districts, urbanCities, franchiseeClusters, geoClusters] = await Promise.all([
     GeoLevel1.find({ is_active: true, deleted_at: null }).select('_id name').lean(),
     GeoLevel2.find({ is_active: true, deleted_at: null }).select('_id name level_1 cluster').lean(),
@@ -444,7 +463,7 @@ const buildGeoAndClusterResolver = async () => {
     };
   };
 
-  return {
+  const result = {
     states,
     districts,
     franchiseeClusters,
@@ -453,6 +472,15 @@ const buildGeoAndClusterResolver = async () => {
     clusterById,
     resolve
   };
+  _geoResolverCache = result;
+  _geoResolverCachedAt = Date.now();
+  return result;
+  })();
+
+  _geoResolverInFlight = loadPromise.finally(() => {
+    _geoResolverInFlight = null;
+  });
+  return _geoResolverInFlight;
 };
 
 module.exports = {
@@ -462,5 +490,6 @@ module.exports = {
   cleanGeoToken,
   extractGeoCandidateTokens,
   cleanStateToken,
-  buildGeoAndClusterResolver
+  buildGeoAndClusterResolver,
+  invalidateGeoResolverCache
 };

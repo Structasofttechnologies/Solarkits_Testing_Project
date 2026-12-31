@@ -22,7 +22,7 @@ export async function fetchMarketingMasterResources(forceRefresh = false) {
     return resourcesInFlight;
   }
   resourcesInFlight = (async () => {
-    const res = await marketingHttp.get('/resources');
+    const res = await marketingHttp.get(forceRefresh ? '/resources?refresh=true' : '/resources');
     if (res.data?.success && res.data?.data) {
       resourcesCache = res.data.data;
       resourcesFetchedAt = Date.now();
@@ -165,7 +165,7 @@ export async function fetchLiveGovtTenderConfigs() {
       `${API_BASE_URL}/govt-tender-configs?status=active&limit=100&unique_id=ADM_COMBO_KITS&req_for=view`,
       {
         headers: authHeaders,
-        timeout: 60000
+        timeout: 0
       }
     );
     if (res.data?.status === 'success' && Array.isArray(res.data.data)) {
@@ -204,22 +204,25 @@ export async function fetchLiveClusters(forceRefresh = false) {
 export async function fetchLiveWarehouses(forceRefresh = false) {
   try {
     const data = await fetchMarketingMasterResources(forceRefresh);
-    return (data.warehouses || []).map((w) => ({
-      _id: String(w._id || w.id),
-      id: String(w._id || w.id),
-      warehouse_name: w.warehouse_name || w.warehouse_code,
-      name: w.warehouse_name || w.warehouse_code,
-      warehouse_code: w.warehouse_code,
-      code: w.warehouse_code,
-      warehouse_type: w.warehouse_type || 'company',
-      partner_type: w.warehouse_type === '3pl' ? '3PL PARTNER' : 'COMPANY OWNED',
-      state_id: w.level_1 ? String(w.level_1) : null,
-      state_name: w.state_name || '',
-      state: w.state_name || '',
-      clusters: w.clusters || [],
-      address: w.address || '',
-      status: w.status_code || 'active'
-    }));
+    return (data.warehouses || [])
+      .filter((w) => w && w.is_active !== false && w.is_active !== 0)
+      .map((w) => ({
+        _id: String(w._id || w.id),
+        id: String(w._id || w.id),
+        warehouse_name: w.warehouse_name || w.warehouse_code,
+        name: w.warehouse_name || w.warehouse_code,
+        warehouse_code: w.warehouse_code,
+        code: w.warehouse_code,
+        warehouse_type: w.warehouse_type || 'company',
+        partner_type: w.warehouse_type === '3pl' ? '3PL PARTNER' : 'COMPANY OWNED',
+        state_id: w.level_1 ? String(w.level_1) : null,
+        state_name: w.state_name || '',
+        state: w.state_name || '',
+        clusters: w.clusters || [],
+        address: w.address || '',
+        status: w.status_code || 'active',
+        is_active: true
+      }));
   } catch (err) {
     console.error('[marketingDataService] Failed to fetch warehouses:', err.message);
     return [];

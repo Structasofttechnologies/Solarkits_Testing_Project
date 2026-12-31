@@ -34,7 +34,7 @@ export default function MobileHeroCarousel({ slides = [] }) {
     let active = true;
     const apiBase = getApiBaseUrl();
     axios
-      .get(`${apiBase}/api/india/v1/shop/combo-kits`, { timeout: 6000 })
+      .get(`${apiBase}/api/india/v1/shop/combo-kits`, { timeout: 0 })
       .then((res) => {
         const list = res.data?.data || res.data?.kits || [];
         if (active && Array.isArray(list)) {

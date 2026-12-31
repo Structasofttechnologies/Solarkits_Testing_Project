@@ -237,6 +237,19 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
       navigate(`${panelPrefix}/create-campaign?edit=${id}`);
       return;
     }
+    if (action === 'pause_edit') {
+      setActingId(id);
+      setBanner(null);
+      try {
+        await marketingHttp.post(`/campaigns/${id}/pause`);
+        navigate(`${panelPrefix}/create-campaign?edit=${id}`);
+      } catch (err) {
+        setBanner({ type: 'error', text: extractApiError(err, 'Failed to pause campaign for editing') });
+      } finally {
+        setActingId(null);
+      }
+      return;
+    }
     if (action === 'rerun') {
       const targetCamp = [...campaigns, ...archivedCampaigns].find((item) => item._id === id) || { _id: id };
       setRerunModalCamp(targetCamp);
@@ -336,7 +349,14 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
       : campaigns;
 
   const filtered = sourceListForView.filter((c) => {
-    if (filterType !== 'all' && c.campaign_type !== filterType) return false;
+    if (filterType !== 'all') {
+      const cType = String(c.campaign_type || '').toLowerCase();
+      if (filterType === 'ai_voice') {
+        if (!['ai_voice', 'voice', 'ai_calling'].includes(cType)) return false;
+      } else if (cType !== filterType) {
+        return false;
+      }
+    }
     if (activeView === 'active' && !isScheduledView && filterStatus !== 'all' && c.status !== filterStatus) return false;
     if (filterObjective !== 'all' && c.campaign_objective !== filterObjective) return false;
     if (searchQuery) {
@@ -494,12 +514,17 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
               key={st.id}
               type="button"
               onClick={() => setFilterStatus(st.id)}
-              className={`px-3 py-1.5 rounded-full border cursor-pointer transition ${filterStatus === st.id
+              className={`px-3 py-1.5 rounded-full border cursor-pointer transition inline-flex items-center gap-1.5 ${filterStatus === st.id
                 ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                : st.id === 'running' && kpiSummary.runningCount > 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
                 }`}
             >
-              {st.label}
+              {st.id === 'running' && kpiSummary.runningCount > 0 && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              )}
+              <span>{st.label}</span>
             </button>
           ))}
         </div>
@@ -528,6 +553,7 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
             <option value="email">Email</option>
             <option value="whatsapp">WhatsApp</option>
             <option value="both">Both</option>
+            <option value="ai_voice">AI Voice</option>
           </select>
 
           <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 cursor-pointer">
@@ -624,6 +650,11 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
                           <FaBullhorn className="w-3 h-3" /> Both
                         </span>
                       )}
+                      {['ai_voice', 'voice', 'ai_calling'].includes(String(c.campaign_type || '').toLowerCase()) && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 font-semibold text-xs">
+                          AI Voice
+                        </span>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-4 text-xs">
@@ -631,16 +662,18 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
                       <div className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="text-emerald-600 font-semibold">{c.stats?.messages_sent || 0} sent</span>
                         {Number(c.queued_count || 0) > 0 && ['running', 'paused', 'scheduled'].includes(c.status) && (
-                          <span className="text-amber-600 font-semibold">{c.queued_count} queued</span>
+                          <span className="text-amber-600 font-semibold" title={c.send_mode === 'recurring' ? 'Recipients queued for the next recurring run cycle (previous run stats preserved)' : 'Remaining queued recipients'}>
+                            {c.send_mode === 'recurring' && Number(c.run_count || 0) > 0 ? `Next run: ${c.queued_count} queued` : `${c.queued_count} queued`}
+                          </span>
                         )}
                         <span className="text-rose-600 font-semibold">{c.stats?.failed || 0} failed</span>
                         <span className="text-indigo-600 font-bold">{c.stats?.link_clicks || 0} clicks</span>
                       </div>
-                      {(Number(c.conversion_ratios?.read_count || 0) > 0 || Number(c.unique_clickers || 0) > 0) && (
+                      {(Number(c.conversion_ratios?.effective_read_count ?? c.conversion_ratios?.read_count ?? 0) > 0 || Number(c.unique_clickers || 0) > 0) && (
                         <div className="mt-1">
                           <span
                             className="inline-flex items-center px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-[10px] font-bold text-violet-700 dark:text-violet-300"
-                            title={`Unique Read → CTA: ${c.conversion_ratios?.unique_clickers || 0}/${c.conversion_ratios?.read_count || 0} | Total clicks/read: ${c.conversion_ratios?.read_to_cta_total_pct || 0}%`}
+                            title={`Unique Read → CTA: ${c.conversion_ratios?.unique_clickers || 0}/${c.conversion_ratios?.effective_read_count ?? c.conversion_ratios?.read_count ?? 0} | Confirmed receipts: ${c.conversion_ratios?.read_count || 0} | Total clicks/read: ${c.conversion_ratios?.read_to_cta_total_pct || 0}%`}
                           >
                             Read → CTA: {c.conversion_ratios?.read_to_cta_unique_pct ?? 0}%
                           </span>
@@ -695,11 +728,11 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
                         </div>
                       ) : (
                         <>
-                          <div>{c.start_date ? new Date(c.start_date).toLocaleDateString('en-IN') : 'Immediate'}</div>
+                          <div>{c.start_date ? new Date(c.start_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Immediate'}</div>
                           <div className="text-slate-400 text-[10px]">
                             {c.send_mode === 'recurring'
                               ? `${c.repeat_frequency || 'daily'} @ ${c.send_time || '10:00'} IST`
-                              : `to ${c.end_date ? new Date(c.end_date).toLocaleDateString('en-IN') : 'No End'}`}
+                              : `to ${c.end_date ? new Date(c.end_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'No End'}`}
                           </div>
                         </>
                       )}
@@ -721,6 +754,11 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing', initial
                     <td className="py-3.5 px-4">
                       <div className="flex flex-col gap-1 items-start">
                         {getStatusBadge(c.status)}
+                        {c.pause_reason === 'META_PAYMENT_ISSUE' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-300 w-max" title="WhatsApp Business account has unsettled payments (Meta 131042)">
+                            Meta Payment Due
+                          </span>
+                        )}
                         {isGoalAchieved(c) ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 w-max">
                             ✓ Goal Achieved

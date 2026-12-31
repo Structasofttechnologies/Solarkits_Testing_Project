@@ -41,6 +41,7 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
   const journeySummary = modalState?.journeySummary || {};
   const deliveryLogs = Array.isArray(modalState?.deliveryLogs) ? modalState.deliveryLogs : [];
   const runHistory = Array.isArray(campaign?.run_history) ? campaign.run_history : [];
+  const editHistory = Array.isArray(campaign?.edit_history) ? campaign.edit_history : [];
 
   const objective = String(campaign.campaign_objective || '').toLowerCase();
   const isOnboarding = objective === 'epc_onboarding';
@@ -128,16 +129,18 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
 
           <div className="flex items-center gap-3 self-start sm:self-center shrink-0">
             {(() => {
-              const ratios = campaign.conversion_ratios || journeySummary.conversion_ratios || null;
-              const readCt = Number(ratios?.read_count ?? (journeySummary.read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length));
+              const ratios = journeySummary.conversion_ratios || campaign.conversion_ratios || null;
+              const rawReadCt = Number(ratios?.read_count ?? journeySummary.read ?? campaign.stats?.opened_or_read ?? 0);
+              const effReadCt = Number(ratios?.effective_read_count ?? Math.max(rawReadCt, Number(ratios?.unique_clickers ?? journeySummary.clicked_users ?? 0)));
               const uniqClk = Number(ratios?.unique_clickers ?? journeySummary.clicked_users ?? 0);
               const totClk = Number(ratios?.total_cta_clicks ?? journeySummary.total_cta_clicks ?? 0);
-              const uniquePct = ratios?.read_to_cta_unique_pct ?? (readCt > 0 ? Number(((uniqClk / readCt) * 100).toFixed(1)) : 0);
-              const totalPct = ratios?.read_to_cta_total_pct ?? (readCt > 0 ? Number(((totClk / readCt) * 100).toFixed(1)) : 0);
+              const uniquePct = ratios?.read_to_cta_unique_pct ?? (effReadCt > 0 ? Number(((uniqClk / effReadCt) * 100).toFixed(1)) : 0);
+              const totalPct = ratios?.read_to_cta_total_pct ?? (effReadCt > 0 ? Number(((totClk / effReadCt) * 100).toFixed(1)) : 0);
+              const gapCt = Number(ratios?.clickers_without_read_receipt ?? Math.max(0, uniqClk - rawReadCt));
               return (
                 <div
                   className="px-3 py-1.5 rounded-2xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-right"
-                  title={`Unique Read → CTA Click: ${uniqClk}/${readCt} (${uniquePct}%). Total Clicks / Read: ${totClk}/${readCt} (${totalPct}%).${ratios?.read_receipts_gap ? ' Note: includes clicks from users with read receipts turned off.' : ''}`}
+                  title={`Unique Read → CTA Click: ${uniqClk}/${effReadCt} (${uniquePct}%). Confirmed read receipts: ${rawReadCt}.${gapCt > 0 ? ` Includes ${gapCt} clicker(s) with WhatsApp read receipts turned off.` : ''}`}
                 >
                   <div className="text-[9.5px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300">
                     Read → CTA Conv.
@@ -145,11 +148,11 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                   <div className="text-base font-black text-violet-900 dark:text-white leading-tight">
                     {uniquePct}%
                     <span className="text-[10px] font-semibold text-violet-600 dark:text-violet-300 ml-1">
-                      ({uniqClk}/{readCt})
+                      ({uniqClk}/{effReadCt})
                     </span>
                   </div>
                   <div className="text-[9.5px] text-violet-600/80 dark:text-violet-300/80 font-semibold">
-                    Total clicks: {totalPct}%
+                    {gapCt > 0 ? `Total clicks: ${totalPct}% • ${gapCt} w/o receipt` : `Total clicks: ${totalPct}%`}
                   </div>
                 </div>
               );
@@ -184,25 +187,30 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                 <div className="p-3 rounded-2xl bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/50">
                   <div className="text-[10px] font-bold uppercase text-cyan-600">Sent</div>
                   <div className="text-xl font-black text-cyan-900 dark:text-white mt-0.5">
-                    {(campaign.stats?.sent ?? userJourneys.filter((u) => !['queued', 'failed'].includes(u.delivery_status)).length).toLocaleString('en-IN')}
+                    {Number(journeySummary.sent ?? campaign.stats?.messages_sent ?? userJourneys.filter((u) => !['queued', 'failed', 'unsubscribed', 'skipped_unsubscribed'].includes(u.delivery_status)).length).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50">
                   <div className="text-[10px] font-bold uppercase text-blue-600">Delivered</div>
                   <div className="text-xl font-black text-blue-900 dark:text-white mt-0.5">
-                    {(campaign.stats?.delivered ?? journeySummary.delivered ?? 0).toLocaleString('en-IN')}
+                    {Number(journeySummary.delivered ?? campaign.stats?.delivered ?? 0).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/50">
                   <div className="text-[10px] font-bold uppercase text-teal-600">Read</div>
                   <div className="text-xl font-black text-teal-900 dark:text-white mt-0.5">
-                    {(campaign.stats?.read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length).toLocaleString('en-IN')}
+                    {Number(journeySummary.read ?? campaign.stats?.opened_or_read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length).toLocaleString('en-IN')}
                   </div>
+                  {(journeySummary.conversion_ratios?.clickers_without_read_receipt || 0) > 0 && (
+                    <div className="text-[9.5px] font-semibold text-teal-600/80 dark:text-teal-300/80 mt-0.5">
+                      +{journeySummary.conversion_ratios.clickers_without_read_receipt} clicked (receipt off)
+                    </div>
+                  )}
                 </div>
                 <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50">
                   <div className="text-[10px] font-bold uppercase text-rose-600">Failed</div>
                   <div className="text-xl font-black text-rose-700 dark:text-rose-300 mt-0.5">
-                    {(campaign.stats?.failed ?? userJourneys.filter((u) => u.delivery_status === 'failed').length).toLocaleString('en-IN')}
+                    {Number(journeySummary.failed ?? campaign.stats?.failed ?? userJourneys.filter((u) => u.delivery_status === 'failed').length).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/50">
@@ -233,7 +241,7 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                 {[
                   { id: 'journey', label: `${isOnboarding ? 'User Journey & Sign-Ups' : isLeadOrVisit ? 'User Journey & Leads' : 'User Journey & Purchases'} (${userJourneys.length})`, icon: FaUsers },
                   { id: 'cta', label: `CTA Button Breakdown (${modalState?.ctaAnalytics?.total_clicks || 0})`, icon: FaMousePointer },
-                  { id: 'runs', label: `Run History (${campaign.run_count || runHistory.length || 0}×)`, icon: FaHistory },
+                  { id: 'runs', label: `Run & Edit Trail (${campaign.run_count || runHistory.length || 0}× • ${editHistory.length} edits)`, icon: FaHistory },
                   { id: 'delivery', label: `Delivery Logs (${deliveryLogs.length})`, icon: FaListAlt }
                 ].map((t) => (
                   <button
@@ -461,6 +469,55 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                       </table>
                     </div>
                   )}
+
+                  {/* Edit / Mid-Run Audit Trail */}
+                  <div className="pt-2 space-y-2">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      Edit / Mid-Run Audit Trail ({editHistory.length})
+                    </h4>
+                    {editHistory.length === 0 ? (
+                      <div className="py-5 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                        No edits recorded yet. Every live/paused edit and resume will appear here.
+                      </div>
+                    ) : (
+                      <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[10px] font-bold">
+                            <tr>
+                              <th className="py-2.5 px-3">Edited At</th>
+                              <th className="py-2.5 px-3">Edited By</th>
+                              <th className="py-2.5 px-3">Status Flow</th>
+                              <th className="py-2.5 px-3">Changed Fields</th>
+                              <th className="py-2.5 px-3">Note</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {[...editHistory].reverse().map((eh, i) => (
+                              <tr key={i}>
+                                <td className="py-2.5 px-3 whitespace-nowrap">{formatDateTime(eh.edited_at)}</td>
+                                <td className="py-2.5 px-3 font-bold">{eh.edited_by_name || 'Admin'}</td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <span className="uppercase font-bold text-sky-700 dark:text-sky-300">
+                                    {eh.previous_status || '—'} → {eh.new_status || '—'}
+                                  </span>
+                                  {eh.auto_paused && (
+                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">Auto-Paused</span>
+                                  )}
+                                  {eh.resumed_after_edit && (
+                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">Resumed</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                                  {Array.isArray(eh.changed_fields) && eh.changed_fields.length > 0 ? eh.changed_fields.join(', ') : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] text-slate-500">{eh.note || '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 

@@ -313,7 +313,7 @@ exports.login_bde = async (req, res) => {
     bde.last_login_ip = clientIp;
     await bde.save();
 
-    const expiresIn = remember_me ? '30d' : '7d';
+    const expiresIn = '3h';
     const token = generate_token(
       {
         id: bde._id.toString(),
@@ -330,7 +330,7 @@ exports.login_bde = async (req, res) => {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
-      maxAge: (remember_me ? 30 : 7) * 24 * 60 * 60 * 1000,
+      maxAge: 3 * 60 * 60 * 1000,
     });
 
     return res.status(200).json({
@@ -385,20 +385,23 @@ exports.change_password = async (req, res) => {
     bde.token_version = (bde.token_version || 0) + 1;
     await bde.save();
 
-    const token = generate_token({
-      id: bde._id.toString(),
-      bde_id: bde.bde_id,
-      email: bde.email,
-      full_name: bde.full_name,
-      role: 'bde',
-      token_version: bde.token_version,
-    });
+    const token = generate_token(
+      {
+        id: bde._id.toString(),
+        bde_id: bde.bde_id,
+        email: bde.email,
+        full_name: bde.full_name,
+        role: 'bde',
+        token_version: bde.token_version,
+      },
+      { expiresIn: '3h' }
+    );
 
     res.cookie('bde_access_token', token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+      maxAge: 3 * 60 * 60 * 1000,
     });
 
     return res.status(200).json({ status: 'success', message: 'Password changed successfully', token });
@@ -2257,7 +2260,7 @@ exports.verify_epc_gstin = async (req, res) => {
         lead.lead_status = 'GST Verification Pending';
         lead.history.push({
           activity_type: 'gst_verification',
-          notes: `GST ${cleanGst} verified successfully via Quick eKYC. Legal Name: ${companyName}`,
+          notes: `GST ${cleanGst} verified successfully. Legal Name: ${companyName}`,
           actor_id: bdeId,
           actor_name: req.user.full_name,
         });
@@ -2267,7 +2270,7 @@ exports.verify_epc_gstin = async (req, res) => {
 
     return res.status(200).json({
       status: 'success',
-      message: `GST ${cleanGst} successfully verified via Quick eKYC.`,
+      message: `GST ${cleanGst} successfully verified.`,
       data: {
         gstin: cleanGst,
         is_valid: true,

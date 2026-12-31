@@ -252,8 +252,8 @@ const set_passcode = async (req, res) => {
       await warehouse.save();
     }
 
-    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '2d';
-    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '17m';
+    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '3h';
+    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '3h';
 
     const refresh_token = jwt.sign_warehouse_token(
       { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'refresh', is_warehouse_user: true } },
@@ -264,7 +264,7 @@ const set_passcode = async (req, res) => {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-      maxAge: ms_conversion(REFRESH_EXP) || 2 * 24 * 60 * 60 * 1000
+      maxAge: ms_conversion(REFRESH_EXP) || 3 * 60 * 60 * 1000
     });
 
     const loginToken = jwt.sign_warehouse_token({
@@ -351,8 +351,8 @@ const login = async (req, res) => {
     userDoc.token_version = (userDoc.token_version || 0) + 1;
     await userDoc.save();
 
-    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '2d';
-    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '17m';
+    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '3h';
+    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '3h';
 
     const refresh_token = jwt.sign_warehouse_token(
       { user: { id: userDoc._id.toString(), token_version: userDoc.token_version, token_type: 'refresh', is_warehouse_user: true } },
@@ -434,8 +434,8 @@ const set_password = async (req, res) => {
       await warehouse.save();
     }
 
-    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '2d';
-    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '17m';
+    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '3h';
+    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '3h';
 
     const refresh_token = jwt.sign_warehouse_token(
       { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'refresh', is_warehouse_user: true } },
@@ -446,7 +446,7 @@ const set_password = async (req, res) => {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-      maxAge: ms_conversion(REFRESH_EXP) || 2 * 24 * 60 * 60 * 1000
+      maxAge: ms_conversion(REFRESH_EXP) || 3 * 60 * 60 * 1000
     });
 
     const payload = {
@@ -507,8 +507,8 @@ const login_password = async (req, res) => {
     user.token_version = (user.token_version || 0) + 1;
     await user.save();
 
-    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '2d';
-    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '17m';
+    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '3h';
+    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '3h';
 
     const refresh_token = jwt.sign_warehouse_token(
       { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'refresh', is_warehouse_user: true } },
@@ -519,7 +519,7 @@ const login_password = async (req, res) => {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-      maxAge: ms_conversion(REFRESH_EXP) || 2 * 24 * 60 * 60 * 1000
+      maxAge: ms_conversion(REFRESH_EXP) || 3 * 60 * 60 * 1000
     });
 
     const payload = {
@@ -612,7 +612,7 @@ const refresh_access_token = async (req, res) => {
       return res.status(401).json({ message: 'Session expired. Please log in again.', auth: false });
     }
 
-    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '17m';
+    const ACCESS_EXP = process.env.AUTH_JWT_ACCESS_EXPIRES || process.env.AUTH_JWT_EXPIRES || '3h';
     const token = jwt.sign_warehouse_token({
       user: {
         id: user._id.toString(),

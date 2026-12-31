@@ -99,7 +99,7 @@ const generate_lead_gst_otp = async (req, res) => {
       }
       return res.status(data.status_code || response.status || 400).json({
         status: 'error',
-        message: data.message || 'Failed to generate GST-linked OTP via QuickeKYC.',
+        message: data.message || 'Failed to generate GST-linked OTP.',
       });
     }
 
@@ -155,7 +155,7 @@ const verify_lead_gst_otp = async (req, res) => {
       return res.status(200).json({
         status: 'success',
         success: true,
-        message: 'GST-linked mobile verified successfully via QuickeKYC!',
+        message: 'GST-linked mobile verified successfully!',
         data: {
           gst_verified: true,
           gstin: cleanGst,
@@ -173,7 +173,7 @@ const verify_lead_gst_otp = async (req, res) => {
 
     const apiKey = process.env.QUICKEKYC_API_KEY;
     if (!apiKey) {
-      return res.status(400).json({ status: 'error', message: 'QuickeKYC API key is not configured' });
+      return res.status(400).json({ status: 'error', message: 'GSTIN verification service is not configured' });
     }
 
     const baseUrl = 'https://api.quickekyc.com';
@@ -195,7 +195,7 @@ const verify_lead_gst_otp = async (req, res) => {
       console.error('QuickeKYC submit-otp response was not JSON:', text);
       return res.status(response.status || 500).json({
         status: 'error',
-        message: `QuickeKYC server returned non-JSON response (HTTP ${response.status}).`,
+        message: `GSTIN verification service returned an invalid response (HTTP ${response.status}).`,
       });
     }
 

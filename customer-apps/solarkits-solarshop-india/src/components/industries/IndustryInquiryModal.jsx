@@ -54,7 +54,7 @@ export default function IndustryInquiryModal({
       : (import.meta.env.VITE_BACKEND_URL || "http://localhost:5000");
 
     axios
-      .get(`${apiBase}/solar-kits/get-kits?req_for=view`, { timeout: 3000 })
+      .get(`${apiBase}/solar-kits/get-kits?req_for=view`, { timeout: 0 })
       .then((res) => {
         const kits = res.data?.data || res.data?.kits || (Array.isArray(res.data) ? res.data : []);
         if (Array.isArray(kits) && kits.length > 0) {
@@ -144,7 +144,7 @@ export default function IndustryInquiryModal({
 
       const res = await axios
         .post(`${apiBase}/api/india/v1/website-leads/submit`, payload, {
-          timeout: 4000,
+          timeout: 0,
         })
         .catch(() => null);
 

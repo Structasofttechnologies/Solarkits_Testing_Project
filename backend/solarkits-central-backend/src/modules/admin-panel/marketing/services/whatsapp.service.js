@@ -233,11 +233,17 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
     const newerDelivered = await MarketingDeliveryLog.findOne({
       channel: 'whatsapp',
       recipient_phone: { $in: phoneVariants },
-      status: 'delivered',
+      status: { $in: ['delivered', 'read'] },
       dispatched_at: { $gt: metaCapHit.dispatched_at }
     }).select('_id').lean().catch(() => null);
     if (!newerDelivered) {
-      const msg = `Meta Frequency Cap (131049) active for +91${last10} (24h backoff until ${new Date(new Date(metaCapHit.dispatched_at).getTime() + 86400000).toLocaleTimeString()}).`;
+      const retryTimeIst = new Date(new Date(metaCapHit.dispatched_at).getTime() + 86400000).toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      });
+      const msg = `Meta Frequency Cap (131049) active for +91${last10} (24h backoff until ${retryTimeIst} IST).`;
       console.warn(`⚠️ [WA_GUARDRAIL_SKIP] ${msg}`);
       return {
         success: false,
@@ -840,11 +846,13 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
         if (!msgId) continue;
         const rawStatus = String(st.status || '').toLowerCase();
         const mappedStatus =
-          rawStatus === 'read' || rawStatus === 'delivered'
-            ? 'delivered'
-            : rawStatus === 'failed'
-              ? 'failed'
-              : 'sent';
+          rawStatus === 'read'
+            ? 'read'
+            : rawStatus === 'delivered'
+              ? 'delivered'
+              : rawStatus === 'failed'
+                ? 'failed'
+                : 'sent';
 
         const errObj = Array.isArray(st.errors) && st.errors.length ? st.errors[0] : null;
         if (rawStatus === 'failed' || errObj) {
@@ -852,12 +860,17 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
         } else {
           console.log(`📩 [WA_WEBHOOK_STATUS] msgId=${msgId} | to=${st.recipient_id || ''} | status=${rawStatus.toUpperCase()}`);
         }
-        const errCode = errObj ? `META_${errObj.code || 'ERR'}` : null;
+        const errCodeNum = errObj?.code !== undefined && errObj?.code !== null ? String(errObj.code).trim() : '';
+        const errCode = errObj ? `META_${errCodeNum || 'ERR'}` : null;
         let errReason = errObj ? `${errObj.title || errObj.message || 'Meta delivery failed'}${errObj.error_data?.details ? ` (${errObj.error_data.details})` : ''}` : null;
-        if (errObj?.code === 131049) {
+        const isFreqCap131049 = errCodeNum === '131049';
+        const isPaymentIssue131042 = errCodeNum === '131042';
+        if (isFreqCap131049) {
           errReason = 'Meta Frequency Cap (131049): Customer ko aaj/haali mein zyada marketing msgs gaye hain — 24h auto-backoff active.';
-        } else if (errObj?.code === 131047) {
+        } else if (errCodeNum === '131047') {
           errReason = '24h Session Expired (131047): Customer ne 24h mein reply nahi kiya — Approved Meta Template use karein.';
+        } else if (isPaymentIssue131042) {
+          errReason = `Meta Billing / Payment Issue (131042): WhatsApp Business account has unsettled payments. Clear dues in Meta Business Billing Hub to resume sending.${errObj?.error_data?.details ? ` (${errObj.error_data.details})` : ''}`;
         }
         const updateDoc = {
           status: mappedStatus,
@@ -916,12 +929,20 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
             }
             if (Object.keys(extSet).length > 0) {
               await MarketingCampaignRecipient.updateOne({ _id: extRec._id }, { $set: extSet }).catch(() => null);
-              if (Object.keys(incCamp).length > 0 || (rawStatus === 'failed' && errReason)) {
+              if (Object.keys(incCamp).length > 0 || (rawStatus === 'failed' && errReason && !isFreqCap131049)) {
+                const setCamp = {};
+                if (rawStatus === 'failed' && errReason && !isFreqCap131049) {
+                  setCamp.last_error = errReason;
+                }
+                if (isPaymentIssue131042) {
+                  setCamp.status = 'paused';
+                  setCamp.pause_reason = 'META_PAYMENT_ISSUE';
+                }
                 await MarketingCampaign.updateOne(
                   { _id: targetCampId },
                   {
                     ...(Object.keys(incCamp).length > 0 ? { $inc: incCamp } : {}),
-                    ...(rawStatus === 'failed' && errReason ? { $set: { last_error: errReason } } : {})
+                    ...(Object.keys(setCamp).length > 0 ? { $set: setCamp } : {})
                   }
                 ).catch(() => {});
                 syncVersion.bump('campaigns');
@@ -986,7 +1007,8 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
                       'stats.failed': recomputed.failed,
                       'stats.unsubscribed': recomputed.unsubscribed,
                       delivery_summary: recomputed.delivery_summary,
-                      ...(rawStatus === 'failed' && errReason ? { last_error: errReason } : {})
+                      ...(rawStatus === 'failed' && errReason && !isFreqCap131049 ? { last_error: errReason } : {}),
+                      ...(isPaymentIssue131042 ? { status: 'paused', pause_reason: 'META_PAYMENT_ISSUE' } : {})
                     }
                   }
                 ).catch(() => {});

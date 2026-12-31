@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   FiZap,
@@ -11,8 +12,21 @@ import {
   FiLinkedin,
 } from "react-icons/fi";
 import logoImg from "../../assets/images/logo.png";
+import SolarCartoonRunner, { FestivalAnimationLayerSet, getAnimationLayersForPlacement, getAnimationPlacements } from "./SolarCartoonRunner";
+import "../../styles/festivalAnimations.css";
 
 export default function Footer({ onOpenLeadModal, footerConfig }) {
+  const [festPayload, setFestPayload] = useState(() => (typeof window !== "undefined" ? window.__skActiveFestival || null : null));
+
+  useEffect(() => {
+    const onFest = (e) => setFestPayload(e.detail || null);
+    window.addEventListener("sk:active-festival", onFest);
+    return () => window.removeEventListener("sk:active-festival", onFest);
+  }, []);
+
+  const festAnim = festPayload?.active ? (festPayload.campaign?.animation || {}) : {};
+  const showFooterCartoon = getAnimationLayersForPlacement(festAnim, "footer_top").length > 0;
+
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -37,6 +51,11 @@ export default function Footer({ onOpenLeadModal, footerConfig }) {
 
   return (
     <footer className="bg-slate-50 text-slate-900 relative overflow-hidden border-t border-slate-200 pb-20 md:pb-0">
+      {showFooterCartoon && (
+        <div className="bg-gradient-to-r from-[#0d1e3a] via-[#1e3a8a] to-[#0d1e3a]">
+          <FestivalAnimationLayerSet anim={festAnim} placement="footer_top" variant="footer" />
+        </div>
+      )}
       {/* Background Soft Glow */}
       <div className="absolute top-0 left-1/4 w-96 h-96 bg-blue-500/5 blur-[150px] rounded-full pointer-events-none" />
       <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-amber-500/5 blur-[150px] rounded-full pointer-events-none" />

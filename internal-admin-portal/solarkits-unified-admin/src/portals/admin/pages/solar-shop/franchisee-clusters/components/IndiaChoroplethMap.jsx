@@ -12,6 +12,29 @@ import {
   FiX,
 } from 'react-icons/fi';
 
+// Module-level singleton promise so the 3.9MB India districts GeoJSON is downloaded & parsed only once per browser session
+let cachedIndiaGeoData = null;
+let inflightIndiaGeoPromise = null;
+
+function loadIndiaDistrictsGeo() {
+  if (cachedIndiaGeoData) return Promise.resolve(cachedIndiaGeoData);
+  if (inflightIndiaGeoPromise) return inflightIndiaGeoPromise;
+  inflightIndiaGeoPromise = fetch('/geojson/india_districts.json', { cache: 'force-cache' })
+    .then((res) => {
+      if (!res.ok) throw new Error('Failed to load India district GeoJSON');
+      return res.json();
+    })
+    .then((data) => {
+      cachedIndiaGeoData = data;
+      return data;
+    })
+    .catch((err) => {
+      inflightIndiaGeoPromise = null;
+      throw err;
+    });
+  return inflightIndiaGeoPromise;
+}
+
 // ── State Code & Center Mapping for All 36 States/UTs of India ─────────────
 const STATE_INFO = {
   'Gujarat': { code: 'GJ', center: [71.577, 22.7] },
@@ -181,15 +204,16 @@ export default function IndiaChoroplethMap({
   const width = 800;
   const height = 900;
 
-  // Load GeoJSON on mount
+  // Load GeoJSON on mount (cached across tab switches)
   useEffect(() => {
     let isMounted = true;
+    if (cachedIndiaGeoData) {
+      setGeoData(cachedIndiaGeoData);
+      setLoadingGeo(false);
+      return;
+    }
     setLoadingGeo(true);
-    fetch('/geojson/india_districts.json')
-      .then((res) => {
-        if (!res.ok) throw new Error('Failed to load India district GeoJSON');
-        return res.json();
-      })
+    loadIndiaDistrictsGeo()
       .then((data) => {
         if (isMounted) {
           setGeoData(data);

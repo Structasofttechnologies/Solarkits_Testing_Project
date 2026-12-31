@@ -1,4 +1,4 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Swiper, SwiperSlide } from "swiper/react";
 import { Autoplay, Pagination, EffectFade } from "swiper/modules";
@@ -9,6 +9,8 @@ import { Link } from "react-router-dom";
 import { FiArrowRight, FiSun, FiZap } from "react-icons/fi";
 import heroImg from "../../assets/images/hero_solar_house.png";
 import { useLanguage } from "@/i18n/LanguageContext";
+import SolarCartoonRunner, { FestivalAnimationLayerSet, getAnimationLayersForPlacement, getAnimationPlacements } from "@/Components/storefront/SolarCartoonRunner";
+import "../../styles/festivalAnimations.css";
 
 const SLIDES = [
   {
@@ -42,7 +44,65 @@ const SLIDES = [
 
 export default function HeroSection({ heroConfig }) {
   const { t } = useLanguage();
+  const [festPayload, setFestPayload] = useState(() => (typeof window !== "undefined" ? window.__skActiveFestival || null : null));
+
+  useEffect(() => {
+    const onFest = (e) => setFestPayload(e.detail || null);
+    window.addEventListener("sk:active-festival", onFest);
+    if (!window.__skActiveFestival) {
+      const apiBase = String(import.meta.env.VITE_API_URL || "http://localhost:5000/api")
+        .replace(/\/api\/?$/i, "")
+        .replace(/\/+$/, "");
+      fetch(`${apiBase}/admin-api/website-content/public/active-festival?site=solar-store`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (json) {
+            window.__skActiveFestival = json;
+            setFestPayload(json);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => window.removeEventListener("sk:active-festival", onFest);
+  }, []);
+
   if (heroConfig && heroConfig.enabled === false) return null;
+
+  const festCamp = festPayload?.active ? festPayload.campaign : null;
+  const festBanner = festCamp?.banners?.enabled ? festCamp.banners?.sites?.["solar-store"] : null;
+  const festAnim = festCamp?.animation || {};
+  const heroOverlayEl = <FestivalAnimationLayerSet anim={festAnim} placement="hero_overlay" variant="hero_overlay" />;
+  const hasHeroBottom = getAnimationLayersForPlacement(festAnim, "hero_bottom").length > 0;
+  const heroCartoonEl = hasHeroBottom ? (
+    <div className="bg-gradient-to-r from-[#0d1e3a] via-[#1e3a8a] to-[#0d1e3a]">
+      <FestivalAnimationLayerSet anim={festAnim} placement="hero_bottom" variant="hero" />
+    </div>
+  ) : null;
+
+  if (festBanner?.image_url && festCamp.banners?.display_mode === "replace_hero") {
+    const href = festBanner.cta_url || "/shop";
+    const isExt = /^https?:\/\//i.test(href);
+    const imgEl = (
+      <img
+        src={festBanner.image_url}
+        alt={festBanner.alt || festCamp.name || "Festival Offer Banner"}
+        className="w-full h-auto max-h-[620px] object-cover object-center block"
+      />
+    );
+    return (
+      <section id="hero" className="relative w-full bg-[#0d1e3a]">
+        <div className="relative w-full overflow-hidden">
+          {isExt ? (
+            <a href={href} className="block w-full">{imgEl}</a>
+          ) : (
+            <Link to={href} className="block w-full">{imgEl}</Link>
+          )}
+          {heroOverlayEl}
+        </div>
+        {heroCartoonEl}
+      </section>
+    );
+  }
 
   const defaultSlides = [
     {
@@ -119,9 +179,19 @@ export default function HeroSection({ heroConfig }) {
 
   return (
     <section id="hero" className="relative w-full">
+      {festBanner?.image_url && festCamp?.banners?.display_mode === "prepend_slide" && (
+        <a href={festBanner.cta_url || "/shop"} className="block w-full bg-[#0d1e3a]">
+          <img
+            src={festBanner.image_url}
+            alt={festBanner.alt || festCamp.name || "Festival Offer Banner"}
+            className="w-full h-auto max-h-[520px] object-cover object-center block"
+          />
+        </a>
+      )}
             <h1 className="sr-only">
         {t("lp_hero_sr_title")}
       </h1>
+      <div className="relative w-full overflow-hidden">
       <Swiper
         key={slides.map((s, i) => `${s.id || i}-${s.title}-${s.image || ''}-${s.image_opacity || ''}`).join('_')}
         modules={[Autoplay, Pagination, EffectFade]}
@@ -275,6 +345,9 @@ export default function HeroSection({ heroConfig }) {
           </motion.div>
         ))}
       </div>
+      {heroOverlayEl}
+      </div>
+      {heroCartoonEl}
     </section>
   );
 }

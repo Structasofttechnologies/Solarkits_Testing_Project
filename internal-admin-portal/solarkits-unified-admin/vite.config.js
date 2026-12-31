@@ -174,6 +174,8 @@ export default defineConfig({
     port: 5173,
   },
   build: {
+    target: 'es2018',
+    cssTarget: 'chrome87',
     sourcemap: false,
     reportCompressedSize: false,
     chunkSizeWarningLimit: 1500,

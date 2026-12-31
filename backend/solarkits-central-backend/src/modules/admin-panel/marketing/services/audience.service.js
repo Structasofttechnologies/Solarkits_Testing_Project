@@ -663,11 +663,11 @@ const expandAreaFilters = async ({
 
   if (warehouseIdList.length > 0 && (area_type === 'warehouse' || !hasClusterOrStateSelection)) {
     const [mappings, warehouses] = await Promise.all([
-      WarehouseClusterMapping.find({ warehouse_id: { $in: warehouseIdList }, deleted_at: null })
+      WarehouseClusterMapping.find({ warehouse_id: { $in: warehouseIdList }, deleted_at: null, status: { $ne: 'Inactive' } })
         .select('state_ids states franchise_clusters')
         .lean()
         .catch(logQueryWarn('expandAreaFilters.WarehouseClusterMapping', [])),
-      CompanyWarehouse.find({ _id: { $in: warehouseIdList }, deleted_at: null })
+      CompanyWarehouse.find({ _id: { $in: warehouseIdList }, deleted_at: null, is_active: true })
         .select('level_1 level_2')
         .lean()
         .catch(logQueryWarn('expandAreaFilters.CompanyWarehouse', []))

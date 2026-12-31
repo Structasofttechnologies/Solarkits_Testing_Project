@@ -1708,7 +1708,7 @@ const getStep3DataSourceCounts = async () => {
           ? SolarKit.countDocuments({ deleted_at: null }).catch(logConfigWarn('step3.SolarKit', 0))
           : 0,
       OfferMaster ? OfferMaster.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('step3.OfferMaster', 0)) : 0,
-      CompanyWarehouse ? CompanyWarehouse.countDocuments({ deleted_at: null, status_code: { $ne: 'inactive' } }).catch(logConfigWarn('step3.CompanyWarehouse', 0)) : 0,
+      CompanyWarehouse ? CompanyWarehouse.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('step3.CompanyWarehouse', 0)) : 0,
       WebsiteFormMapping ? WebsiteFormMapping.estimatedDocumentCount().catch(logConfigWarn('step3.WebsiteFormMapping', 0)) : 0,
       MarketingTemplate ? MarketingTemplate.countDocuments({ is_active: true }).catch(logConfigWarn('step3.MarketingTemplate', 0)) : 0
     ]);
@@ -1751,7 +1751,7 @@ const getPlatformMarketingProfile = async () => {
       EpcAccount.countDocuments({ deleted_at: null, gst_verification_status: 'verified' }).catch(logConfigWarn('profile.verifiedEpcs', 0)),
       WebsiteEpcLead.estimatedDocumentCount().catch(logConfigWarn('profile.websiteLeads', 0)),
       FranchiseeCluster.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.activeClusters', 0)),
-      CompanyWarehouse.countDocuments({ deleted_at: null, status_code: { $ne: 'inactive' } }).catch(logConfigWarn('profile.activeWarehouses', 0)),
+      CompanyWarehouse.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.activeWarehouses', 0)),
       WarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.indiaKits', 0)),
       CoreWarehouseComboKit ? CoreWarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.coreKits', 0)) : 0,
       GeoLevel1.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.activeStatesCount', 0)),

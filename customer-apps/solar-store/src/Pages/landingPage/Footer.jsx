@@ -12,6 +12,8 @@ import {
 } from "react-icons/fi";
 import logo from "../../assets/images/logo.png";
 import { useLanguage } from "@/i18n/LanguageContext";
+import SolarCartoonRunner, { FestivalAnimationLayerSet, getAnimationLayersForPlacement, getAnimationPlacements } from "@/Components/storefront/SolarCartoonRunner";
+import "../../styles/festivalAnimations.css";
 
 const SHOP_LINKS = [
   "On-Grid Solar Kits",
@@ -25,7 +27,14 @@ export default function Footer({ footerConfig }) {
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterMsg, setNewsletterMsg] = useState(null);
   const [subscribing, setSubscribing] = useState(false);
+  const [festPayload, setFestPayload] = useState(() => (typeof window !== "undefined" ? window.__skActiveFestival || null : null));
   const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+
+  useEffect(() => {
+    const onFest = (e) => setFestPayload(e.detail || null);
+    window.addEventListener("sk:active-festival", onFest);
+    return () => window.removeEventListener("sk:active-festival", onFest);
+  }, []);
 
   const handleNewsletterSubmit = async (e) => {
     e.preventDefault();
@@ -73,8 +82,16 @@ export default function Footer({ footerConfig }) {
   const newsletterSubtitle = footerConfig?.newsletter_subtitle || t("lp_ft_nl_sub");
   const copyright = footerConfig?.copyright_text || t("lp_ft_copy", { year: new Date().getFullYear() });
 
+  const festAnim = festPayload?.active ? (festPayload.campaign?.animation || {}) : {};
+  const showFooterCartoon = getAnimationLayersForPlacement(festAnim, "footer_top").length > 0;
+
   return (
     <footer className="relative overflow-hidden bg-navy text-white">
+      {showFooterCartoon && (
+        <div className="bg-gradient-to-r from-[#0d1e3a] via-[#1e3a8a] to-[#0d1e3a] border-b border-white/10">
+          <FestivalAnimationLayerSet anim={festAnim} placement="footer_top" variant="footer" />
+        </div>
+      )}
       <div className="pointer-events-none absolute -right-28 top-24 h-72 w-72 rounded-full bg-primary-500/10 blur-3xl" />
 
       <div className="w-full px-4 pt-8 sm:px-6 lg:px-8">

@@ -133,7 +133,7 @@ export default function DistrictPincodeSelect({
         const res = await axios.get(`${API_URL}/india/v1/geo/district-pincodes`, {
           params,
           withCredentials: true,
-          timeout: 15000,
+          timeout: 0,
         });
 
         if (cancelled) return;

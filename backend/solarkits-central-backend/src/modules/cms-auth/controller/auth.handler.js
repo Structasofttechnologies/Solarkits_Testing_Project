@@ -565,18 +565,18 @@ const login = async (req, res) => {
       CmsUser.findByIdAndUpdate(userDoc._id, { $set: { failed_login_attempts: 0, last_failed_login_at: null } }).catch(() => {});
     }
 
-    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '30d';
+    const SESSION_TTL_MS = 3 * 60 * 60 * 1000;
+    const sessionExp = Date.now() + SESSION_TTL_MS;
     const refresh_token = jwt.generate_token(
-      { user: { id: userIdStr, token_version: tokenVersion, token_type: 'refresh' } },
-      REFRESH_EXP
+      { user: { id: userIdStr, token_version: tokenVersion, token_type: 'refresh', session_exp: sessionExp } },
+      '3h'
     );
 
-    const refreshMaxAge = ms_conversion(REFRESH_EXP) || 30 * 24 * 60 * 60 * 1000;
-    res.cookie('refresh_token', refresh_token, buildCookieOptions(req, refreshMaxAge));
+    res.cookie('refresh_token', refresh_token, buildCookieOptions(req, SESSION_TTL_MS));
 
     const token = jwt.generate_token(
-      { user: { id: userIdStr, token_version: tokenVersion, token_type: 'access' } },
-      process.env.AUTH_JWT_ACCESS_EXPIRES || '7d'
+      { user: { id: userIdStr, token_version: tokenVersion, token_type: 'access', session_exp: sessionExp } },
+      '3h'
     );
 
     const { url_prefix, user: userPayload, allowed_panels } = await _build_auth_payload(userDoc);
@@ -663,10 +663,17 @@ const identify_user_panel = async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'Your account is inactive, archived, or deleted.', auth: false });
     }
 
+    const sessionExp = decoded.user.session_exp || (decoded.exp ? decoded.exp * 1000 : Date.now() + 3 * 60 * 60 * 1000);
+    const remainingSec = Math.floor((sessionExp - Date.now()) / 1000);
+    if (remainingSec <= 0) {
+      clearCookie();
+      return res.status(401).json({ status: 'error', message: 'Your 3-hour session has expired. Please log in again.', auth: false });
+    }
+
     const { url_prefix, user: userPayload, allowed_panels } = await _build_auth_payload(userDoc);
     const token = jwt.generate_token(
-      { user: { id: userDoc._id.toString(), token_version: userDoc.token_version, token_type: 'access' } },
-      process.env.AUTH_JWT_ACCESS_EXPIRES || '17m'
+      { user: { id: userDoc._id.toString(), token_version: userDoc.token_version, token_type: 'access', session_exp: sessionExp } },
+      `${remainingSec}s`
     );
 
     return res.status(200).json({
@@ -742,21 +749,28 @@ const refresh_access_token = async (req, res) => {
       return res.status(403).json({ message: 'Your account is inactive, archived, or deleted.', auth: false });
     }
 
+    const sessionExp = decoded.user.session_exp || (decoded.exp ? decoded.exp * 1000 : Date.now() + 3 * 60 * 60 * 1000);
+    const remainingMs = sessionExp - Date.now();
+    if (remainingMs <= 0) {
+      clearCookie();
+      return res.status(401).json({ message: 'Your 3-hour session has expired. Please log in again.', auth: false });
+    }
+    const remainingSec = Math.max(1, Math.floor(remainingMs / 1000));
+
     const isMinimal = req.query.minimal === 'true' || req.headers['x-minimal'] === '1';
     const payload = await _build_auth_payload(user, { minimal: isMinimal });
     const token = jwt.generate_token(
-      { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'access' } },
-      process.env.AUTH_JWT_ACCESS_EXPIRES || '7d'
+      { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'access', session_exp: sessionExp } },
+      `${remainingSec}s`
     );
-    const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '30d';
     const new_refresh_token = jwt.generate_token(
-      { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'refresh' } },
-      REFRESH_EXP
+      { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'refresh', session_exp: sessionExp } },
+      `${remainingSec}s`
     );
     res.cookie(
       'refresh_token',
       new_refresh_token,
-      buildCookieOptions(req, ms_conversion(REFRESH_EXP) || 30 * 24 * 60 * 60 * 1000)
+      buildCookieOptions(req, remainingMs)
     );
 
     if (isMinimal) {

@@ -125,7 +125,7 @@ export default function PaymentMilestoneSettings() {
       try {
         const res = await axios.get(`${ADMIN_API}/payment-milestones/kits-overview${countryParam}`, {
           headers: authHeaderObj(),
-          timeout: 6000,
+          timeout: 0,
         });
 
         if (res.data?.success && Array.isArray(res.data.data?.kits)) {
@@ -145,11 +145,11 @@ export default function PaymentMilestoneSettings() {
       const [kitsRes, configsRes] = await Promise.all([
         axios.get(
           `${ADMIN_API}/combo-kits${countryPath}/get-kits?unique_id=ADM_COMBO_KITS&req_for=view&is_custom=false`,
-          { headers: authHeaderObj(), timeout: 6000 }
+          { headers: authHeaderObj(), timeout: 0 }
         ).catch(() => ({ data: { data: [] } })),
         axios.get(`${ADMIN_API}/payment-milestones/list`, {
           headers: authHeaderObj(),
-          timeout: 6000,
+          timeout: 0,
         }).catch(() => ({ data: { data: [] } })),
       ]);
 

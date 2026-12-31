@@ -1,6 +1,9 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import logo from "../../assets/images/logo.png";
 import { FiLinkedin, FiTwitter, FiFacebook, FiInstagram, FiPhone, FiMail, FiMapPin } from "react-icons/fi";
+import SolarCartoonRunner, { FestivalAnimationLayerSet, getAnimationLayersForPlacement, getAnimationPlacements } from "../../components/SolarCartoonRunner";
+import "../../styles/festivalAnimations.css";
 
 const SOCIAL_ICONS = [
   { icon: FiLinkedin, label: "LinkedIn", color: "#0077b5", url: "https://www.linkedin.com/in/solarkits-energy" },
@@ -18,6 +21,16 @@ const POLICY_LINKS = [
 
 export default function FooterSection({ footerConfig }) {
   const currentYear = new Date().getFullYear();
+  const [festPayload, setFestPayload] = useState(() => (typeof window !== "undefined" ? window.__skActiveFestival || null : null));
+
+  useEffect(() => {
+    const onFest = (e) => setFestPayload(e.detail || null);
+    window.addEventListener("sk:active-festival", onFest);
+    return () => window.removeEventListener("sk:active-festival", onFest);
+  }, []);
+
+  const festAnim = festPayload?.active ? (festPayload.campaign?.animation || {}) : {};
+  const showFooterCartoon = getAnimationLayersForPlacement(festAnim, "footer_top").length > 0;
 
   const description =
     footerConfig?.description ||
@@ -48,6 +61,12 @@ export default function FooterSection({ footerConfig }) {
           background: "linear-gradient(90deg, #1e40af 0%, #3b82f6 30%, #eab308 70%, #f59e0b 100%)",
         }}
       />
+
+      {showFooterCartoon && (
+        <div style={{ marginTop: "-60px", marginBottom: "28px", background: "linear-gradient(90deg, #0d1e3a, #1e3a8a, #0d1e3a)", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+          <FestivalAnimationLayerSet anim={festAnim} placement="footer_top" variant="footer" />
+        </div>
+      )}
 
       {/* Radiant Sunburst Ambient Background Glow */}
       <div

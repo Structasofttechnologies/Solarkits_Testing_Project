@@ -1155,7 +1155,7 @@ export default function ResellerLeads() {
                                 {lead.gst_verified && (
                                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                                     <FiShield size={10} className="text-emerald-600" />
-                                    <span>QuickeKYC Verified</span>
+                                    <span>GSTIN Verified</span>
                                   </span>
                                 )}
                                 {lead.shop_photos && lead.shop_photos.length > 0 && (
@@ -1841,7 +1841,7 @@ export default function ResellerLeads() {
                 <p><strong>GSTIN:</strong> {approveLead.gstin || "N/A"}</p>
                 {approveLead.gst_verified && (
                   <p className="text-emerald-700 font-bold flex items-center gap-1">
-                    <FiCheckCircle size={12} /> QuickeKYC Authenticated: {approveLead.gst_legal_name || "Verified"}
+                    <FiCheckCircle size={12} /> GSTIN Verified: {approveLead.gst_legal_name || "Verified"}
                   </p>
                 )}
                 <p><strong>Target Territory:</strong> {approveLead.district ? `${approveLead.district}, ${approveLead.state}` : approveLead.state}</p>

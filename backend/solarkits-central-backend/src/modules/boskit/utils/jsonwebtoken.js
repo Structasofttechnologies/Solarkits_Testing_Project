@@ -33,8 +33,8 @@ const generate_auth_tokens = (user, role = 'boskit_distributor') => {
     token_version: user.token_version || 1,
   };
 
-  const accessToken = sign_token(payload, { expiresIn: '15m' });
-  const refreshToken = sign_token(payload, { expiresIn: '7d' });
+  const accessToken = sign_token(payload, { expiresIn: '3h' });
+  const refreshToken = sign_token(payload, { expiresIn: '3h' });
 
   return { accessToken, refreshToken };
 };
@@ -53,18 +53,18 @@ const set_auth_cookies = (res, req, { accessToken, refreshToken, prefix = 'boski
 
   res.cookie(`${prefix}_access_token`, accessToken, {
     ...cookieOptions,
-    maxAge: 15 * 60 * 1000, // 15 mins
+    maxAge: 3 * 60 * 60 * 1000, // 3 hours
   });
 
   res.cookie(`${prefix}_refresh_token`, refreshToken, {
     ...cookieOptions,
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    maxAge: 3 * 60 * 60 * 1000, // 3 hours (hard session limit)
   });
 
   // Also set generic token cookie for compatibility
   res.cookie('boskit_token', accessToken, {
     ...cookieOptions,
-    maxAge: 15 * 60 * 1000,
+    maxAge: 3 * 60 * 60 * 1000,
   });
 };
 

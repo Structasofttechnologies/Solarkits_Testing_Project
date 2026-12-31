@@ -200,7 +200,7 @@ export const refreshAccessToken = createAsyncThunk(
           {
             headers,
             withCredentials: true,
-            timeout: ms_conversion('30s'),
+            timeout: 0,
           }
         );
 

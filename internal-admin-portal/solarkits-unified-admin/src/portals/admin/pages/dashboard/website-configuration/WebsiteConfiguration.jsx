@@ -1,6 +1,6 @@
 import React, { lazy, Suspense } from "react";
 import { Route, Routes, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { FaGlobe, FaStore, FaFileContract, FaUsersCog } from "react-icons/fa";
+import { FaGlobe, FaStore, FaFileContract, FaUsersCog, FaBullhorn } from "react-icons/fa";
 import { HiCube } from "react-icons/hi";
 import { FiUsers, FiUserPlus } from "react-icons/fi";
 import Loader from "../../../components/Loader";
@@ -8,6 +8,7 @@ import Loader from "../../../components/Loader";
 const SolarKitsWebsite = lazy(() => import("./solar-kits/SolarKitsWebsite"));
 const FranchiseWebsite = lazy(() => import("./franchise/FranchiseWebsite"));
 const SolarStoreWebsite = lazy(() => import("./solar-store/SolarStoreWebsite"));
+const FestivalBannersConfig = lazy(() => import("./festivals/FestivalBannersConfig"));
 const WebsiteEpcLeads = lazy(() => import("./WebsiteEpcLeads"));
 const SignupLeads = lazy(() => import("./SignupLeads"));
 
@@ -32,6 +33,13 @@ const TABS = [
     subPath: "solar-store",
     icon: <FaStore className="text-lg" />,
     badge: "Storefront",
+  },
+  {
+    name: "Festival & Sale Banners",
+    path: "/admin-panel/website-configurations/festivals",
+    subPath: "festivals",
+    icon: <FaBullhorn className="text-lg" />,
+    badge: "Live Offers",
   },
   {
     name: "Website EPC Leads",
@@ -119,6 +127,7 @@ export default function WebsiteConfiguration() {
             <Route path="solar-kits/*" element={<SolarKitsWebsite />} />
             <Route path="franchise/*" element={<FranchiseWebsite />} />
             <Route path="solar-store/*" element={<SolarStoreWebsite />} />
+            <Route path="festivals/*" element={<FestivalBannersConfig />} />
             <Route path="epc-leads/*" element={<WebsiteEpcLeads />} />
             <Route path="leads/*" element={<WebsiteEpcLeads />} />
             <Route path="signup-leads/*" element={<SignupLeads />} />

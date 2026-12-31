@@ -410,17 +410,6 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
 
     try {
       if (action === "approve") {
-        const isBdeRequest = confirmDialog.request?.onboarding_source === 'bde';
-        if (!selectedFile && !isBdeRequest && !confirmDialog.request?.reference_image) {
-          setFileError("Reference image is required for approval");
-          setApprovalStep(1);
-          dispatch(setAlert({
-            type: "error",
-            message: "Reference image is required for approval"
-          }));
-          setProcessingId(null);
-          return;
-        }
         if (!adminSetPassword || adminSetPassword.trim().length < 4) {
           setPasswordError("Please set a login password (minimum 4 characters)");
           setProcessingId(null);
@@ -568,23 +557,23 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
     setFileError("");
 
     if (file) {
-      // Validate file type (supporting jpeg, jpg, png)
-      const validTypes = ['image/jpeg', 'image/jpg', 'image/png'];
+      // Validate file type (supporting jpeg, jpg, png, webp, pdf)
+      const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'];
       if (!validTypes.includes(file.type)) {
-        setFileError("Please upload a valid image file (JPEG, PNG)");
+        setFileError("Please upload a valid image or PDF file (JPEG, PNG, WEBP, PDF)");
         dispatch(setAlert({
           type: "error",
-          message: "Please upload a valid image file (JPEG, PNG)"
+          message: "Please upload a valid image or PDF file (JPEG, PNG, WEBP, PDF)"
         }));
         return;
       }
 
       // Validate file size (max 5MB)
       if (file.size > 5 * 1024 * 1024) {
-        setFileError("Image size should be less than 5MB");
+        setFileError("File size should be less than 5MB");
         dispatch(setAlert({
           type: "error",
-          message: "Image size should be less than 5MB"
+          message: "File size should be less than 5MB"
         }));
         return;
       }
@@ -1125,21 +1114,32 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
                 {/* Column 6: Asset Reference */}
                 <td className="px-6 py-4 text-center">
                   {request.reference_image ? (
-                    <button
-                      type="button"
-                      onClick={() => handleImageClick(request.reference_image.startsWith('http') ? request.reference_image : `${API_URL}${request.reference_image}`)}
-                      className="group/img relative w-11 h-11 rounded-xl overflow-hidden border-2 border-border hover:border-primary transition-all shadow-xs hover:shadow-md mx-auto block cursor-pointer"
-                      title="Click to view reference image"
-                    >
-                      <img
-                        src={request.reference_image.startsWith('http') ? request.reference_image : `${API_URL}${request.reference_image}`}
-                        alt="Ref"
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover/img:scale-110"
-                      />
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/img:opacity-100 flex items-center justify-center transition-opacity text-white text-xs">
-                        <FaEye />
-                      </div>
-                    </button>
+                    /\.pdf(\?|$)/i.test(request.reference_image) ? (
+                      <button
+                        type="button"
+                        onClick={() => handleImageClick(request.reference_image.startsWith('http') ? request.reference_image : `${API_URL}${request.reference_image}`)}
+                        className="w-11 h-11 rounded-xl border-2 border-rose-200 bg-rose-50 hover:border-rose-400 text-rose-600 flex flex-col items-center justify-center mx-auto cursor-pointer text-[9px] font-black shadow-xs"
+                        title="Click to view reference PDF"
+                      >
+                        <span>PDF</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleImageClick(request.reference_image.startsWith('http') ? request.reference_image : `${API_URL}${request.reference_image}`)}
+                        className="group/img relative w-11 h-11 rounded-xl overflow-hidden border-2 border-border hover:border-primary transition-all shadow-xs hover:shadow-md mx-auto block cursor-pointer"
+                        title="Click to view reference image"
+                      >
+                        <img
+                          src={request.reference_image.startsWith('http') ? request.reference_image : `${API_URL}${request.reference_image}`}
+                          alt="Ref"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover/img:scale-110"
+                        />
+                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/img:opacity-100 flex items-center justify-center transition-opacity text-white text-xs">
+                          <FaEye />
+                        </div>
+                      </button>
+                    )
                   ) : (
                     <span className="text-[11px] font-medium text-text-muted opacity-40 italic">—</span>
                   )}
@@ -1362,22 +1362,20 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
 
                   <div className="space-y-2">
                     <label className="text-[10px] font-black text-text-secondary uppercase tracking-[0.2em] ml-1">
-                      Asset Verification {confirmDialog.request?.onboarding_source === 'bde' ? '(Optional for BDE GST-Verified)' : '*'}
+                      Asset Verification (Optional — You can skip)
                     </label>
                     <CustomFilePicker
                       name="reference_image"
                       onChange={handleFileChange}
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
                       files={selectedFile ? [selectedFile] : []}
                       className="w-full"
                     />
                   </div>
-                  {confirmDialog.request?.onboarding_source !== 'bde' && (
-                    <div className="bg-primary/5 p-4 rounded-xl border border-primary/20 flex gap-3">
-                      <FaInfoCircle className="text-primary mt-0.5" size={14} />
-                      <p className="text-[10px] font-bold text-primary uppercase leading-relaxed tracking-tight">Approval requires a verified reference document (JPEG/PNG). Max payload capacity: 5MB.</p>
-                    </div>
-                  )}
+                  <div className="bg-primary/5 p-4 rounded-xl border border-primary/20 flex gap-3">
+                    <FaInfoCircle className="text-primary mt-0.5" size={14} />
+                    <p className="text-[10px] font-bold text-primary uppercase leading-relaxed tracking-tight">Optional reference document (JPEG/PNG/WEBP/PDF, max 5MB). Click &quot;Skip &amp; Set Password →&quot; to approve without uploading.</p>
+                  </div>
                   {fileError && <p className="text-xs font-black text-danger uppercase tracking-widest text-center animate-pulse">{fileError}</p>}
                 </div>
               </>
@@ -1473,17 +1471,12 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
                 <Button
                   variant="primary"
                   onClick={() => {
-                    const isBdeRequest = confirmDialog.request?.onboarding_source === 'bde';
-                    if (!selectedFile && !isBdeRequest && !confirmDialog.request?.reference_image) {
-                      setFileError("Reference image is required for approval");
-                      return;
-                    }
                     setFileError("");
                     setApprovalStep(2);
                   }}
                   className="flex-1 rounded-xl shadow-lg font-black uppercase tracking-widest text-xs"
                 >
-                  Next: Set Password →
+                  {selectedFile || confirmDialog.request?.reference_image ? 'Next: Set Password →' : 'Skip & Set Password →'}
                 </Button>
               </>
             ) : (
@@ -1509,9 +1502,23 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
         title="Asset Verification"
         size="xl"
       >
-        <div className="relative aspect-video bg-surface rounded-2xl overflow-hidden border border-border group shadow-2xl">
-          <img src={imageModal.imageUrl} alt="Ref" className="w-full h-full object-contain" />
-          <div className="absolute inset-x-0 bottom-0 p-6 bg-linear-to-t from-black/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="relative aspect-video bg-surface rounded-2xl overflow-hidden border border-border group shadow-2xl flex items-center justify-center">
+          {imageModal.imageUrl && /\.pdf(\?|$)/i.test(imageModal.imageUrl) ? (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-4 p-6">
+              <iframe src={imageModal.imageUrl} title="Reference PDF" className="w-full h-full rounded-xl border border-border bg-white" />
+              <a
+                href={imageModal.imageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:opacity-90"
+              >
+                Open PDF in New Tab
+              </a>
+            </div>
+          ) : (
+            <img src={imageModal.imageUrl} alt="Ref" className="w-full h-full object-contain" />
+          )}
+          <div className="absolute inset-x-0 bottom-0 p-6 bg-linear-to-t from-black/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
             <p className="text-white font-black text-[10px]">Registry Credential Asset View</p>
           </div>
         </div>
