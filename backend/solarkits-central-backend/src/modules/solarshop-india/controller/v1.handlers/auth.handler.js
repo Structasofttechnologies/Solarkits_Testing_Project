@@ -4,8 +4,8 @@ const { buildCookieOptions, buildClearCookieOptions, setKnownUserCookie, clearKn
 const { handleDuplicateKeyError } = require("../../../../utils/identity.util");
 
 const setEpcAuthCookies = (req, res, accessToken, refreshToken, includeAliases = false, accountMeta = null) => {
-    const accessOpts = buildCookieOptions(req, 60 * 60 * 1000);
-    const refreshOpts = buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000);
+    const accessOpts = buildCookieOptions(req, 3 * 60 * 60 * 1000);
+    const refreshOpts = buildCookieOptions(req, 3 * 60 * 60 * 1000);
     res.cookie("epc_access_token", accessToken, accessOpts);
     res.cookie("epc_refresh_token", refreshToken, refreshOpts);
     res.cookie("access_token", accessToken, accessOpts);
@@ -67,11 +67,6 @@ const get_epcs_by_state = async (req, res) => {
         }
 
         let epcs = await EpcCompany.find(query).sort({ name: 1 }).select('_id name').lean();
-
-        // Fallback to fetch all active EPCs if state-filtered query returned empty
-        if ((!epcs || epcs.length === 0) && state_id) {
-            epcs = await EpcCompany.find({ deleted_at: null }).sort({ name: 1 }).select('_id name').lean();
-        }
 
         if (!epcs || epcs.length === 0) {
             return res.status(200).json({ epcs: [] });
@@ -443,26 +438,58 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
             effectiveCompanyId = claimResult.companyId;
         }
 
-        // Enforce mandatory GSTIN on initial signup OTP dispatch (unless predefined company already has verified GSTIN on file)
-        if (normalizedChannel === 'both') {
-            const dbGstExists = await hasVerifiedDbGstin(effectiveCompanyId);
-            if (!cleanGstinInput && !dbGstExists) {
-                return res.status(400).json({
-                    success: false,
-                    message: "GSTIN is required to sign up. Please enter a valid 15-character GSTIN."
-                });
-            }
-            if (cleanGstinInput && !GSTIN_REGEX.test(cleanGstinInput)) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)."
-                });
-            }
-        } else if (cleanGstinInput && !GSTIN_REGEX.test(cleanGstinInput)) {
+        // Enforce mandatory GSTIN + server-side QuickeKYC verification + GSTIN-registered mobile match on OTP dispatch
+        if (cleanGstinInput && !GSTIN_REGEX.test(cleanGstinInput)) {
             return res.status(400).json({
                 success: false,
                 message: "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)."
             });
+        }
+        const dbGstExists = await hasVerifiedDbGstin(effectiveCompanyId);
+        if (normalizedChannel === 'both' && !cleanGstinInput && !dbGstExists) {
+            return res.status(400).json({
+                success: false,
+                message: "GSTIN is required to sign up. Please enter a valid 15-character GSTIN."
+            });
+        }
+
+        if (cleanGstinInput && !dbGstExists) {
+            const { GstVerificationLog } = require('../../../admin-panel/models/india_solarshop_db');
+            const {
+                extractRegisteredMobileInfo,
+                doesMobileMatchGstRecord
+            } = require('../../../admin-panel/utils/gst.providers/quickekyc.provider');
+
+            const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+            const gstLog = await GstVerificationLog.findOne({
+                gstin: cleanGstinInput,
+                entity_type: 'epc_buyer',
+                is_valid: true,
+                verified_at: { $gte: twoHoursAgo }
+            }).sort({ verified_at: -1 }).lean().catch(() => null);
+
+            if (!gstLog) {
+                return res.status(400).json({
+                    success: false,
+                    error_code: 'GST_NOT_VERIFIED',
+                    message: "Please verify your GSTIN before requesting OTP."
+                });
+            }
+
+            const gstMobileRecord = gstLog.has_registered_mobile
+                ? gstLog
+                : extractRegisteredMobileInfo(gstLog.response_snapshot || {}, gstLog.response_snapshot?.data || {});
+
+            const mobileCheck = doesMobileMatchGstRecord(cleanMobile, gstMobileRecord);
+            if (mobileCheck.checked && !mobileCheck.matched) {
+                const last3Text = mobileCheck.last3 ? ` ending in ${mobileCheck.last3}` : '';
+                return res.status(400).json({
+                    success: false,
+                    error_code: 'GST_MOBILE_MISMATCH',
+                    registered_mobile_last3: mobileCheck.last3 || null,
+                    message: `The mobile number you entered is not registered with this GSTIN. Please enter the GSTIN-registered mobile number${last3Text}.`
+                });
+            }
         }
 
         // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp (and GSTIN)
@@ -919,6 +946,44 @@ const create_account = async (req, res) => {
             });
         }
 
+        // Defense-in-depth: re-verify server-side GSTIN & registered mobile match before creating account
+        const cleanGstinCreate = gstin ? String(gstin).trim().toUpperCase() : '';
+        let verifiedGstLog = null;
+        if (cleanGstinCreate && !(await hasVerifiedDbGstin(company_id || null))) {
+            const { GstVerificationLog } = require('../../../admin-panel/models/india_solarshop_db');
+            const {
+                extractRegisteredMobileInfo,
+                doesMobileMatchGstRecord
+            } = require('../../../admin-panel/utils/gst.providers/quickekyc.provider');
+            const gstLog = await GstVerificationLog.findOne({
+                gstin: cleanGstinCreate,
+                entity_type: 'epc_buyer',
+                is_valid: true,
+            }).sort({ verified_at: -1 }).lean().catch(() => null);
+            if (!gstLog) {
+                await session.abortTransaction();
+                return res.status(400).json({
+                    success: false,
+                    error_code: 'GST_NOT_VERIFIED',
+                    message: "Valid GSTIN verification is required to complete signup."
+                });
+            }
+            verifiedGstLog = gstLog;
+            const gstMobileRecord = gstLog.has_registered_mobile
+                ? gstLog
+                : extractRegisteredMobileInfo(gstLog.response_snapshot || {}, gstLog.response_snapshot?.data || {});
+            const mobileCheck = doesMobileMatchGstRecord(cleanWhatsapp, gstMobileRecord);
+            if (mobileCheck.checked && !mobileCheck.matched) {
+                await session.abortTransaction();
+                return res.status(400).json({
+                    success: false,
+                    error_code: 'GST_MOBILE_MISMATCH',
+                    registered_mobile_last3: mobileCheck.last3 || null,
+                    message: `The mobile number is not registered with this GSTIN. Please use the registered number${mobileCheck.last3 ? ` ending in ${mobileCheck.last3}` : ''}.`
+                });
+            }
+        }
+
         // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp, and GSTIN
         const dupMessage = await findDuplicateEpcAccount({
             email,
@@ -1017,6 +1082,65 @@ const create_account = async (req, res) => {
         const rawFwdIp = req.headers?.['x-forwarded-for'];
         const signupIp = String((rawFwdIp && typeof rawFwdIp === 'string' ? rawFwdIp.split(',')[0].trim() : (req.ip || req.connection?.remoteAddress || '')) || '').replace(/^::ffff:/, '').trim() || null;
 
+        // Derive New vs Experienced EPC classification from verified GST registration date (365-day rule)
+        let resolvedEpcType = epc_type || "New EPC";
+        let resolvedEpcTypeId = (epc_type_id && mongoose.Types.ObjectId.isValid(epc_type_id)) ? epc_type_id : null;
+        let resolvedVerifiedSubtype = null;
+        let resolvedGstRegDate = null;
+        let resolvedGstPincode = null;
+        let resolvedGstStateCode = (finalGstin && finalGstin.length >= 2) ? finalGstin.slice(0, 2) : null;
+
+        if (!verifiedGstLog && finalGstin) {
+            try {
+                const { GstVerificationLog } = require('../../../admin-panel/models/india_solarshop_db');
+                verifiedGstLog = await GstVerificationLog.findOne({
+                    gstin: finalGstin,
+                    is_valid: true,
+                }).sort({ verified_at: -1 }).lean();
+            } catch (_) {}
+        }
+
+        if (verifiedGstLog) {
+            const {
+                parseGstRegistrationDate,
+                classifyEpcFromGstDate
+            } = require('../../../admin-panel/utils/gst.providers/quickekyc.provider');
+            const { extractPincode } = require('../../../admin-panel/services/gst.verification.service');
+            let experiencedMinDays = 365;
+            try {
+                const clsService = require('../../../admin-panel/services/epc.classification.service');
+                const ruleCfg = await clsService.getActiveRuleConfig();
+                if (ruleCfg?.experiencedMinDays) experiencedMinDays = ruleCfg.experiencedMinDays;
+            } catch (_) {}
+
+            const rawRegDt = verifiedGstLog.registration_date
+                || verifiedGstLog.response_snapshot?.data?.date_of_registration
+                || verifiedGstLog.response_snapshot?.data?.rgdt
+                || null;
+            resolvedGstRegDate = parseGstRegistrationDate(rawRegDt);
+            const gstCls = classifyEpcFromGstDate(resolvedGstRegDate, experiencedMinDays);
+            resolvedVerifiedSubtype = gstCls.verified_epc_subtype;
+            resolvedGstPincode = extractPincode({
+                principal_address: verifiedGstLog.principal_address,
+                address: verifiedGstLog.response_snapshot?.data?.address,
+            }) || null;
+
+            if (gstCls.epc_type_code) {
+                resolvedEpcType = gstCls.epc_experience_label;
+                try {
+                    const EpcType = require('../../../admin-panel/models/india_solarshop_db/epc_types.schema');
+                    const matchedType = await EpcType.findOne({
+                        $or: [{ system_key: gstCls.epc_type_code }, { code: gstCls.epc_type_code }],
+                        deleted_at: null,
+                    }).select('_id name').lean();
+                    if (matchedType?._id) {
+                        resolvedEpcTypeId = matchedType._id;
+                        resolvedEpcType = matchedType.name || resolvedEpcType;
+                    }
+                } catch (_) {}
+            }
+        }
+
         // ✅ Insert into epc_accounts
         const [account] = await EpcAccount.create([
             {
@@ -1032,8 +1156,13 @@ const create_account = async (req, res) => {
                 districts: [district],
                 is_email_verified: true,
                 is_whatsapp_verified: true,
-                epc_type: epc_type || "New EPC",
-                epc_type_id: (epc_type_id && mongoose.Types.ObjectId.isValid(epc_type_id)) ? epc_type_id : null,
+                epc_type: resolvedEpcType,
+                epc_type_id: resolvedEpcTypeId,
+                verified_epc_subtype: resolvedVerifiedSubtype,
+                gstin_registered_at: resolvedGstRegDate,
+                onboarding_gstin_log_id: verifiedGstLog?._id || null,
+                gst_state_code: resolvedGstStateCode,
+                gst_pincode: resolvedGstPincode,
                 status, onboarding_source, gst_verification_status, gst_verification_context, gstin: finalGstin, is_gstin_active,
                 signup_ip: signupIp
             }
@@ -1060,6 +1189,8 @@ const create_account = async (req, res) => {
                     whatsapp: finalWhatsapp,
                     state_id: state,
                     district_id: district,
+                    epc_type: resolvedEpcType,
+                    epc_type_id: resolvedEpcTypeId,
                     status: 'pending',
                     signup_ip: signupIp
                 }
@@ -1138,6 +1269,16 @@ const create_account = async (req, res) => {
                 console.warn("[create_account] Lead Marketing conversion sync warning:", lmSyncErr.message);
             }
 
+            // Recompute classification snapshot for already-verified EPCs (preserve pending signup's GST-derived Experienced/New label until Admin approval)
+            if (gst_verification_status === "verified_admin" || gst_verification_status === "verified_automatic") {
+                try {
+                    const { classifyAndSyncAccount } = require("../../../admin-panel/services/epc.classification.service");
+                    await classifyAndSyncAccount(account._id);
+                } catch (clsErr) {
+                    console.warn("[create_account] EPC classification sync warning:", clsErr.message);
+                }
+            }
+
             if (status === "pending") {
                 try {
                     await sendAdminNotification({
@@ -1201,7 +1342,7 @@ const recordEpcStoreLogin = async (accountId, refreshToken = null, req = null) =
             await UserRefreshToken.create({
                 user_id: accountId,
                 token: refreshToken,
-                expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+                expires_at: new Date(Date.now() + 3 * 60 * 60 * 1000),
                 ip_address: req?.ip || null,
                 user_agent: req?.headers?.["user-agent"] || null
             });
@@ -1212,22 +1353,25 @@ const recordEpcStoreLogin = async (accountId, refreshToken = null, req = null) =
 };
 
 const issueEpcLoginSession = async (req, res, account, { includeAliases = false, message = "Login successful" } = {}) => {
+    const sessionExp = Date.now() + 3 * 60 * 60 * 1000;
     const accessToken = sign_token(
         {
             account_id: account._id,
             company_id: account.company_id,
+            session_exp: sessionExp,
             jti: Math.random().toString(36).substring(2) + Date.now()
         },
-        { expiresIn: "1h" }
+        { expiresIn: "3h" }
     );
 
     const refreshToken = sign_token(
         {
             account_id: account._id,
             company_id: account.company_id,
+            session_exp: sessionExp,
             jti: Math.random().toString(36).substring(2) + (Date.now() + 1)
         },
-        { expiresIn: "7d" }
+        { expiresIn: "3h" }
     );
 
     setEpcAuthCookies(req, res, accessToken, refreshToken, includeAliases, account);
@@ -1478,11 +1622,21 @@ const refresh_token = async (req, res) => {
         }
 
         const { account_id, company_id } = decoded;
+        const sessionExp = decoded.session_exp || (decoded.exp ? decoded.exp * 1000 : Date.now() + 3 * 60 * 60 * 1000);
+        const remainingMs = sessionExp - Date.now();
+        if (remainingMs <= 0) {
+            await UserRefreshToken.updateOne({ _id: storedToken._id }, { revoked_at: new Date() });
+            return res.status(401).json({
+                success: false,
+                message: "Your 3-hour session has expired. Please log in again."
+            });
+        }
+        const remainingSec = Math.max(1, Math.floor(remainingMs / 1000));
 
-        // 🔄 ROTATE TOKEN
+        // 🔄 ROTATE TOKEN (strictly capped at original 3h login deadline)
         const newRefreshToken = sign_token(
-            { account_id, company_id },
-            { expiresIn: "7d" }
+            { account_id, company_id, session_exp: sessionExp },
+            { expiresIn: remainingSec }
         );
 
         await UserRefreshToken.updateOne(
@@ -1493,14 +1647,14 @@ const refresh_token = async (req, res) => {
         await UserRefreshToken.create({
             user_id: account_id,
             token: newRefreshToken,
-            expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+            expires_at: new Date(sessionExp)
         });
 
         await recordEpcStoreLogin(account_id);
 
         const newAccessToken = sign_token(
-            { account_id, company_id },
-            { expiresIn: "1h" }
+            { account_id, company_id, session_exp: sessionExp },
+            { expiresIn: remainingSec }
         );
 
         setEpcAuthCookies(req, res, newAccessToken, newRefreshToken, false);
@@ -2265,8 +2419,33 @@ const reset_pin = async (req, res) => {
     }
 };
 
+const verifyGstIpHits = new Map();
+const VERIFY_GST_WINDOW_MS = 10 * 60 * 1000;
+const VERIFY_GST_MAX_PER_IP = 10;
+
 const verify_gstin = async (req, res) => {
     try {
+        const rawFwd = req.headers?.['x-forwarded-for'];
+        const clientIp = String((rawFwd && typeof rawFwd === 'string' ? rawFwd.split(',')[0].trim() : (req.ip || req.connection?.remoteAddress || 'unknown'))).replace(/^::ffff:/, '').trim() || 'unknown';
+        const now = Date.now();
+        if (verifyGstIpHits.size > 2000) {
+            for (const [k, entry] of verifyGstIpHits.entries()) {
+                if (now - entry.start > VERIFY_GST_WINDOW_MS) verifyGstIpHits.delete(k);
+            }
+        }
+        const hit = verifyGstIpHits.get(clientIp);
+        if (!hit || now - hit.start > VERIFY_GST_WINDOW_MS) {
+            verifyGstIpHits.set(clientIp, { start: now, count: 1 });
+        } else if (hit.count >= VERIFY_GST_MAX_PER_IP) {
+            return res.status(429).json({
+                success: false,
+                is_valid: false,
+                message: "Too many GSTIN verification attempts. Please wait a few minutes and try again."
+            });
+        } else {
+            hit.count += 1;
+        }
+
         const gstin = (req.body.gstin || req.query.gstin || '').trim().toUpperCase();
         if (!gstin) {
             return res.status(400).json({ success: false, message: "GSTIN is required" });
@@ -2287,10 +2466,45 @@ const verify_gstin = async (req, res) => {
             entity_type: 'epc_buyer',
             verified_by: 'epc_signup'
         });
+
+        const { classifyEpcFromGstDate } = require("../../../admin-panel/utils/gst.providers/quickekyc.provider");
+        let experiencedMinDays = 365;
+        try {
+            const clsService = require("../../../admin-panel/services/epc.classification.service");
+            const ruleCfg = await clsService.getActiveRuleConfig();
+            if (ruleCfg?.experiencedMinDays) experiencedMinDays = ruleCfg.experiencedMinDays;
+        } catch (_) {}
+        const expCls = classifyEpcFromGstDate(
+            result?.registration_date || result?.date_of_registration || null,
+            experiencedMinDays
+        );
+
+        // Security: redact raw_response, hashes, suffixes, and CA email; expose clean 10-digit registered_mobile only on valid GSTIN for signup autofill (rate-limited above)
+        const {
+            raw_response: _rawRedacted,
+            registered_mobile_hash: _hashRedacted,
+            registered_mobile_suffix: _suffixRedacted,
+            registered_mobile_last3: _last3Redacted,
+            registered_mobile_masked: _maskedRedacted,
+            registered_mobile_clean: _cleanRedacted,
+            email_id: _emailRedacted,
+            ...safeResult
+        } = result || {};
+        const isValidGst = Boolean(safeResult.is_valid);
         return res.json({
-            success: result.is_valid,
-            is_valid: result.is_valid,
-            data: result
+            success: isValidGst,
+            is_valid: isValidGst,
+            data: {
+                ...safeResult,
+                has_registered_mobile: Boolean(result?.has_registered_mobile),
+                registered_mobile: (isValidGst && _cleanRedacted) ? _cleanRedacted : null,
+                registered_mobile_last3: (isValidGst && _last3Redacted) ? _last3Redacted : null,
+                date_of_registration: isValidGst ? expCls.date_of_registration_iso : null,
+                gst_age_days: isValidGst ? expCls.gst_age_days : null,
+                gst_age_years: isValidGst ? expCls.gst_age_years : null,
+                verified_epc_subtype: isValidGst ? expCls.verified_epc_subtype : null,
+                epc_experience_label: isValidGst ? expCls.epc_experience_label : null,
+            }
         });
     } catch (err) {
         console.error("verify_gstin error:", err);

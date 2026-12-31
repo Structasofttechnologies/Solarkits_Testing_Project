@@ -1,4 +1,14 @@
 const { WebsiteContent } = require('../models/core_db');
+const NodeCache = require('node-cache');
+const mongoose = require('mongoose');
+const syncVersion = require('../../../utils/syncVersion.util');
+
+const festivalCache = new NodeCache({ stdTTL: 60, checkperiod: 20, useClones: false });
+const FESTIVAL_KEY = 'global-festival-config';
+const DEFAULT_FESTIVAL_CONFIG = {
+  enabled: true,
+  campaigns: [],
+};
 
 const DEFAULT_FRANCHISE_CONTENT = {
   website_key: 'franchise',
@@ -1283,6 +1293,413 @@ exports.upload_image = async (req, res) => {
       message: 'Failed to upload website image',
       error: error.message,
     });
+  }
+};
+
+// ── Dynamic Festival & Sale Banner System (Admin + Public Live Coupons) ─────
+const normalizeFestivalSite = (raw = '') => {
+  const s = String(raw || '').toLowerCase().trim();
+  if (s === 'solar_store' || s === 'store' || s === 'solar-store') return 'solar-store';
+  if (s === 'solarkits_main' || s === 'solar_kits' || s === 'solarkits' || s === 'solar-kits') return 'solar-kits';
+  if (s === 'franchise_portal' || s === 'franchise') return 'franchise';
+  return s;
+};
+
+exports.get_festival_config = async (req, res) => {
+  try {
+    const doc = await WebsiteContent.findOne({ website_key: FESTIVAL_KEY }).lean();
+    const config = doc?.sections && typeof doc.sections === 'object'
+      ? { enabled: doc.sections.enabled !== false, campaigns: Array.isArray(doc.sections.campaigns) ? doc.sections.campaigns : [] }
+      : { ...DEFAULT_FESTIVAL_CONFIG };
+
+    return res.status(200).json({
+      status: 'success',
+      data: config,
+      updated_at: doc?.updatedAt || null,
+    });
+  } catch (error) {
+    console.error('get_festival_config error:', error);
+    return res.status(500).json({ status: 'error', message: error.message });
+  }
+};
+
+exports.upload_animation = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ status: 'error', message: 'No animation file uploaded' });
+    }
+    const path = require('path');
+    const fs = require('fs');
+    const { stream_upload } = require('../utils/upload.files');
+    const ext = path.extname(req.file.originalname || '').slice(1).toLowerCase();
+    const isVideo = ext === 'webm';
+    const unique = `FEST_ANIM_${Date.now()}_${Math.round(Math.random() * 1e6)}`;
+    let url = '';
+    try {
+      const result = await stream_upload(req.file.buffer, {
+        folder: 'solarkits/solarkits-admin-panel-backend/public/uploads/website_content/animations',
+        public_id: unique,
+        resource_type: isVideo ? 'video' : 'image',
+        ...(ext ? { format: ext } : {}),
+      });
+      url = result.secure_url;
+    } catch (cloudErr) {
+      const targetDir = path.join(__dirname, '../../../../public/uploads/website_content/animations');
+      if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+      const filename = `${unique}.${ext}`;
+      fs.writeFileSync(path.join(targetDir, filename), req.file.buffer);
+      url = `/public/uploads/website_content/animations/${filename}`;
+    }
+    return res.status(200).json({
+      status: 'success',
+      message: 'Festival animation uploaded successfully',
+      data: {
+        url,
+        asset_type: isVideo ? 'video' : 'image',
+        size: req.file.size,
+      },
+    });
+  } catch (error) {
+    console.error('upload_animation error:', error);
+    return res.status(500).json({ status: 'error', message: error.message || 'Failed to upload animation' });
+  }
+};
+
+exports.update_festival_config = async (req, res) => {
+  try {
+    const incoming = req.body?.config || req.body?.sections || req.body || {};
+    const rawCampaigns = Array.isArray(incoming.campaigns) ? incoming.campaigns : [];
+
+    const sanitizedCampaigns = rawCampaigns.map((c, idx) => {
+      const targets = Array.isArray(c.targets)
+        ? Array.from(new Set(c.targets.map(normalizeFestivalSite).filter((t) => ['solar-kits', 'solar-store', 'franchise'].includes(t))))
+        : [];
+      const linkedOfferIds = Array.isArray(c.strip?.linked_offer_ids)
+        ? c.strip.linked_offer_ids.filter((id) => mongoose.Types.ObjectId.isValid(String(id))).map(String)
+        : [];
+      const sanitizeSiteBanner = (b) => {
+        const imageUrl = String(b?.image_url || '').trim().slice(0, 600);
+        const safeImg = (imageUrl && (/^https?:\/\//i.test(imageUrl) || imageUrl.startsWith('/'))) ? imageUrl : '';
+        const ctaUrl = String(b?.cta_url || '').trim().slice(0, 300);
+        const safeCta = (ctaUrl && (/^https?:\/\//i.test(ctaUrl) || ctaUrl.startsWith('/') || ctaUrl.startsWith('#'))) ? ctaUrl : '';
+        return {
+          image_url: safeImg,
+          cta_url: safeCta,
+          alt: String(b?.alt || '').trim().slice(0, 140),
+        };
+      };
+      const rawSites = c.banners?.sites || {};
+      const rawAssetUrl = String(c.animation?.custom_asset_url || '').trim().slice(0, 600);
+      const safeAssetUrl = (rawAssetUrl && (/^https?:\/\//i.test(rawAssetUrl) || rawAssetUrl.startsWith('/'))) ? rawAssetUrl : '';
+      const validPlacements = ['strip', 'hero_overlay', 'hero_bottom', 'footer_top'];
+      const validPresets = [
+        'none',
+        'solar_tech_walk',
+        'rooftop_installers',
+        'solar_delivery_crew',
+        'rocket_firework_burst',
+        'full_width_solar_xmas_crew',
+        'full_width_rocket_fireworks_ny',
+        'full_width_holi_pichkari',
+      ];
+      const validThemes = ['new_year', 'diwali', 'holi', 'christmas', 'tricolor', 'sale', 'custom'];
+      const validMotionModes = [
+        'walk_across',
+        'diag_bl_to_tr',
+        'diag_br_to_tl',
+        'float_sway',
+        'corner_bl',
+        'corner_br',
+        'corner_tl',
+        'corner_tr',
+        'corner_left',
+        'corner_right',
+        'full_loop',
+        'custom_pos',
+      ];
+      const safeUrlOrEmpty = (u, allowHash = false) => {
+        const s = String(u || '').trim().slice(0, 600);
+        if (!s) return '';
+        if (/^https?:\/\//i.test(s) || s.startsWith('/') || (allowHash && s.startsWith('#'))) return s;
+        return '';
+      };
+      let placements = [];
+      if (Array.isArray(c.animation?.placements)) {
+        placements = Array.from(new Set(c.animation.placements.filter((p) => validPlacements.includes(p))));
+      } else if (c.animation?.cartoon_position === 'strip') {
+        placements = ['strip'];
+      } else if (c.animation?.cartoon_position === 'hero_bottom') {
+        placements = ['hero_bottom'];
+      } else if (c.animation?.cartoon_position === 'both') {
+        placements = ['strip', 'hero_bottom'];
+      }
+      const rawLayers = Array.isArray(c.animation?.layers) ? c.animation.layers.slice(0, 12) : [];
+      const layers = rawLayers.map((l, lIdx) => {
+        const lAsset = safeUrlOrEmpty(l?.custom_asset_url, false);
+        const lSize = Number(l?.size_px);
+        const lSpeed = Number(l?.speed_sec);
+        const lPosX = Number(l?.pos_x_pct);
+        const lPosYOff = Number(l?.pos_y_offset_px);
+        return {
+          id: String(l?.id || `layer_${Date.now()}_${lIdx}`).slice(0, 60),
+          label: String(l?.label || '').trim().slice(0, 60),
+          enabled: l?.enabled !== false,
+          source_type: l?.source_type === 'custom_upload' ? 'custom_upload' : 'preset',
+          preset: validPresets.includes(l?.preset) ? l.preset : 'solar_tech_walk',
+          custom_asset_url: lAsset,
+          custom_asset_type: l?.custom_asset_type === 'video' || /\.webm(\?|$)/i.test(lAsset) ? 'video' : 'image',
+          placement: validPlacements.includes(l?.placement) ? l.placement : 'hero_overlay',
+          motion_mode: validMotionModes.includes(l?.motion_mode) ? l.motion_mode : 'walk_across',
+          size_px: Number.isFinite(lSize) ? Math.min(160, Math.max(28, Math.round(lSize))) : 56,
+          speed_sec: Number.isFinite(lSpeed) ? Math.min(40, Math.max(4, Math.round(lSpeed))) : 14,
+          pos_x_pct: Number.isFinite(lPosX) ? Math.min(95, Math.max(0, Math.round(lPosX))) : 50,
+          pos_y_mode: ['top', 'center', 'bottom'].includes(l?.pos_y_mode) ? l.pos_y_mode : 'bottom',
+          pos_y_offset_px: Number.isFinite(lPosYOff) ? Math.min(40, Math.max(-40, Math.round(lPosYOff))) : 0,
+          flip_x: Boolean(l?.flip_x),
+          festival_theme: validThemes.includes(l?.festival_theme) ? l.festival_theme : (validThemes.includes(c.festival_theme) ? c.festival_theme : 'new_year'),
+          headline_text: String(l?.headline_text || '').trim().slice(0, 80),
+          banner_text: String(l?.banner_text || '').trim().slice(0, 120),
+          cta_url: safeUrlOrEmpty(l?.cta_url, true),
+        };
+      });
+      const rawSize = Number(c.animation?.size_px);
+      const rawSpeed = Number(c.animation?.speed_sec);
+      const rawPosX = Number(c.animation?.pos_x_pct);
+      const rawPosYOffset = Number(c.animation?.pos_y_offset_px);
+      return {
+        id: String(c.id || `fest_${Date.now()}_${idx}`),
+        name: String(c.name || '').trim().slice(0, 120),
+        festival_theme: String(c.festival_theme || 'sale').trim().slice(0, 40),
+        enabled: c.enabled !== false,
+        targets,
+        start_at: c.start_at || null,
+        end_at: c.end_at || null,
+        priority: Number.isFinite(Number(c.priority)) ? Number(c.priority) : (idx + 1),
+        strip: {
+          enabled: c.strip?.enabled !== false,
+          dismissible: c.strip?.dismissible !== false,
+          show_validity_date: c.strip?.show_validity_date !== false,
+          scroll_mode: c.strip?.scroll_mode === 'static' ? 'static' : 'marquee',
+          messages: Array.isArray(c.strip?.messages)
+            ? c.strip.messages.map((m) => String(m || '').trim()).filter(Boolean).slice(0, 10)
+            : [],
+          linked_offer_ids: linkedOfferIds,
+          auto_append_active_coupons: Boolean(c.strip?.auto_append_active_coupons),
+          cta_label: String(c.strip?.cta_label || '').trim().slice(0, 40),
+          cta_url: String(c.strip?.cta_url || '').trim().slice(0, 300),
+          bg_style: String(c.strip?.bg_style || 'linear-gradient(90deg, #0f172a, #253880, #b45309)').trim(),
+          text_color: String(c.strip?.text_color || '#ffffff').trim(),
+          accent_color: String(c.strip?.accent_color || '#fbbf24').trim(),
+        },
+        animation: {
+          enabled: c.animation?.enabled !== false,
+          preset: ['none', 'shimmer_glow', 'sparkles_confetti', 'diya_festive', 'snow_winter', 'tricolor_ribbon', 'holi_burst'].includes(c.animation?.preset)
+            ? c.animation.preset
+            : 'none',
+          intensity: c.animation?.intensity === 'medium' ? 'medium' : 'subtle',
+          target_surfaces: Array.isArray(c.animation?.target_surfaces) ? c.animation.target_surfaces : ['strip'],
+          disable_on_low_end: c.animation?.disable_on_low_end !== false,
+          cartoon_enabled: Boolean(c.animation?.cartoon_enabled),
+          source_type: c.animation?.source_type === 'custom_upload' ? 'custom_upload' : 'preset',
+          cartoon_preset: validPresets.includes(c.animation?.cartoon_preset)
+            ? c.animation.cartoon_preset
+            : 'none',
+          custom_asset_url: safeAssetUrl,
+          custom_asset_type: c.animation?.custom_asset_type === 'video' || /\.webm(\?|$)/i.test(safeAssetUrl) ? 'video' : 'image',
+          motion_mode: validMotionModes.includes(c.animation?.motion_mode)
+            ? c.animation.motion_mode
+            : 'walk_across',
+          size_px: Number.isFinite(rawSize) ? Math.min(160, Math.max(28, Math.round(rawSize))) : 56,
+          speed_sec: Number.isFinite(rawSpeed) ? Math.min(40, Math.max(4, Math.round(rawSpeed))) : 20,
+          pos_x_pct: Number.isFinite(rawPosX) ? Math.min(95, Math.max(0, Math.round(rawPosX))) : 50,
+          pos_y_mode: ['top', 'center', 'bottom'].includes(c.animation?.pos_y_mode) ? c.animation.pos_y_mode : 'bottom',
+          pos_y_offset_px: Number.isFinite(rawPosYOffset) ? Math.min(40, Math.max(-40, Math.round(rawPosYOffset))) : 0,
+          flip_x: Boolean(c.animation?.flip_x),
+          placements,
+          layers,
+          cartoon_position: placements.includes('strip') && placements.includes('hero_bottom')
+            ? 'both'
+            : (placements[0] || 'both'),
+        },
+        banners: {
+          enabled: Boolean(c.banners?.enabled),
+          display_mode: c.banners?.display_mode === 'prepend_slide' ? 'prepend_slide' : 'replace_hero',
+          sites: {
+            'solar-kits': sanitizeSiteBanner(rawSites['solar-kits']),
+            'solar-store': sanitizeSiteBanner(rawSites['solar-store']),
+            franchise: sanitizeSiteBanner(rawSites.franchise),
+          },
+        },
+        hero_ribbon: {
+          enabled: Boolean(c.hero_ribbon?.enabled),
+          badge_text: String(c.hero_ribbon?.badge_text || '').trim().slice(0, 40),
+          headline: String(c.hero_ribbon?.headline || '').trim().slice(0, 120),
+          subtext: String(c.hero_ribbon?.subtext || '').trim().slice(0, 180),
+        },
+      };
+    });
+
+    const nextSections = {
+      enabled: incoming.enabled !== false,
+      campaigns: sanitizedCampaigns,
+    };
+
+    const updated = await WebsiteContent.findOneAndUpdate(
+      { website_key: FESTIVAL_KEY },
+      {
+        $set: {
+          website_key: FESTIVAL_KEY,
+          sections: nextSections,
+          last_updated_by: req.user?.id || req.user?._id || null,
+        },
+      },
+      { upsert: true, new: true, lean: true }
+    );
+
+    festivalCache.flushAll();
+    syncVersion.bump('website_config');
+    return res.status(200).json({
+      status: 'success',
+      message: 'Festival banner configuration saved & published live.',
+      data: updated?.sections || nextSections,
+    });
+  } catch (error) {
+    console.error('update_festival_config error:', error);
+    return res.status(500).json({ status: 'error', message: error.message });
+  }
+};
+
+exports.get_public_active_festival = async (req, res) => {
+  try {
+    const site = normalizeFestivalSite(req.query.site || 'solar-store');
+    const isLoggedIn = Boolean(req.query.auth === '1' || req.headers.authorization);
+    const cacheKey = `active:${site}:${isLoggedIn ? 'auth' : 'guest'}`;
+    const cached = festivalCache.get(cacheKey);
+    if (cached) {
+      return res.status(200).json(cached);
+    }
+
+    const doc = await WebsiteContent.findOne({ website_key: FESTIVAL_KEY }).lean();
+    const cfg = doc?.sections;
+    if (!cfg || cfg.enabled === false || !Array.isArray(cfg.campaigns) || cfg.campaigns.length === 0) {
+      const emptyPayload = { status: 'success', active: false, site, campaign: null, coupons: [] };
+      festivalCache.set(cacheKey, emptyPayload);
+      return res.status(200).json(emptyPayload);
+    }
+
+    const nowMs = Date.now();
+    const activeCampaigns = cfg.campaigns
+      .filter((c) => {
+        if (!c || c.enabled === false) return false;
+        const targets = Array.isArray(c.targets) ? c.targets.map(normalizeFestivalSite) : [];
+        if (targets.length > 0 && !targets.includes(site)) return false;
+        if (c.start_at) {
+          const s = new Date(c.start_at).getTime();
+          if (!Number.isNaN(s) && s > nowMs) return false;
+        }
+        if (c.end_at) {
+          const e = new Date(c.end_at).getTime();
+          if (!Number.isNaN(e) && e < nowMs) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => Number(a.priority || 99) - Number(b.priority || 99));
+
+    const winner = activeCampaigns[0] || null;
+    if (!winner) {
+      const emptyPayload = { status: 'success', active: false, site, campaign: null, coupons: [] };
+      festivalCache.set(cacheKey, emptyPayload);
+      return res.status(200).json(emptyPayload);
+    }
+
+    // Dynamically link live public coupons from OfferMaster (zero static/hardcoded coupon text!)
+    let coupons = [];
+    const linkedIds = Array.isArray(winner.strip?.linked_offer_ids)
+      ? winner.strip.linked_offer_ids.filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+      : [];
+    const shouldAutoAppend = Boolean(winner.strip?.auto_append_active_coupons);
+
+    if (linkedIds.length > 0 || shouldAutoAppend) {
+      try {
+        const OfferMaster = require('../models/india_solarshop_db/offer_masters.schema');
+        const now = new Date();
+        const baseMatch = {
+          deleted_at: null,
+          is_active: true,
+          status: 'active',
+          is_campaign_only: { $ne: true },
+          source_panel: { $nin: ['lead_marketing', 'epc_marketing'] },
+          start_date: { $lte: now },
+          end_date: { $gte: now },
+        };
+        const orClauses = [];
+        if (linkedIds.length > 0) {
+          orClauses.push({ _id: { $in: linkedIds.map((id) => new mongoose.Types.ObjectId(id)) } });
+        }
+        if (shouldAutoAppend) {
+          orClauses.push({
+            'display_settings.display_as_banner': true,
+            ...(isLoggedIn
+              ? { 'display_settings.display_inside_epc_login': true }
+              : { 'display_settings.display_outside_login': true }),
+          });
+        }
+        const offers = await OfferMaster.find({ ...baseMatch, $or: orClauses })
+          .select('offer_name banner_title banner_description coupon_code discount_type discount_value max_discount_cap end_date display_settings')
+          .sort({ 'display_settings.display_priority': 1, created_at: -1 })
+          .limit(8)
+          .lean()
+          .catch(() => []);
+
+        coupons = offers.map((o) => {
+          const ds = o.display_settings || {};
+          const asBanner = Boolean(ds.display_as_banner);
+          const showOutside = Boolean(ds.display_outside_login);
+          const showInside = Boolean(ds.display_inside_epc_login);
+          // Login-only coupon: never leak code to logged-out guests — show locked teaser encouraging login
+          const requiresLogin = !showOutside && showInside;
+          const lockedForUser = requiresLogin && !isLoggedIn;
+          let visibilityScope = 'public';
+          if (requiresLogin) visibilityScope = 'login_only';
+          else if (showOutside && !showInside && asBanner) visibilityScope = 'guest_only';
+          else if (!asBanner && !showOutside && !showInside) visibilityScope = 'checkout_only';
+
+          return {
+            _id: String(o._id),
+            coupon_code: lockedForUser ? null : (o.coupon_code || null),
+            offer_name: o.offer_name || '',
+            banner_title: o.banner_title || o.offer_name || '',
+            banner_description: o.banner_description || '',
+            discount_type: o.discount_type || 'flat',
+            discount_value: Number(o.discount_value || 0),
+            max_discount_cap: o.max_discount_cap || null,
+            end_date: o.end_date || null,
+            cta_label: ds.cta_label || 'Apply Offer',
+            cta_destination: ds.cta_destination || '/shop',
+            display_as_banner: asBanner,
+            requires_login: requiresLogin,
+            locked_for_user: lockedForUser,
+            is_checkout_only: !asBanner,
+            visibility_scope: visibilityScope,
+          };
+        });
+      } catch (offerErr) {
+        console.warn('[FestivalBanner] OfferMaster lookup warning:', offerErr.message);
+      }
+    }
+
+    const payload = {
+      status: 'success',
+      active: true,
+      site,
+      campaign: winner,
+      coupons,
+    };
+    festivalCache.set(cacheKey, payload);
+    return res.status(200).json(payload);
+  } catch (error) {
+    console.error('get_public_active_festival error:', error);
+    return res.status(200).json({ status: 'success', active: false, campaign: null, coupons: [] });
   }
 };
 

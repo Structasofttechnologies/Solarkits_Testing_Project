@@ -1,3 +1,4 @@
+import FestivalAnnouncementBar from "../../components/FestivalAnnouncementBar";
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useLocation } from "react-router-dom";
@@ -137,13 +138,14 @@ export default function Navbar() {
 
   return (
     <>
+      <FestivalAnnouncementBar site="solar-kits" />
       <motion.header
         initial={{ y: -80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.5, ease: "easeOut" }}
         style={{
           position: "fixed",
-          top: 0,
+          top: "var(--sk-strip-height, 0px)",
           left: 0,
           right: 0,
           zIndex: 1000,

@@ -88,7 +88,7 @@ export default function AuthDialog() {
         payload,
         {
           signal: abortControllerRef.current.signal,
-          timeout: 10000,
+          timeout: 0,
           withCredentials: true,
         }
       );

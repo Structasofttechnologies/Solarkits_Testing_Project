@@ -37,7 +37,7 @@ export const getUserData = createAsyncThunk(
       dispatch(fetchUserModules());
       const res = await axios.get(`${import.meta.env.VITE_DEVELOPER_API_URL || import.meta.env.VITE_API_URL || 'http://localhost:5000/developer-api'}/user-data`, {
         headers: { Authorization: authHeader },
-        timeout: 30000,
+        timeout: 0,
       });
 
       dispatch(setAlert({ type: "success", message: "User data loaded successfully" }));

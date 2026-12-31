@@ -50,7 +50,7 @@ export const fetchUserModules = createAsyncThunk(
       const authHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
       const res = await axios.get(`${getAdminApiBaseUrl()}/user-modules`, {
         headers: { Authorization: authHeader },
-        timeout: 30000,
+        timeout: 0,
       });
 
       const modules = res.data?.data || [];

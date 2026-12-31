@@ -28,7 +28,7 @@ const getReq = async (endpoint, params = {}, options = {}) => {
   const url = `${API_BASE}/${endpoint}${q ? `?${q}` : ''}`;
   const res = await axios.get(url, {
     headers: authHeaderObj(),
-    timeout: options.timeout || 45000,
+    timeout: options.timeout ?? 0,
     signal: options.signal,
   });
   return res.data;
@@ -113,13 +113,13 @@ export const mainDashboardApi = {
   // 14. Admin EPC Active Window Settings
   getEpcSettings: async () => {
     const url = `${API_BASE}/epc-settings`;
-    const res = await axios.get(url, { headers: authHeaderObj(), timeout: 15000 });
+    const res = await axios.get(url, { headers: authHeaderObj(), timeout: 0 });
     return res.data;
   },
 
   updateEpcSettings: async (payload = {}) => {
     const url = `${API_BASE}/epc-settings`;
-    const res = await axios.put(url, payload, { headers: authHeaderObj(), timeout: 15000 });
+    const res = await axios.put(url, payload, { headers: authHeaderObj(), timeout: 0 });
     return res.data;
   },
 };

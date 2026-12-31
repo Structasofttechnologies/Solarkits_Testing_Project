@@ -410,8 +410,8 @@ export default function FranchisePurchaseModal({
   const validateStep2 = () => {
     const errs = {};
     if (!gstVerified) {
-      errs.gst = "Please verify your Business GSTIN first via QuickeKYC.";
-      setGstErrorMsg("Please verify your Business GSTIN first via QuickeKYC.");
+      errs.gst = "Please verify your Business GSTIN first.";
+      setGstErrorMsg("Please verify your Business GSTIN first.");
     }
     if (!mobileVerified) {
       errs.mobile_otp = "Please verify your mobile number with OTP before continuing.";
@@ -718,7 +718,7 @@ export default function FranchisePurchaseModal({
                   <label className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
                     <span className="w-5 h-5 rounded-full bg-[#253880] text-white flex items-center justify-center text-xs font-bold">1</span>
                     <FiShield className="text-[#253880]" size={16} />
-                    <span>QuickeKYC Business GSTIN Verification</span>
+                    <span>Business GSTIN Verification</span>
                   </label>
                   {gstVerified && (
                     <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1">
@@ -755,7 +755,7 @@ export default function FranchisePurchaseModal({
                         </button>
                       </div>
                       <p className="text-xs text-slate-500 mt-1.5">
-                        Instant live verification via QuickeKYC GST Corporate Taxpayer Directory.
+                        Instant live GSTIN verification against government taxpayer records.
                       </p>
                     </div>
 
@@ -784,7 +784,7 @@ export default function FranchisePurchaseModal({
                             <p className="text-xs text-emerald-800 font-bold mt-0.5">Trade Name: {gstTradeName}</p>
                           )}
                           <p className="text-xs text-emerald-700 font-medium mt-0.5">
-                            QuickeKYC Authenticated • {gstConstitution || "Public Limited Company"} ({gstTaxpayerType || "Regular"})
+                            GSTIN Verified • {gstConstitution || "Public Limited Company"} ({gstTaxpayerType || "Regular"})
                           </p>
                         </div>
                       </div>
@@ -1214,7 +1214,7 @@ export default function FranchisePurchaseModal({
                   </span>
                 </div>
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-                  <span className="text-slate-500 font-medium">QuickeKYC Authentication:</span>
+                  <span className="text-slate-500 font-medium">GSTIN Verification:</span>
                   <span className="font-bold text-emerald-600">
                     {gstVerified ? `✓ Verified Taxpayer (${gstLegalName || "Active"})` : "Pending"}
                   </span>

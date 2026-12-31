@@ -1,7 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import axiosInstance from '../utils/axiosInstance';
-import { TRANSLATIONS, SUPPORTED_LANGUAGES, suggestLanguageForState } from './translations';
+import {
+  TRANSLATIONS,
+  SUPPORTED_LANGUAGES,
+  SUPPORTED_LANGUAGE_CODES,
+  suggestLanguageForState,
+  ensureLocaleLoaded,
+  warmDefaultTourTranslations,
+} from './translations';
 
 const STORAGE_KEY = 'solarkits_epc_language';
 const PICKER_SEEN_KEY = 'solarkits_epc_lang_picker_seen';
@@ -23,22 +30,39 @@ export function LanguageProvider({ children }) {
   const [language, setLanguageState] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && TRANSLATIONS[saved]) return saved;
+      if (saved && SUPPORTED_LANGUAGE_CODES.has(saved)) return saved;
     } catch {}
     return 'en';
   });
 
+  // Bumped whenever a dynamically imported locale or tour bundle finishes loading
+  const [, setDictVersion] = useState(0);
   const [showFirstLoginPicker, setShowFirstLoginPicker] = useState(false);
 
   const activeStateName = selectedState?.name || user?.state_name || '';
   const suggestedLanguage = suggestLanguageForState(activeStateName);
 
+  // Lazy-load the active language bundle & tour strings without blocking initial paint
+  useEffect(() => {
+    let active = true;
+    const loader = language === 'en' ? warmDefaultTourTranslations() : ensureLocaleLoaded(language);
+    loader.then(() => {
+      if (active) setDictVersion((v) => v + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [language]);
+
   // Sync from authenticated EPC account on login
   useEffect(() => {
     if (!isAuthenticated || !user) return;
     const accountLang = user?.preferred_language;
-    if (accountLang && TRANSLATIONS[accountLang]) {
-      setLanguageState(accountLang);
+    if (accountLang && SUPPORTED_LANGUAGE_CODES.has(accountLang)) {
+      ensureLocaleLoaded(accountLang).then(() => {
+        setLanguageState(accountLang);
+        setDictVersion((v) => v + 1);
+      });
       try {
         localStorage.setItem(STORAGE_KEY, accountLang);
       } catch {}
@@ -55,8 +79,10 @@ export function LanguageProvider({ children }) {
 
   const setLanguage = useCallback(
     async (nextCode, { markSeen = true } = {}) => {
-      const safeCode = TRANSLATIONS[nextCode] ? nextCode : 'en';
+      const safeCode = SUPPORTED_LANGUAGE_CODES.has(nextCode) ? nextCode : 'en';
+      await ensureLocaleLoaded(safeCode);
       setLanguageState(safeCode);
+      setDictVersion((v) => v + 1);
       try {
         localStorage.setItem(STORAGE_KEY, safeCode);
         if (markSeen && user) {

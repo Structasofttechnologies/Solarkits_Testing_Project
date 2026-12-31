@@ -11,8 +11,29 @@ const marketingTemplatesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, u
 const marketingGeoAnalyticsCache = new NodeCache({ stdTTL: 300, checkperiod: 60, useClones: false, maxKeys: -1 });
 const campaignCtasCache = new NodeCache({ stdTTL: 60, checkperiod: 20, useClones: false, maxKeys: -1 });
 const indiaStatesCache = new NodeCache({ stdTTL: 3600, checkperiod: 600, useClones: false, maxKeys: -1 });
-const audienceListSnapshotCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: -1 });
+const audienceListSnapshotCache = new NodeCache({ stdTTL: 300, checkperiod: 60, useClones: false, maxKeys: -1 });
 let audienceListInFlight = null;
+const formatFastDateIN = (val, fallback = '') => {
+  if (!val) return fallback;
+  const d = val instanceof Date ? val : new Date(val);
+  const t = d.getTime();
+  if (Number.isNaN(t)) return fallback;
+  const ist = new Date(t + 330 * 60 * 1000);
+  const dd = ist.getUTCDate();
+  const mm = ist.getUTCMonth() + 1;
+  const yy = ist.getUTCFullYear();
+  return `${dd}/${mm}/${yy}`;
+};
+const fetchChunkedByEpcIds = async (Model, epcIds, extraFilter = {}, chunkSize = 2000) => {
+  if (!Model || !Array.isArray(epcIds) || epcIds.length === 0) return [];
+  const out = [];
+  for (let i = 0; i < epcIds.length; i += chunkSize) {
+    const slice = epcIds.slice(i, i + chunkSize);
+    const rows = await Model.find({ epc_id: { $in: slice }, ...extraFilter }).lean().catch(() => []);
+    if (Array.isArray(rows) && rows.length > 0) out.push(...rows);
+  }
+  return out;
+};
 const READ_SWR_TTL_MS = 60_000;
 const GEO_SWR_TTL_MS = 120_000;
 const resourcesRefreshInFlight = new Map();
@@ -938,14 +959,13 @@ const getDashboardAnalytics = async (req, res) => {
         const wSent = Number(ds.wa_sent || 0);
         emailMetrics.sent += eSent;
         emailMetrics.failed += Number(ds.email_failed || 0);
-        emailMetrics.delivered += eSent;
-        waMetrics.sent += wSent;
-        waMetrics.failed += Number(ds.wa_failed || 0);
-        waMetrics.delivered += wSent;
         const totSentBoth = eSent + wSent;
+        const campDelivered = Number(s.delivered || 0);
         if (totSentBoth > 0) {
           const eRatio = eSent / totSentBoth;
           const wRatio = wSent / totSentBoth;
+          emailMetrics.delivered += Math.round(campDelivered * eRatio);
+          waMetrics.delivered += Math.round(campDelivered * wRatio);
           emailMetrics.read += Math.round(Number(s.opened_or_read || 0) * eRatio);
           waMetrics.read += Math.round(Number(s.opened_or_read || 0) * wRatio);
           emailMetrics.clicks += Math.round(Number(s.link_clicks || 0) * eRatio);
@@ -960,10 +980,11 @@ const getDashboardAnalytics = async (req, res) => {
       }
     }
 
-    const readToCtaUniqueRate = totalRead > 0 ? ((ctaAgg.uniqueClickers / totalRead) * 100).toFixed(1) : '0.0';
-    const readToCtaTotalRate = totalRead > 0 ? ((ctaAgg.totalCtaClicks / totalRead) * 100).toFixed(1) : '0.0';
-    const deliveryRate = totalSent > 0 ? (((totalSent - totalFailed) / totalSent) * 100).toFixed(1) : '0.0';
-    const clickRate = totalSent > 0 ? ((totalClicks / totalSent) * 100).toFixed(1) : '0.0';
+    const effectiveTotalRead = Math.max(totalRead, ctaAgg.uniqueClickers || 0);
+    const readToCtaUniqueRate = effectiveTotalRead > 0 ? ((ctaAgg.uniqueClickers / effectiveTotalRead) * 100).toFixed(1) : '0.0';
+    const readToCtaTotalRate = effectiveTotalRead > 0 ? ((ctaAgg.totalCtaClicks / effectiveTotalRead) * 100).toFixed(1) : '0.0';
+    const deliveryRate = totalSent > 0 ? ((Math.min(totalDelivered, totalSent) / totalSent) * 100).toFixed(1) : '0.0';
+    const clickRate = totalDelivered > 0 ? ((totalClicks / totalDelivered) * 100).toFixed(1) : (totalSent > 0 ? ((totalClicks / totalSent) * 100).toFixed(1) : '0.0');
     const leadConversionRate = totalVisits > 0 ? ((totalLeads / totalVisits) * 100).toFixed(1) : '0.0';
     const qualifiedLeadRate = totalLeads > 0 ? ((totalQualified / totalLeads) * 100).toFixed(1) : '0.0';
     const salesConversionRate = totalQualified > 0 ? ((totalConversions / totalQualified) * 100).toFixed(1) : '0.0';
@@ -973,8 +994,8 @@ const getDashboardAnalytics = async (req, res) => {
       .map((c) => {
         const s = c.stats || {};
         const sent = Number(s.messages_sent || 0);
-        const del = Number(s.delivered || sent);
-        const delRate = sent > 0 ? ((del / sent) * 100).toFixed(1) : '0.0';
+        const del = Number(s.delivered ?? 0);
+        const delRate = sent > 0 ? ((Math.min(del, sent) / sent) * 100).toFixed(1) : '0.0';
         const convRate = s.website_visits > 0 ? ((s.conversions / s.website_visits) * 100).toFixed(1) : '0.0';
         const rev = Number(s.revenue_generated || 0);
         const spend = Number(c.actual_spent || c.budget || 0);
@@ -2526,20 +2547,37 @@ const createCampaign = async (req, res) => {
       if (data[k] !== undefined) data[k] = sanitizeObjIdArr(data[k]);
     });
 
-    // Ensure scheduled_at / next_run_at use explicit IST math when scheduled or recurring
+    // Ensure scheduled_at / next_run_at use explicit IST math and NEVER schedule a past timestamp to fire immediately
     if (data.status === 'scheduled') {
       let schedDate = data.scheduled_at ? new Date(data.scheduled_at) : (data.start_date ? new Date(data.start_date) : null);
       if ((!schedDate || Number.isNaN(schedDate.getTime())) && data.scheduled_date) {
         schedDate = parseIstDateTime(data.scheduled_date, data.send_time || '10:00');
       }
-      if (!schedDate || Number.isNaN(schedDate.getTime())) {
-        schedDate = computeNextRunAtUtc({
-          repeatFrequency: data.repeat_frequency || 'daily',
-          repeatDay: data.repeat_day || 'Monday',
-          sendTime: data.send_time || '10:00',
-          baseDate: new Date(),
-          allowSameDay: true
-        });
+      const nowMs = Date.now();
+      if (!schedDate || Number.isNaN(schedDate.getTime()) || schedDate.getTime() <= nowMs) {
+        if (data.send_mode === 'recurring') {
+          schedDate = computeNextRunAtUtc({
+            repeatFrequency: data.repeat_frequency || 'daily',
+            repeatDay: data.repeat_day || 'Monday',
+            sendTime: data.send_time || '10:00',
+            baseDate: new Date(),
+            allowSameDay: false
+          });
+        } else if (!schedDate || Number.isNaN(schedDate.getTime())) {
+          schedDate = computeNextRunAtUtc({
+            repeatFrequency: 'daily',
+            repeatDay: 'Monday',
+            sendTime: data.send_time || '10:00',
+            baseDate: new Date(),
+            allowSameDay: false
+          });
+        } else {
+          return res.status(400).json({
+            success: false,
+            error_code: 'SCHEDULE_IN_PAST',
+            message: 'Selected scheduled date/time (IST) is already in the past. Please choose a future time or click "Run Now Instead".'
+          });
+        }
       }
       data.scheduled_at = schedDate;
       data.next_run_at = schedDate;
@@ -2674,6 +2712,8 @@ const updateCampaign = async (req, res) => {
 
     if (!wasPausedOrRunning && requestedStatus && ['draft', 'scheduled'].includes(String(requestedStatus).toLowerCase())) {
       campaign.status = String(requestedStatus).toLowerCase();
+    } else if (wasPausedOrRunning && String(requestedStatus || '').toLowerCase() === 'scheduled' && !resume_after_save && !launch_immediately) {
+      campaign.status = 'scheduled';
     } else if (wasPausedOrRunning) {
       campaign.status = 'paused';
     }
@@ -2737,7 +2777,7 @@ const updateCampaign = async (req, res) => {
     }
 
     if (campaign.status === 'scheduled' && (updateFields.start_date || updateFields.scheduled_at || updateFields.send_time || updateFields.repeat_frequency)) {
-      const parsed = updateFields.scheduled_at
+      let parsed = updateFields.scheduled_at
         ? new Date(updateFields.scheduled_at)
         : updateFields.start_date
           ? new Date(updateFields.start_date)
@@ -2748,6 +2788,23 @@ const updateCampaign = async (req, res) => {
               baseDate: new Date(),
               allowSameDay: true
             });
+      if (!parsed || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+        if (campaign.send_mode === 'recurring') {
+          parsed = computeNextRunAtUtc({
+            repeatFrequency: campaign.repeat_frequency || 'daily',
+            repeatDay: campaign.repeat_day || 'Monday',
+            sendTime: campaign.send_time || '10:00',
+            baseDate: new Date(),
+            allowSameDay: false
+          });
+        } else {
+          return res.status(400).json({
+            success: false,
+            error_code: 'SCHEDULE_IN_PAST',
+            message: 'Selected scheduled date/time (IST) is already in the past. Please choose a future time.'
+          });
+        }
+      }
       if (parsed && !Number.isNaN(parsed.getTime())) {
         campaign.scheduled_at = parsed;
         campaign.next_run_at = parsed;
@@ -2847,10 +2904,16 @@ const verifyWhatsAppWebhook = (req, res) => {
 
 const handleWhatsAppWebhook = async (req, res) => {
   const sig = req.headers['x-hub-signature-256'];
-  if (sig && process.env.META_APP_SECRET) {
-    const raw = Buffer.isBuffer(req.rawBody) ? req.rawBody : JSON.stringify(req.body || {});
-    if (!whatsappService.verifyMetaWebhookSignature(raw, sig)) {
-      return res.status(401).json({ success: false, message: 'Invalid Meta webhook signature' });
+  if (process.env.META_APP_SECRET) {
+    if (!sig) {
+      if (process.env.NODE_ENV === 'production') {
+        return res.status(401).json({ success: false, message: 'Missing Meta webhook signature' });
+      }
+    } else {
+      const raw = Buffer.isBuffer(req.rawBody) ? req.rawBody : JSON.stringify(req.body || {});
+      if (!whatsappService.verifyMetaWebhookSignature(raw, sig)) {
+        return res.status(401).json({ success: false, message: 'Invalid Meta webhook signature' });
+      }
     }
   }
   // Acknowledge Meta immediately to prevent retries
@@ -3600,17 +3663,20 @@ const getCampaignLogs = async (req, res) => {
       ? await recomputeCampaignStatsViaAgg(MarketingCampaign, campaign._id, MarketingCampaignRecipient, true).catch(() => null)
       : null;
 
-    const sentCount = isExtCamp
-      ? Math.max(Number(extStatsAgg?.messages_sent || 0), Number(campaign.stats?.messages_sent || 0))
-      : userJourneys.filter((u) => !['queued', 'failed', 'unsubscribed', 'skipped_unsubscribed'].includes(u.delivery_status)).length;
-    const deliveredCount = isExtCamp
-      ? Math.max(Number(extStatsAgg?.delivered || 0), Number(campaign.stats?.delivered || 0))
-      : userJourneys.filter((u) => ['Delivered', 'Opened / Read', 'Clicked CTA', 'Visited Site', 'Cart / Quote', 'Purchased'].includes(u.journey_stage)).length;
-    const readCount = isExtCamp
-      ? Math.max(Number(extStatsAgg?.opened_or_read || 0), Number(campaign.stats?.opened_or_read || 0))
-      : userJourneys.filter((u) => Boolean(u.read_at) || ['read', 'opened'].includes(u.delivery_status)).length;
-    const clickedUsersCount = userJourneys.filter((u) => u.cta_click_count > 0).length;
-    const totalCtaClicksCount = ctaVisits.length || campaign.stats?.link_clicks || 0;
+    const liveJourneySent = userJourneys.filter((u) => !['queued', 'failed', 'unsubscribed', 'skipped_unsubscribed'].includes(u.delivery_status)).length;
+    const liveJourneyDelivered = userJourneys.filter((u) => Boolean(u.delivered_at) || ['delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'].includes(u.delivery_status)).length;
+    const liveJourneyRead = userJourneys.filter((u) => Boolean(u.read_at) || ['read', 'opened'].includes(u.delivery_status)).length;
+
+    // Unified stats: ALWAYS reconcile live recipient state with persisted campaign.stats (fixes recurring reset showing SENT=6 / READ=0 / CTR=100%)
+    const sentCount = Math.max(Number(extStatsAgg?.messages_sent || 0), liveJourneySent, Number(campaign.stats?.messages_sent || 0));
+    const deliveredCount = Math.max(Number(extStatsAgg?.delivered || 0), liveJourneyDelivered, Number(campaign.stats?.delivered || 0));
+    const readCount = Math.max(Number(extStatsAgg?.opened_or_read || 0), liveJourneyRead, Number(campaign.stats?.opened_or_read || 0));
+    const clickedUsersCount = Math.max(userClicks.length, userJourneys.filter((u) => u.cta_click_count > 0).length);
+    const totalCtaClicksCount = Math.max(ctaVisits.length, Number(campaign.stats?.link_clicks || 0));
+    const failedCount = Math.max(Number(extStatsAgg?.failed || 0), userJourneys.filter((u) => u.delivery_status === 'failed').length, Number(campaign.stats?.failed || 0));
+    const queuedCount = isExtCamp
+      ? Number(extStatsAgg?.queued || 0)
+      : userJourneys.filter((u) => u.delivery_status === 'queued').length;
     const buyersCount = userJourneys.filter((u) => u.purchased).length;
     const leadsCount = userJourneys.filter((u) => u.actions_taken?.includes('Submitted Form')).length;
 
@@ -3627,6 +3693,8 @@ const getCampaignLogs = async (req, res) => {
     const journeySummary = {
       total_recipients: isExtCamp ? Math.max(Number(campaign.total_recipients || 0), userJourneys.length) : userJourneys.length,
       sent: sentCount,
+      failed: failedCount,
+      queued: queuedCount,
       delivered: deliveredCount,
       read: readCount,
       queued: isExtCamp ? Number(extStatsAgg?.queued || 0) : userJourneys.filter((u) => u.delivery_status === 'queued').length,
@@ -4244,7 +4312,14 @@ const warmMarketingCaches = async () => {
       .catch((err) => console.warn('[MarketingWarmup] resources failed:', err?.message || err)),
     fetchMarketingTemplatesList({})
       .then((templates) => safeBoundedSet(marketingTemplatesCache, 30, tplKey, { templates, fetchedAt: Date.now() }))
-      .catch((err) => console.warn('[MarketingWarmup] templates failed:', err?.message || err))
+      .catch((err) => console.warn('[MarketingWarmup] templates failed:', err?.message || err)),
+    // Pre-warm audience snapshot in background so first visitor never waits 60s+ on a cold cache
+    new Promise((resolve) => {
+      const noopRes = { json: () => resolve(), status: () => ({ json: () => resolve() }) };
+      Promise.resolve(getAudienceList({ query: {} }, noopRes))
+        .catch((err) => console.warn('[MarketingWarmup] audienceList failed:', err?.message || err))
+        .finally(resolve);
+    })
   ]);
 };
 
@@ -4960,8 +5035,8 @@ const getAutomationPipelines = async (req, res) => {
           $group: {
             _id: '$campaign_id',
             total: { $sum: 1 },
-            sent: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$sent_at', null] }, null] }, { $and: [{ $ne: ['$status', 'queued'] }, { $ne: ['$status', 'pending'] }] }] }, 1, 0] } },
-            delivered: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$delivered_at', null] }, null] }, { $ne: [{ $ifNull: ['$opened_at', null] }, null] }, { $ne: [{ $ifNull: ['$clicked_at', null] }, null] }, { $ne: [{ $ifNull: ['$converted_at', null] }, null] }, { $eq: ['$status', 'delivered'] }] }, 1, 0] } },
+            sent: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$sent_at', null] }, null] }, { $in: ['$status', ['sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted']] }] }, 1, 0] } },
+            delivered: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$delivered_at', null] }, null] }, { $ne: [{ $ifNull: ['$read_at', null] }, null] }, { $ne: [{ $ifNull: ['$opened_at', null] }, null] }, { $ne: [{ $ifNull: ['$clicked_at', null] }, null] }, { $ne: [{ $ifNull: ['$converted_at', null] }, null] }, { $in: ['$status', ['delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted']] }] }, 1, 0] } },
             opened: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$opened_at', null] }, null] }, { $gt: [{ $ifNull: ['$open_count', 0] }, 0] }] }, 1, 0] } },
             clicked: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$clicked_at', null] }, null] }, { $gt: [{ $ifNull: ['$click_count', 0] }, 0] }] }, 1, 0] } },
             converted: { $sum: { $cond: [{ $or: [{ $ne: [{ $ifNull: ['$converted_at', null] }, null] }, { $ne: [{ $ifNull: ['$goal_completed_at', null] }, null] }] }, 1, 0] } },
@@ -5176,9 +5251,9 @@ const getReports = async (req, res) => {
 
     const reportRows = campaigns.map((c) => {
       const s = c.stats || {};
-      const sent = s.messages_sent || 0;
-      const delivered = s.delivered || Math.max(0, sent - (s.failed || 0));
-      const delRate = sent > 0 ? ((delivered / sent) * 100).toFixed(1) : '0.0';
+      const sent = Number(s.messages_sent || 0);
+      const delivered = Number(s.delivered ?? 0);
+      const delRate = sent > 0 ? ((Math.min(delivered, sent) / sent) * 100).toFixed(1) : '0.0';
       const clickRate = sent > 0 ? ((s.link_clicks / sent) * 100).toFixed(1) : '0.0';
       const convRate = s.website_visits > 0 ? ((s.conversions / s.website_visits) * 100).toFixed(1) : '0.0';
       const roi = c.budget > 0 ? (((s.revenue_generated - c.budget) / c.budget) * 100).toFixed(1) : '0.0';
@@ -5382,8 +5457,8 @@ const getAudienceList = async (req, res) => {
     const epcIds = dbEpcs.map((e) => e._id);
     const [prefs, consents] = epcIds.length > 0
       ? await Promise.all([
-        EpcPreference.find({ epc_id: { $in: epcIds }, deleted_at: null }).lean().catch(() => []),
-        EpcMarketingConsent.find({ epc_id: { $in: epcIds }, is_active: true, withdrawn_at: null }).lean().catch(() => [])
+        fetchChunkedByEpcIds(EpcPreference, epcIds, { deleted_at: null }),
+        fetchChunkedByEpcIds(EpcMarketingConsent, epcIds, { is_active: true, withdrawn_at: null })
       ])
       : [[], []];
 
@@ -5451,7 +5526,7 @@ const getAudienceList = async (req, res) => {
         warehouse_id: resolvedWh?._id || '',
         gstin: acc.gstin || null,
         lifetimeOrders: ordersCount,
-        lastActive: acc.updated_at ? new Date(acc.updated_at).toLocaleDateString('en-IN') : 'Registered',
+        lastActive: acc.updated_at ? formatFastDateIN(acc.updated_at, 'Registered') : 'Registered',
         whatsappOptIn: Boolean((consent?.whatsapp_consent || consent?.whatsapp_marketing_consent || pref?.whatsapp_marketing_consent) && !isUnsub),
         emailVerified: Boolean((consent?.email_consent || consent?.email_marketing_consent || pref?.email_marketing_consent) && !isUnsub),
         isUnsubscribed: isUnsub,
@@ -5554,7 +5629,7 @@ const getAudienceList = async (req, res) => {
         warehouse_id: resolvedWh?._id || '',
         gstin: comp.gst_number || null,
         lifetimeOrders: ordersCount,
-        lastActive: comp.created_at ? new Date(comp.created_at).toLocaleDateString('en-IN') : (comp.source || 'Admin Upload'),
+        lastActive: comp.created_at ? formatFastDateIN(comp.created_at, comp.source || 'Admin Upload') : (comp.source || 'Admin Upload'),
         whatsappOptIn: Boolean(ph.length >= 10 && !isUnsub),
         emailVerified: Boolean(em && !isUnsub),
         isUnsubscribed: isUnsub,
@@ -5749,7 +5824,16 @@ const getAudienceList = async (req, res) => {
 
     res.json({
       success: true,
-      audiences: filteredList,
+      audiences: (() => {
+        const pageNum = parseInt(req.query.page, 10);
+        const limitNum = parseInt(req.query.limit, 10);
+        if (pageNum > 0 && limitNum > 0) {
+          const start = (pageNum - 1) * limitNum;
+          return filteredList.slice(start, start + limitNum);
+        }
+        return filteredList;
+      })(),
+      total: filteredList.length,
       stats,
       clusters: clusterSummary,
       warehouses: activeWarehousesSummary || []

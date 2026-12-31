@@ -476,7 +476,7 @@ const login_reseller = async (req, res) => {
     const token = generate_token(tokenPayload);
 
     // Set cookie (supports .solarkits.in subdomains & HTTPS Render staging)
-    res.cookie('reseller_access_token', token, buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000));
+    res.cookie('reseller_access_token', token, buildCookieOptions(req, 3 * 60 * 60 * 1000));
     setKnownUserCookie(req, res, {
       email: reseller.email,
       phone: reseller.mobile,
@@ -727,7 +727,7 @@ const login_reseller_pin = async (req, res) => {
     const token = generate_token(tokenPayload);
 
     // Set cookie (supports .solarkits.in subdomains & HTTPS Render staging)
-    res.cookie('reseller_access_token', token, buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000));
+    res.cookie('reseller_access_token', token, buildCookieOptions(req, 3 * 60 * 60 * 1000));
     setKnownUserCookie(req, res, {
       email: reseller.email,
       phone: reseller.mobile,
@@ -3286,7 +3286,7 @@ const purchase_and_onboard = async (req, res) => {
     const token = generate_token(tokenPayload);
 
     // Set cookie
-    res.cookie('reseller_access_token', token, buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000));
+    res.cookie('reseller_access_token', token, buildCookieOptions(req, 3 * 60 * 60 * 1000));
     setKnownUserCookie(req, res, {
       email: reseller.email,
       phone: reseller.mobile,

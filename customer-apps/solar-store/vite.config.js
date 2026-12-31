@@ -13,6 +13,9 @@ export default defineConfig({
     open: false,
   },
   build: {
+    target: 'es2018',
+    cssTarget: 'chrome87',
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {

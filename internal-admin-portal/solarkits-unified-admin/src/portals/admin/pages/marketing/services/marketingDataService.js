@@ -165,7 +165,7 @@ export async function fetchLiveGovtTenderConfigs() {
       `${API_BASE_URL}/govt-tender-configs?status=active&limit=100&unique_id=ADM_COMBO_KITS&req_for=view`,
       {
         headers: authHeaders,
-        timeout: 60000
+        timeout: 0
       }
     );
     if (res.data?.status === 'success' && Array.isArray(res.data.data)) {

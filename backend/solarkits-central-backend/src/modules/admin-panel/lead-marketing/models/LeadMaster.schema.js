@@ -335,6 +335,10 @@ leadMasterSchema.index({ assigned_bde_id: 1, lead_status: 1, deleted_at: 1 });
 leadMasterSchema.index({ subgroup_ids: 1, deleted_at: 1 });
 leadMasterSchema.index({ email: 1, mobile_normalized: 1, gst_number: 1 });
 leadMasterSchema.index({ deleted_at: 1, is_unsubscribed: 1, gst_number: 1 });
+leadMasterSchema.index({ 'milestones.epc_registered.is_registered': 1, deleted_at: 1 }, { sparse: true });
+leadMasterSchema.index({ 'milestones.epc_sales_converted.has_order': 1, deleted_at: 1 }, { sparse: true });
+leadMasterSchema.index({ 'milestones.epc_registered.epc_account_id': 1, deleted_at: 1 }, { sparse: true });
+leadMasterSchema.index({ linked_epc_id: 1, deleted_at: 1 }, { sparse: true });
 leadMasterSchema.index({ created_at: -1 });
 
 leadMasterSchema.virtual('id').get(function () {

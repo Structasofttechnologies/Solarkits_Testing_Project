@@ -59,3 +59,42 @@ export const uploadWebsiteImage = async (formData) => {
   );
   return res.data;
 };
+
+export const uploadFestivalAnimation = async (formData) => {
+  const res = await axios.post(
+    buildUrl(`/website-content/upload-animation`, "ADM_WEBSITE_CONFIG", "edit"),
+    formData,
+    {
+      headers: {
+        ...authHeaderObj(),
+        "Content-Type": "multipart/form-data",
+      },
+    }
+  );
+  return res.data;
+};
+
+export const getFestivalConfig = async () => {
+  const res = await axios.get(
+    buildUrl(`/website-content/festival-config`, "ADM_WEBSITE_CONFIG", "view"),
+    { headers: authHeaderObj() }
+  );
+  return res.data;
+};
+
+export const updateFestivalConfig = async (config) => {
+  const res = await axios.put(
+    buildUrl(`/website-content/festival-config`, "ADM_WEBSITE_CONFIG", "edit"),
+    { config },
+    { headers: authHeaderObj() }
+  );
+  return res.data;
+};
+
+export const getLiveOffersForFestivalPicker = async () => {
+  const res = await axios.get(
+    buildUrl(`/solarshop/offers?limit=100`, "ADM_ORDER_SETTINGS", "view"),
+    { headers: authHeaderObj() }
+  );
+  return res.data;
+};

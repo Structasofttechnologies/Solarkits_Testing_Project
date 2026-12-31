@@ -634,7 +634,7 @@ html {
 /* === HERO CAROUSEL RESPONSIVE LAYOUT === */
 .hero-section {
   width: 100%;
-  margin-top: 74px;
+  margin-top: calc(74px + var(--sk-strip-height, 0px));
   position: relative;
   overflow: hidden;
   background-color: #081430;
@@ -707,7 +707,7 @@ html {
     height: auto;
     min-height: 0;
     max-height: none;
-    margin-top: 64px;
+    margin-top: calc(64px + var(--sk-strip-height, 0px));
     display: flex;
     flex-direction: column;
   }

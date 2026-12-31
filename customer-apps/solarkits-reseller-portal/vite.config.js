@@ -22,6 +22,29 @@ export default defineConfig({
       'axios'
     ],
   },
+  build: {
+    target: 'es2018',
+    cssTarget: 'chrome87',
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (!norm.includes('/node_modules/')) return undefined;
+          if (/\/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(norm)) {
+            return 'vendor-react';
+          }
+          if (/\/node_modules\/(framer-motion|motion-dom|motion-utils|@headlessui\/react)\//.test(norm)) {
+            return 'vendor-ui';
+          }
+          if (/\/node_modules\/(d3-|topojson-client)\//.test(norm)) {
+            return 'vendor-charts';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

@@ -29,9 +29,15 @@ const NON_RETRYABLE_CODES = new Set([
   'SENDER_CONFIG_ERROR',
   'OPTED_OUT',
   'QUIET_HOURS',
+  'META_131042',
+  '131042',
+  'META_131049',
+  '131049',
   'META_FREQUENCY_CAP_BACKOFF',
   'DAILY_NUMBER_CAP_REACHED'
 ]);
+
+const isNonRetryableCode = (code) => NON_RETRYABLE_CODES.has(String(code || '').trim());
 
 const RATE_LIMIT_CODES = new Set([
   'HTTP_429',
@@ -237,7 +243,7 @@ class EmailQueueService {
       const isTransient = TRANSIENT_NETWORK_CODES.has(errCode) || isRateLimit;
       const attemptNum = Number(jobDoc.attempt || 1);
       const effectiveMaxAttempts = isTransient ? Math.max(5, Number(jobDoc.max_attempts || 5)) : Number(jobDoc.max_attempts || 3);
-      const canRetry = !NON_RETRYABLE_CODES.has(errCode) && attemptNum < effectiveMaxAttempts;
+      const canRetry = !isNonRetryableCode(errCode) && attemptNum < effectiveMaxAttempts;
 
       if (canRetry) {
         const retrySec = result?.retryAfterSec

@@ -117,19 +117,19 @@ export default function WarehouseKitActivations({ moduleUniqueId = "ADM_WH_KIT_A
           axios.post(
             `${API_URL}/geolocation/active-states?unique_id=${moduleUniqueId}&req_for=view`,
             { country_id: currentCountryObj.id },
-            { headers, timeout: 30000 }
+            { headers, timeout: 0 }
           ),
           axios.get(
             `${API_URL}/warehouses?unique_id=${moduleUniqueId}&req_for=view&lite=true`,
-            { headers, timeout: 30000 }
+            { headers, timeout: 0 }
           ),
           axios.get(
             `${API_URL}/solarshop/warehouse-kit-activations?unique_id=${moduleUniqueId}&req_for=view&country_id=${currentCountryObj.id}&lite=true`,
-            { headers, timeout: 30000 }
+            { headers, timeout: 0 }
           ),
           axios.get(
             `${API_URL}/solarshop/cluster-routing/clusters`,
-            { headers, timeout: 30000 }
+            { headers, timeout: 0 }
           )
         ]);
 

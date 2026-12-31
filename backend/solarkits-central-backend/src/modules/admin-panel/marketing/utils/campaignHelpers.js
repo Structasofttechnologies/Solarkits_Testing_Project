@@ -271,24 +271,32 @@ const computeConversionRatios = ({
   conversions = 0
 } = {}) => {
   const safeSent = Math.max(0, Number(sent || 0));
-  const safeDelivered = Math.max(0, Number(delivered || 0));
+  const safeDeliveredRaw = Math.max(0, Number(delivered || 0));
   const safeRead = Math.max(0, Number(read || 0));
   const safeUniqueClickers = Math.max(0, Number(uniqueClickers || 0));
   const safeTotalClicks = Math.max(0, Number(totalClicks || 0));
   const safeOutcome = Math.max(0, Number(conversions || 0)) || Math.max(0, Number(leads || 0));
 
+  // A user cannot click a CTA button without receiving & reading the message (handles WhatsApp read receipts turned off).
+  const clickersWithoutReadReceipt = Math.max(0, safeUniqueClickers - safeRead);
+  const effectiveRead = safeRead + clickersWithoutReadReceipt;
+  const effectiveDelivered = Math.max(safeDeliveredRaw, safeUniqueClickers);
+
   return {
     sent_count: safeSent,
-    delivered_count: safeDelivered,
+    delivered_count: safeDeliveredRaw,
+    effective_delivered_count: effectiveDelivered,
     read_count: safeRead,
+    effective_read_count: effectiveRead,
+    clickers_without_read_receipt: clickersWithoutReadReceipt,
     unique_clickers: safeUniqueClickers,
     total_cta_clicks: safeTotalClicks,
-    read_rate_pct: roundPct(safeRead, safeDelivered),
-    read_to_cta_unique_pct: roundPct(safeUniqueClickers, safeRead),
-    read_to_cta_total_pct: roundPct(safeTotalClicks, safeRead),
-    delivered_to_cta_pct: roundPct(safeUniqueClickers, safeDelivered),
+    read_rate_pct: roundPct(effectiveRead, effectiveDelivered),
+    read_to_cta_unique_pct: roundPct(safeUniqueClickers, effectiveRead),
+    read_to_cta_total_pct: roundPct(safeTotalClicks, effectiveRead),
+    delivered_to_cta_pct: roundPct(safeUniqueClickers, effectiveDelivered),
     cta_to_conversion_pct: roundPct(safeOutcome, safeUniqueClickers),
-    read_receipts_gap: safeRead > 0 && safeUniqueClickers > safeRead
+    read_receipts_gap: clickersWithoutReadReceipt > 0
   };
 };
 
@@ -410,14 +418,24 @@ const recomputeCampaignStatsViaAgg = async (
             }
           },
           wa_sent: {
-            $sum: { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ['$wa_message_id', ''] } }, 0] }, 1, 0] }
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $gt: [{ $strLenCP: { $ifNull: ['$wa_message_id', ''] } }, 0] },
+                    { $ne: ['$status', 'failed'] }
+                  ]
+                },
+                1,
+                0
+              ]
+            }
           },
           wa_failed: {
             $sum: {
               $cond: [
                 {
                   $and: [
-                    { $eq: [{ $strLenCP: { $ifNull: ['$wa_message_id', ''] } }, 0] },
                     { $in: ['$channel', ['whatsapp', 'both']] },
                     { $eq: ['$status', 'failed'] }
                   ]
@@ -502,7 +520,18 @@ const recomputeCampaignStatsViaAgg = async (
           }
         },
         wa_sent: {
-          $size: { $filter: { input: { $ifNull: ['$recipients', []] }, as: 'r', cond: { $gt: [{ $strLenCP: { $ifNull: ['$$r.wa_message_id', ''] } }, 0] } } }
+          $size: {
+            $filter: {
+              input: { $ifNull: ['$recipients', []] },
+              as: 'r',
+              cond: {
+                $and: [
+                  { $gt: [{ $strLenCP: { $ifNull: ['$$r.wa_message_id', ''] } }, 0] },
+                  { $ne: ['$$r.status', 'failed'] }
+                ]
+              }
+            }
+          }
         },
         wa_failed: {
           $size: {
@@ -511,7 +540,6 @@ const recomputeCampaignStatsViaAgg = async (
               as: 'r',
               cond: {
                 $and: [
-                  { $eq: [{ $strLenCP: { $ifNull: ['$$r.wa_message_id', ''] } }, 0] },
                   { $in: ['$$r.channel', ['whatsapp', 'both']] },
                   { $eq: ['$$r.status', 'failed'] }
                 ]

@@ -1,6 +1,7 @@
 const cron = require('node-cron');
 const { MarketingCampaign } = require('../models');
 const campaignService = require('./campaign.service');
+const { withSchedulerLock } = require('../../../../utils/schedulerLock');
 
 let isSchedulerRunning = false;
 let isTickInFlight = false;
@@ -9,6 +10,7 @@ const runSchedulerTick = async () => {
   if (isTickInFlight) return;
   isTickInFlight = true;
   try {
+    await withSchedulerLock('marketing_campaign_scheduler', 55000, async () => {
     const now = new Date();
 
     // 1. Auto-launch due scheduled campaigns (exclude archived; check both next_run_at and legacy start_date)
@@ -41,6 +43,7 @@ const runSchedulerTick = async () => {
     if (typeof campaignService.processDueAutomationSteps === 'function') {
       await campaignService.processDueAutomationSteps().catch(() => {});
     }
+    });
   } catch (err) {
     console.error('Scheduler scan error:', err.message);
   } finally {

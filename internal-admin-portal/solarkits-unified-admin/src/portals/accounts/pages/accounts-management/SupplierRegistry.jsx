@@ -198,7 +198,7 @@ export default function SupplierRegistry() {
       }
     } catch (err) {
       console.error("verifyGst error:", err);
-      const msg = err.response?.data?.message || err.message || "Failed to verify GSTIN via QuickeKYC. Please try again.";
+      const msg = err.response?.data?.message || err.message || "Failed to verify GSTIN. Please try again.";
       setGstError(msg);
     } finally {
       setGstVerifying(false);
@@ -692,7 +692,7 @@ export default function SupplierRegistry() {
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                          QuickeKYC Verified
+                          GSTIN Verified
                         </span>
                         <span className="text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold px-2 py-0.5 rounded-full uppercase">
                           {gstData?.gstin_status || "Active"}

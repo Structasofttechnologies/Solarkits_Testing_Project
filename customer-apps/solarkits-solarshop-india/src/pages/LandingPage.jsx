@@ -11,6 +11,8 @@ import CtaBanner from "./landing/CtaBanner";
 import FooterSection from "./landing/FooterSection";
 import { getWebsiteLandingContent } from "../services/websiteContentService";
 import Seo from "../components/Seo";
+import SolarCartoonRunner, { FestivalAnimationLayerSet, getAnimationLayersForPlacement, getAnimationPlacements } from "../components/SolarCartoonRunner";
+import "../styles/festivalAnimations.css";
 
 // Ticker / Marquee bar — trusted brands
 const DEFAULT_TICKER = [
@@ -85,8 +87,11 @@ function TickerBar({ tickerItems }) {
 
 export default function LandingPage() {
   const [dynamicContent, setDynamicContent] = useState(null);
+  const [festPayload, setFestPayload] = useState(() => (typeof window !== "undefined" ? window.__skActiveFestival || null : null));
 
   useEffect(() => {
+    const onFest = (e) => setFestPayload(e.detail || null);
+    window.addEventListener("sk:active-festival", onFest);
     getWebsiteLandingContent()
       .then((data) => {
         if (data) {
@@ -94,7 +99,26 @@ export default function LandingPage() {
         }
       })
       .catch((err) => console.warn("Dynamic content load error:", err));
+    return () => window.removeEventListener("sk:active-festival", onFest);
   }, []);
+
+  const festCamp = festPayload?.active ? festPayload.campaign : null;
+  const festBanner = festCamp?.banners?.enabled ? festCamp.banners?.sites?.["solar-kits"] : null;
+  const festAnim = festCamp?.animation || {};
+  const hasHeroBottom = getAnimationLayersForPlacement(festAnim, "hero_bottom").length > 0;
+  const heroOverlayEl = <FestivalAnimationLayerSet anim={festAnim} placement="hero_overlay" variant="hero_overlay" />;
+  const festBannerEl = festBanner?.image_url ? (
+    <div style={{ marginTop: "calc(64px + var(--sk-strip-height, 0px))", background: "#0d1e3a", position: "relative", overflow: "hidden" }}>
+      <a href={festBanner.cta_url || "https://store.solarkits.in/shop"} style={{ display: "block" }}>
+        <img
+          src={festBanner.image_url}
+          alt={festBanner.alt || festCamp.name || "Festival Banner"}
+          style={{ width: "100%", height: "auto", maxHeight: "620px", objectFit: "cover", display: "block" }}
+        />
+      </a>
+      {heroOverlayEl}
+    </div>
+  ) : null;
 
   return (
     <div style={{ fontFamily: "'Inter', 'Outfit', system-ui, sans-serif", background: "#fff", color: "#0f172a" }}>
@@ -106,8 +130,23 @@ export default function LandingPage() {
       {/* Fixed Navigation */}
       <Navbar />
 
-      {/* Hero — Full viewport */}
-      <HeroSection heroConfig={dynamicContent?.hero} />
+      {/* Temporary Festival Banner (replaces or sits above hero during campaign window) */}
+      {festBannerEl && festCamp?.banners?.display_mode === "replace_hero" ? (
+        festBannerEl
+      ) : (
+        <>
+          {festBannerEl}
+          <div style={{ position: "relative", overflow: "hidden" }}>
+            <HeroSection heroConfig={dynamicContent?.hero} />
+            {!festBannerEl && heroOverlayEl}
+          </div>
+        </>
+      )}
+      {hasHeroBottom && (
+        <div style={{ background: "linear-gradient(90deg, #0d1e3a, #1e3a8a, #0d1e3a)" }}>
+          <FestivalAnimationLayerSet anim={festAnim} placement="hero_bottom" variant="hero" />
+        </div>
+      )}
 
       <div style={{ textAlign: "center", padding: "28px 16px 8px", background: "#ffffff" }}>
         <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 4vw, 2.2rem)", fontWeight: 800, color: "#0f172a" }}
@@ -118,7 +157,9 @@ export default function LandingPage() {
       </div>
 
       {/* Scrolling ticker below hero */}
-      <TickerBar tickerItems={dynamicContent?.ticker?.items} />
+      {dynamicContent?.ticker?.enabled !== false && (
+        <TickerBar tickerItems={dynamicContent?.ticker?.items} />
+      )}
 
       {/* Stats — Social proof numbers */}
       <StatsSection statsConfig={dynamicContent?.stats} />

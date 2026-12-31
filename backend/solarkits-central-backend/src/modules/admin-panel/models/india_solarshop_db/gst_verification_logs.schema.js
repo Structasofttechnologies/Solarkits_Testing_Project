@@ -86,6 +86,13 @@ const schema = new mongoose.Schema({
     enum: ['active', 'inactive', 'unknown', 'error'],
     default: null,
   },
+
+  // GSTIN-registered mobile verification metadata (no raw full phone leaked to clients)
+  has_registered_mobile: { type: Boolean, default: false },
+  registered_mobile_masked: { type: String, default: null },
+  registered_mobile_last3: { type: String, default: null },
+  registered_mobile_suffix: { type: String, default: null },
+  registered_mobile_hash: { type: String, default: null },
 }, {
   collection: 'gst_verification_logs',
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },

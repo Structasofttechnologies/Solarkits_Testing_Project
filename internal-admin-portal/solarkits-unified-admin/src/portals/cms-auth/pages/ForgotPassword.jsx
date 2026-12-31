@@ -187,7 +187,7 @@ export default function ForgotPassword() {
         email: form.verification_type === "email" ? form.email : undefined,
         phone: form.verification_type === "phone" ? form.phone : undefined,
         phone_code: form.phone_code,
-      }, { timeout: 20000 });
+      }, { timeout: 0 });
 
       const { message, status, expire_time, token } = res.data;
       setExpireTime(new Date(expire_time).getTime());

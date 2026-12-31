@@ -44,7 +44,7 @@ export const getUserData = createAsyncThunk(
       dispatch(fetchUserModules());
       const res = await axios.get(`${getAdminApiBaseUrl()}/user-data`, {
         headers: { Authorization: authHeader },
-        timeout: 30000,
+        timeout: 0,
       });
 
       return res.data.data;
@@ -68,7 +68,7 @@ export const getUserData = createAsyncThunk(
               : `Bearer ${refreshed.token}`;
             const retryRes = await axios.get(`${getAdminApiBaseUrl()}/user-data`, {
               headers: { Authorization: retryAuthHeader },
-              timeout: 30000,
+              timeout: 0,
             });
             dispatch(fetchUserModules());
             return retryRes.data.data;

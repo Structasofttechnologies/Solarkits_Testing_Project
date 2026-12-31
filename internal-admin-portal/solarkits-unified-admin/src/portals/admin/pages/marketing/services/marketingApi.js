@@ -22,7 +22,7 @@ export function buildUnsubscribePreviewUrl(email = 'partner@example.com') {
 
 export const marketingHttp = axios.create({
   baseURL: MARKETING_API_BASE,
-  timeout: 60000 // 60s default timeout (bulk routes override per-request)
+  timeout: 0 // No artificial client-side abort timeout for slow PCs / large queries
 });
 
 marketingHttp.interceptors.request.use((config) => {

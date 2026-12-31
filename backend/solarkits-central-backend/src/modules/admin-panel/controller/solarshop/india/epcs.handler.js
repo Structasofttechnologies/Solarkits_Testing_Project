@@ -275,10 +275,7 @@ const update_epc_request_status = async (req, res) => {
         }
 
         const referenceImage = req.files?.[0]?.path;
-        // Require reference image only for self-service signups if desired, but make it optional for BDE verified onboarding
-        if (resolvedAction === "approve" && !referenceImage && request.onboarding_source !== 'bde' && !request.reference_image) {
-            return res.status(400).json({ status: "error", message: "Reference image is required for approval" });
-        }
+        // Reference image/PDF upload is optional for all signup approvals (admins can skip it cleanly).
 
         if (resolvedAction === "approve") {
             const cleanGstin = request.gstin ? String(request.gstin).trim().toUpperCase() : null;

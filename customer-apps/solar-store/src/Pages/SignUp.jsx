@@ -15,16 +15,55 @@ import { setAlert } from "../features/alert.slice";
 import { logout } from "../features/auth.slice";
 import { getStorePolicies } from "../services/storeLandingService";
 import Seo from "../Components/Seo";
+import Dialog from "../Components/Dialog";
 import { useLanguage } from "../i18n/LanguageContext";
 
 const DEFAULT_OTP_EXPIRY_SECONDS = 30 * 60;
 const DEFAULT_RESEND_COOLDOWN_SECONDS = 30;
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i;
 
+function normalizeCompanyNameForMatch(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/^\s*m\s*\/?\s*s\.?\s+/i, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\bprivate\b/g, "pvt")
+    .replace(/\blimited\b/g, "ltd")
+    .replace(/\bcompany\b/g, "co")
+    .replace(/\bcorporation\b/g, "corp")
+    .replace(/\benterprises\b/g, "enterprise")
+    .replace(/\bindustries\b/g, "industry")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function checkCompanyNameMatchesGst(selectedName, legalName, tradeName) {
+  const selNorm = normalizeCompanyNameForMatch(selectedName);
+  if (!selNorm) return true;
+  const targets = [legalName, tradeName].map(normalizeCompanyNameForMatch).filter(Boolean);
+  if (targets.length === 0) return true;
+
+  const selTokens = new Set(selNorm.split(" ").filter((t) => t.length > 1));
+  for (const tgt of targets) {
+    if (selNorm === tgt || selNorm.includes(tgt) || tgt.includes(selNorm)) return true;
+    const tgtTokens = new Set(tgt.split(" ").filter((t) => t.length > 1));
+    if (selTokens.size === 0 || tgtTokens.size === 0) continue;
+    let overlap = 0;
+    for (const tok of selTokens) {
+      if (tgtTokens.has(tok)) overlap += 1;
+    }
+    const union = selTokens.size + tgtTokens.size - overlap;
+    if (union > 0 && overlap / union >= 0.75) return true;
+    if (overlap >= Math.min(selTokens.size, tgtTokens.size) && Math.min(selTokens.size, tgtTokens.size) >= 2) return true;
+  }
+  return false;
+}
+
 // Create axios instance with base URL
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "http://localhost:5000/api",
-  timeout: 30000,
+  timeout: 0,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -95,7 +134,21 @@ export default function SignUp() {
   const [verificationAttempted, setVerificationAttempted] = useState(false);
   const [verifyingGst, setVerifyingGst] = useState(false);
   const [gstVerifyStatus, setGstVerifyStatus] = useState(null);
+  const [gstMobileAutofilled, setGstMobileAutofilled] = useState(false);
+  const [gstNameAutofilled, setGstNameAutofilled] = useState(false);
   const lastCheckedGstinRef = useRef("");
+  const [nameMismatchModal, setNameMismatchModal] = useState({
+    open: false,
+    selectedName: "",
+    legalName: "",
+    tradeName: "",
+  });
+  const [mobileMismatchModal, setMobileMismatchModal] = useState({
+    open: false,
+    enteredMobile: "",
+    last3: null,
+    message: "",
+  });
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const [dynamicTermsPolicy, setDynamicTermsPolicy] = useState(null);
 
@@ -226,6 +279,10 @@ export default function SignUp() {
       epcName: "",
       epcEmail: "",
       epcId: "",
+      customEpcName: "",
+      gstin: "",
+      registeredNumber: "",
+      whatsappNumber: "",
       districtId: "",
       districtName: ""
     }));
@@ -233,6 +290,10 @@ export default function SignUp() {
     setSelectedEpcName("");
     setSelectedEpcData(null);
     setShowEmailDropdown(false);
+    lastCheckedGstinRef.current = "";
+    setGstVerifyStatus(null);
+    setGstMobileAutofilled(false);
+    setGstNameAutofilled(false);
     setGroupedEpcs({});
     setEpcs([]);
     setDistricts([]);
@@ -249,30 +310,25 @@ export default function SignUp() {
     }
   };
 
-  // Fallback Indian EPC Companies Dataset
-  const FALLBACK_EPCS = [
-    { id: "epc_1", name: "Tata Power Solar Systems Ltd", email: "contact@tatapowersolar.com" },
-    { id: "epc_2", name: "Adani Solar Power Ltd", email: "info@adanisolar.com" },
-    { id: "epc_3", name: "Waaree Energies Ltd", email: "support@waaree.com" },
-    { id: "epc_4", name: "Vikram Solar Ltd", email: "sales@vikramsolar.com" },
-    { id: "epc_5", name: "SolarKits Power Solutions", email: "contact@solarkits.com" },
-    { id: "epc_6", name: "SunSource Energy Pvt Ltd", email: "info@sunsource.in" },
-    { id: "epc_7", name: "Sterling and Wilson Solar", email: "contact@sterlingwilson.com" },
-    { id: "epc_8", name: "Jakson Green Energy", email: "support@jakson.com" },
-    { id: "epc_9", name: "Hero Future Energies", email: "contact@herofutureenergies.com" },
-    { id: "epc_10", name: "Azure Power India", email: "info@azurepower.com" }
-  ];
+  const [epcLoadError, setEpcLoadError] = useState("");
 
-  // Fetch EPCs by state with fallback
+  // Fetch EPCs by state (strictly real DB records — NEVER show fake/default EPC companies)
   const fetchEpcsByState = async (stateId) => {
+    if (!stateId) {
+      setEpcs([]);
+      setGroupedEpcs({});
+      setEpcLoadError("");
+      setLoadingEpcs(false);
+      return;
+    }
+    // Clear stale list immediately so previous state's EPCs never flash during loading
+    setEpcs([]);
+    setGroupedEpcs({});
+    setEpcLoadError("");
     setLoadingEpcs(true);
     try {
       const response = await api.get(`/india/v1/auth/epcs-by-state?state_id=${stateId}`);
-
-      let epcList = response.data?.epcs;
-      if (!epcList || !Array.isArray(epcList) || epcList.length === 0) {
-        epcList = FALLBACK_EPCS;
-      }
+      const epcList = Array.isArray(response.data?.epcs) ? response.data.epcs : [];
 
       setEpcs(epcList);
 
@@ -294,22 +350,9 @@ export default function SignUp() {
       setGroupedEpcs(grouped);
     } catch (error) {
       console.error('Error fetching EPCs:', error);
-
-      setEpcs(FALLBACK_EPCS);
-
-      const grouped = FALLBACK_EPCS.reduce((acc, epc) => {
-        if (!acc[epc.name]) {
-          acc[epc.name] = [];
-        }
-        acc[epc.name].push({
-          id: epc.id,
-          name: epc.name,
-          email: epc.email
-        });
-        return acc;
-      }, {});
-
-      setGroupedEpcs(grouped);
+      setEpcs([]);
+      setGroupedEpcs({});
+      setEpcLoadError("Could not load EPC list. Please retry or select \"My EPC is not in the list\".");
     } finally {
       setLoadingEpcs(false);
     }
@@ -378,6 +421,7 @@ export default function SignUp() {
     return Object.keys(groupedEpcs).map(name => ({
       value: name,
       text: <span className="capitalize">{name}</span>,
+      searchable: name.toLowerCase(),
     }));
   }, [groupedEpcs]);
 
@@ -401,12 +445,18 @@ export default function SignUp() {
   // Handle EPC name selection
   const handleEpcNameChange = (selectedValue) => {
     setSelectedEpcName(selectedValue);
+    lastCheckedGstinRef.current = "";
+    setGstVerifyStatus(null);
+    setGstMobileAutofilled(false);
+    setGstNameAutofilled(false);
     setFormData(prev => ({
       ...prev,
       epcName: selectedValue,
       epcEmail: "",
       epcId: "",
-      customEpcName: ""
+      customEpcName: "",
+      gstin: "",
+      whatsappNumber: "",
     }));
     setSelectedEpcData(null);
 
@@ -487,16 +537,76 @@ export default function SignUp() {
     lastCheckedGstinRef.current = cleanGst;
     setVerifyingGst(true);
     setGstVerifyStatus(null);
+    setGstMobileAutofilled(false);
+    setGstNameAutofilled(false);
     setErrors(prev => (prev.gstin ? { ...prev, gstin: "" } : prev));
     try {
       const response = await api.post('/india/v1/auth/verify-gst', { gstin: cleanGst });
       const resData = response.data?.data || {};
       if (response.data?.is_valid || response.data?.success) {
+        const gstLegal = resData.legal_name || "";
+        const gstTrade = resData.trade_name || resData.business_name || "";
+        const gstAutoName = (gstTrade || gstLegal || "").trim();
+        const gstRegMobile = resData.registered_mobile ? String(resData.registered_mobile).replace(/\D/g, '').slice(-10) : "";
         setGstVerifyStatus({
           valid: true,
-          trade_name: resData.trade_name || resData.legal_name || t("su_gst_verified_active"),
+          trade_name: gstTrade || gstLegal || t("su_gst_verified_active"),
+          legal_name: gstLegal || gstTrade || "",
+          has_registered_mobile: Boolean(resData.has_registered_mobile),
+          date_of_registration: resData.date_of_registration || null,
+          gst_age_days: resData.gst_age_days ?? null,
+          gst_age_years: resData.gst_age_years ?? null,
+          verified_epc_subtype: resData.verified_epc_subtype || null,
+          epc_experience_label: resData.epc_experience_label || null,
           message: t("su_gst_ok_msg")
         });
+
+        // For New (not-in-list) EPCs: auto-fill EPC Name from verified GST record
+        if (isCustomEpc && gstAutoName) {
+          setFormData(prev => ({
+            ...prev,
+            customEpcName: gstAutoName,
+            epcName: gstAutoName,
+          }));
+          setErrors(prev => ({ ...prev, epcName: "" }));
+          setGstNameAutofilled(true);
+        }
+
+        // Auto-fill mobile number from verified GST record
+        if (gstRegMobile.length === 10) {
+          if (isCustomEpc) {
+            setFormData(prev => ({
+              ...prev,
+              registeredNumber: gstRegMobile,
+              ...(useSameWhatsapp ? { whatsappNumber: gstRegMobile } : {}),
+            }));
+            setErrors(prev => ({
+              ...prev,
+              registeredNumber: "",
+              ...(useSameWhatsapp ? { whatsappNumber: "" } : {}),
+            }));
+          } else {
+            setFormData(prev => ({
+              ...prev,
+              whatsappNumber: gstRegMobile,
+            }));
+            setErrors(prev => ({ ...prev, whatsappNumber: "" }));
+          }
+          setGstMobileAutofilled(true);
+        }
+
+        // Warn (non-blocking) if selected company name from the list doesn't match GSTIN name
+        if (!isCustomEpc && selectedEpcName && (gstLegal || gstTrade)) {
+          const matches = checkCompanyNameMatchesGst(selectedEpcName, gstLegal, gstTrade);
+          if (!matches) {
+            setNameMismatchModal({
+              open: true,
+              selectedName: selectedEpcName,
+              legalName: gstLegal || gstTrade,
+              tradeName: gstTrade && gstTrade !== gstLegal ? gstTrade : "",
+            });
+          }
+        }
       } else {
         const errorMsg = resData.error_message || response.data?.message || t("su_gst_err_invalid");
         setGstVerifyStatus({
@@ -590,9 +700,12 @@ export default function SignUp() {
         cleanedValue = value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15);
         lastCheckedGstinRef.current = "";
         if (gstVerifyStatus) setGstVerifyStatus(null);
+        if (gstMobileAutofilled) setGstMobileAutofilled(false);
+        if (gstNameAutofilled) setGstNameAutofilled(false);
       } else if (name === "registeredNumber" || name === "whatsappNumber") {
         // Phone numbers: Only digits, max 10 digits
         cleanedValue = value.replace(/\D/g, '').slice(0, 10);
+        if (gstMobileAutofilled) setGstMobileAutofilled(false);
       }
       setFormData(prev => ({
         ...prev,
@@ -603,12 +716,11 @@ export default function SignUp() {
 
   const handleCustomEpcNameChange = (e) => {
     const { value } = e.target;
+    if (gstNameAutofilled) setGstNameAutofilled(false);
     setFormData(prev => ({
       ...prev,
       customEpcName: value,
       epcName: value,
-      epcEmail: "",
-      epcId: ""
     }));
 
     if (errors.epcName) {
@@ -644,6 +756,8 @@ export default function SignUp() {
     setIsCustomEpc(isChecked);
     lastCheckedGstinRef.current = "";
     setGstVerifyStatus(null);
+    setGstMobileAutofilled(false);
+    setGstNameAutofilled(false);
 
     if (isChecked) {
       setUserType('manual');
@@ -812,6 +926,28 @@ export default function SignUp() {
         errorMessage = error.message;
       }
 
+      if (error.response?.data?.error_code === "GST_MOBILE_MISMATCH") {
+        const enteredMobile =
+          userType === "manual" && useSameWhatsapp
+            ? formData.registeredNumber
+            : formData.whatsappNumber;
+        const last3 = error.response?.data?.registered_mobile_last3 || null;
+        setMobileMismatchModal({
+          open: true,
+          enteredMobile: enteredMobile || "",
+          last3,
+          message: errorMessage,
+        });
+        setErrors(prev => ({
+          ...prev,
+          ...(userType === "manual" && useSameWhatsapp
+            ? { registeredNumber: errorMessage }
+            : { whatsappNumber: errorMessage }),
+        }));
+        setCurrentStep(1);
+        return;
+      }
+
       if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
         setErrors(prev => ({ ...prev, gstin: errorMessage }));
         setGstVerifyStatus({ valid: false, message: errorMessage });
@@ -967,6 +1103,16 @@ export default function SignUp() {
         errorMessage = error.response.data.message;
       } else if (error.message) {
         errorMessage = error.message;
+      }
+      if (error.response?.data?.error_code === "GST_MOBILE_MISMATCH") {
+        setMobileMismatchModal({
+          open: true,
+          enteredMobile: formData.whatsappNumber || formData.registeredNumber || "",
+          last3: error.response?.data?.registered_mobile_last3 || null,
+          message: errorMessage,
+        });
+        setCurrentStep(1);
+        return;
       }
 
       if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
@@ -1581,9 +1727,20 @@ export default function SignUp() {
                           className={errors.epcName ? "border-danger" : ""}
                           disabled={isCustomEpc || loadingEpcs || !formData.stateId}
                         />
-
                         {loadingEpcs && (
                           <p className="text-xs text-text-secondary mt-1">{t("su_epc_ph_load")}</p>
+                        )}
+                        {!loadingEpcs && epcLoadError && (
+                          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+                            <span>{epcLoadError}</span>
+                            <button
+                              type="button"
+                              onClick={() => fetchEpcsByState(formData.stateId)}
+                              className="shrink-0 font-bold text-primary hover:underline cursor-pointer"
+                            >
+                              Retry
+                            </button>
+                          </div>
                         )}
 
                         {showEmailDropdown && !isCustomEpc && (
@@ -1615,24 +1772,6 @@ export default function SignUp() {
                           </div>
                         )}
 
-                        {selectedEpcData && !showEmailDropdown && !isCustomEpc && (
-                          <div className="mt-3">
-                            <CustomInput
-                              label={selectedEpcData.email ? t("su_email_lbl") : t("su_email_pm_lbl")}
-                              name="epcEmail"
-                              placeholder={t("su_email_pm_ph")}
-                              value={selectedEpcData.email || formData.epcEmail}
-                              onChange={selectedEpcData.email ? undefined : handleInputChange}
-                              disabled={Boolean(selectedEpcData.email)}
-                              type="email"
-                              className={errors.epcEmail ? "border-danger" : ""}
-                            />
-                            {errors.epcEmail && !selectedEpcData.email && (
-                              <p className="text-xs text-danger mt-1">{errors.epcEmail}</p>
-                            )}
-                          </div>
-                        )}
-
                         {(!selectedEpcName || isCustomEpc) && (
                           <div className="mt-3">
                             <CustomInput
@@ -1649,69 +1788,7 @@ export default function SignUp() {
 
                         {isCustomEpc && (
                           <div className="mt-3 space-y-3">
-                            <CustomInput
-                              label={t("su_epc_lbl")}
-                              name="customEpcName"
-                              placeholder={t("su_custom_epc_ph")}
-                              value={formData.customEpcName}
-                              onChange={handleCustomEpcNameChange}
-                              type="text"
-                            />
-                            <CustomInput
-                              label={t("su_email_pm_lbl")}
-                              name="epcEmail"
-                              placeholder={t("su_email_pm_ph")}
-                              value={formData.epcEmail}
-                              onChange={handleInputChange}
-                              type="email"
-                              className={errors.epcEmail ? "border-danger" : ""}
-                            />
-
-                            {/* Manual EPC Specific Fields */}
-                            <CustomInput
-                              label={t("su_reg_num_lbl")}
-                              name="registeredNumber"
-                              placeholder={t("su_reg_num_ph")}
-                              value={formData.registeredNumber}
-                              onChange={handleInputChange}
-                              type="tel"
-                              maxLength={10}
-                              className={errors.registeredNumber ? "border-danger" : ""}
-                            />
-
-                            <div className="mt-2">
-                              <CustomInput
-                                type="checkbox"
-                                name="useSameWhatsapp"
-                                options={sameWhatsappOptions}
-                                value={useSameWhatsapp ? "same" : ""}
-                                checked={useSameWhatsapp ? ["same"] : []}
-                                onChange={handleSameWhatsappToggle}
-                                customCheckbox={true}
-                              />
-                            </div>
-
-                            {!useSameWhatsapp && (
-                              <CustomInput
-                                label={t("su_wa_lbl")}
-                                name="whatsappNumber"
-                                placeholder={t("su_wa_ph")}
-                                value={formData.whatsappNumber}
-                                onChange={handleInputChange}
-                                type="tel"
-                                maxLength={10}
-                                className={errors.whatsappNumber ? "border-danger" : ""}
-                              />
-                            )}
-
-                            {useSameWhatsapp && formData.registeredNumber && (
-                              <div className="text-sm text-text-secondary mt-1">
-                                <FiInfo className="inline mr-1" size={14} />
-                                {t("su_otp_will_send", { num: formData.registeredNumber })}
-                              </div>
-                            )}
-
-                            {/* Mandatory GSTIN Input for Custom EPC with Auto Quick eKYC Verification */}
+                            {/* 1. Mandatory GSTIN Input FIRST for New EPC (auto-fills EPC Name & Registered Number) */}
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between">
                                 <label className="text-sm font-medium text-text-primary">
@@ -1746,19 +1823,36 @@ export default function SignUp() {
                                 <p className="text-xs text-danger mt-0.5">{errors.gstin}</p>
                               )}
 
-                              {/* Quick eKYC Auto Verification Status Banner */}
+                              {/* GSTIN Auto Verification Status Banner */}
                               {gstVerifyStatus && (
                                 <div className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${gstVerifyStatus.valid
                                     ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300'
                                     : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-300'
                                   }`}>
-                                  <div>
+                                  <div className="space-y-0.5">
                                     <span className="font-bold block">
                                       {gstVerifyStatus.valid ? t("su_ekyc_verified_lbl") : t("su_ekyc_failed_lbl")}
                                     </span>
-                                    <span className="text-[11px] leading-tight block mt-0.5">
+                                    <span className="text-[11px] leading-tight block">
                                       {gstVerifyStatus.valid && gstVerifyStatus.trade_name ? t("su_trade_prefix", { name: gstVerifyStatus.trade_name }) : gstVerifyStatus.message}
                                     </span>
+                                    {gstVerifyStatus.valid && gstVerifyStatus.epc_experience_label && (
+                                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${gstVerifyStatus.verified_epc_subtype === 'experienced'
+                                            ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                                            : gstVerifyStatus.verified_epc_subtype === 'new'
+                                              ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                          }`}>
+                                          {gstVerifyStatus.epc_experience_label}
+                                        </span>
+                                        {gstVerifyStatus.date_of_registration && (
+                                          <span className="text-[10px] opacity-80">
+                                            GST Reg: {new Date(`${gstVerifyStatus.date_of_registration}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                   <span className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded border shrink-0 ${gstVerifyStatus.valid ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-rose-100 text-rose-800 border-rose-300'
                                     }`}>
@@ -1767,24 +1861,101 @@ export default function SignUp() {
                                 </div>
                               )}
                             </div>
+
+                            {/* 2. EPC Name (auto-filled from verified GST record) */}
+                            <div>
+                              <CustomInput
+                                label={t("su_epc_lbl")}
+                                name="customEpcName"
+                                placeholder={t("su_custom_epc_ph")}
+                                value={formData.customEpcName}
+                                onChange={handleCustomEpcNameChange}
+                                type="text"
+                              />
+                              {gstNameAutofilled && (
+                                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-1 flex items-center gap-1">
+                                  <FiCheckCircle size={12} /> Auto-filled from verified GST record
+                                </p>
+                              )}
+                            </div>
+
+                            {/* 3. Registered Number (auto-filled from verified GST record) */}
+                            <div>
+                              <CustomInput
+                                label={t("su_reg_num_lbl")}
+                                name="registeredNumber"
+                                placeholder={t("su_reg_num_ph")}
+                                value={formData.registeredNumber}
+                                onChange={handleInputChange}
+                                type="tel"
+                                maxLength={10}
+                                className={errors.registeredNumber ? "border-danger" : ""}
+                              />
+                              {gstMobileAutofilled && (
+                                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-1 flex items-center gap-1">
+                                  <FiCheckCircle size={12} /> Auto-filled from verified GST record
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="mt-2">
+                              <CustomInput
+                                type="checkbox"
+                                name="useSameWhatsapp"
+                                options={sameWhatsappOptions}
+                                value={useSameWhatsapp ? "same" : ""}
+                                checked={useSameWhatsapp ? ["same"] : []}
+                                onChange={handleSameWhatsappToggle}
+                                customCheckbox={true}
+                              />
+                            </div>
+
+                            {!useSameWhatsapp && (
+                              <CustomInput
+                                label={t("su_wa_lbl")}
+                                name="whatsappNumber"
+                                placeholder={t("su_wa_ph")}
+                                value={formData.whatsappNumber}
+                                onChange={handleInputChange}
+                                type="tel"
+                                maxLength={10}
+                                className={errors.whatsappNumber ? "border-danger" : ""}
+                              />
+                            )}
+
+                            {useSameWhatsapp && formData.registeredNumber && (
+                              <div className="text-sm text-text-secondary mt-1">
+                                <FiInfo className="inline mr-1" size={14} />
+                                {t("su_otp_will_send", { num: formData.registeredNumber })}
+                              </div>
+                            )}
+
+                            {/* 4. Email Address (entered manually; recommend GSTIN-registered email) */}
+                            <div>
+                              <p className="text-[11px] font-medium text-blue-700 dark:text-blue-400 mb-1 flex items-center gap-1">
+                                <FiInfo size={12} /> Please enter the email address registered with your GSTIN.
+                              </p>
+                              <CustomInput
+                                label={t("su_email_pm_lbl")}
+                                name="epcEmail"
+                                placeholder={t("su_email_pm_ph")}
+                                value={formData.epcEmail}
+                                onChange={handleInputChange}
+                                type="email"
+                                className={errors.epcEmail ? "border-danger" : ""}
+                              />
+                              {errors.epcEmail && (
+                                <p className="text-xs text-danger mt-1">{errors.epcEmail}</p>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
                     )}
 
-                    {/* Predefined EPC Mobile / WhatsApp Field */}
+                    {/* Predefined EPC: GSTIN -> Auto-filled Mobile -> Email */}
                     {!isCustomEpc && formData.stateId && userType === 'predefined' && (
                       <div className="space-y-3">
-                        <CustomInput
-                          label={t("su_mob_sms_lbl")}
-                          name="whatsappNumber"
-                          placeholder={t("su_mob_sms_ph")}
-                          value={formData.whatsappNumber}
-                          onChange={handleInputChange}
-                          type="tel"
-                          maxLength={10}
-                          className={errors.whatsappNumber ? "border-danger" : ""}
-                        />
                         {selectedEpcData && !selectedEpcData.has_gstin && (
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between">
@@ -1824,19 +1995,75 @@ export default function SignUp() {
                                   ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300'
                                   : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-300'
                                 }`}>
-                                <div>
+                                <div className="space-y-0.5">
                                   <span className="font-bold block">
                                     {gstVerifyStatus.valid ? t("su_ekyc_verified_lbl") : t("su_ekyc_failed_lbl")}
                                   </span>
-                                  <span className="text-[11px] leading-tight block mt-0.5">
+                                  <span className="text-[11px] leading-tight block">
                                     {gstVerifyStatus.valid && gstVerifyStatus.trade_name ? t("su_trade_prefix", { name: gstVerifyStatus.trade_name }) : gstVerifyStatus.message}
                                   </span>
+                                  {gstVerifyStatus.valid && gstVerifyStatus.epc_experience_label && (
+                                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${gstVerifyStatus.verified_epc_subtype === 'experienced'
+                                          ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                                          : gstVerifyStatus.verified_epc_subtype === 'new'
+                                            ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                        }`}>
+                                        {gstVerifyStatus.epc_experience_label}
+                                      </span>
+                                      {gstVerifyStatus.date_of_registration && (
+                                        <span className="text-[10px] opacity-80">
+                                          GST Reg: {new Date(`${gstVerifyStatus.date_of_registration}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                                 <span className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded border shrink-0 ${gstVerifyStatus.valid ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-rose-100 text-rose-800 border-rose-300'
                                   }`}>
                                   {gstVerifyStatus.valid ? t("su_valid_badge") : t("su_invalid_badge")}
                                 </span>
                               </div>
+                            )}
+                          </div>
+                        )}
+                        <div>
+                          <CustomInput
+                            label={t("su_mob_sms_lbl")}
+                            name="whatsappNumber"
+                            placeholder={t("su_mob_sms_ph")}
+                            value={formData.whatsappNumber}
+                            onChange={handleInputChange}
+                            type="tel"
+                            maxLength={10}
+                            className={errors.whatsappNumber ? "border-danger" : ""}
+                          />
+                          {gstMobileAutofilled && (
+                            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-1 flex items-center gap-1">
+                              <FiCheckCircle size={12} /> Auto-filled from verified GST record
+                            </p>
+                          )}
+                        </div>
+                        {selectedEpcData && !showEmailDropdown && (
+                          <div>
+                            {!selectedEpcData.email && (
+                              <p className="text-[11px] font-medium text-blue-700 dark:text-blue-400 mb-1 flex items-center gap-1">
+                                <FiInfo size={12} /> Please enter the email address registered with your GSTIN.
+                              </p>
+                            )}
+                            <CustomInput
+                              label={selectedEpcData.email ? t("su_email_lbl") : t("su_email_pm_lbl")}
+                              name="epcEmail"
+                              placeholder={t("su_email_pm_ph")}
+                              value={selectedEpcData.email || formData.epcEmail}
+                              onChange={selectedEpcData.email ? undefined : handleInputChange}
+                              disabled={Boolean(selectedEpcData.email)}
+                              type="email"
+                              className={errors.epcEmail ? "border-danger" : ""}
+                            />
+                            {errors.epcEmail && !selectedEpcData.email && (
+                              <p className="text-xs text-danger mt-1">{errors.epcEmail}</p>
                             )}
                           </div>
                         )}
@@ -2389,6 +2616,99 @@ export default function SignUp() {
           </div>
         </div>
       )}
+
+      {/* GSTIN Company Name Mismatch Warning Popup (Non-blocking — user may verify or continue) */}
+      <Dialog
+        isOpen={nameMismatchModal.open}
+        onClose={() => setNameMismatchModal((prev) => ({ ...prev, open: false }))}
+        title="Company Name Mismatch Check"
+        size="md"
+        footer={
+          <div className="flex flex-col-reverse sm:flex-row gap-2.5 w-full justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setNameMismatchModal((prev) => ({ ...prev, open: false }));
+                setSelectedEpcName("");
+                setSelectedEpcData(null);
+                setFormData((prev) => ({ ...prev, epcName: "", epcId: "" }));
+              }}
+              className="px-4 py-2.5 rounded-xl text-xs font-bold border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 cursor-pointer"
+            >
+              Change Company Name
+            </button>
+            <button
+              type="button"
+              onClick={() => setNameMismatchModal((prev) => ({ ...prev, open: false }))}
+              className="px-5 py-2.5 rounded-xl text-xs font-bold bg-primary hover:opacity-90 text-white cursor-pointer"
+            >
+              Close &amp; Continue Anyway
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-sm text-text-secondary">
+          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200">
+            <FiInfo className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" />
+            <p className="text-xs leading-relaxed">
+              The company name you selected from the list does not match the legal/trade name registered for this GSTIN. Please check if you accidentally selected another company. You can still close this popup and continue if it is intentional.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3">
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Selected From List</div>
+              <div className="text-sm font-bold text-text-primary mt-0.5">{nameMismatchModal.selectedName}</div>
+            </div>
+            <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">GSTIN Legal Name (Verified)</div>
+              <div className="text-sm font-bold text-emerald-900 dark:text-emerald-100 mt-0.5">{nameMismatchModal.legalName}</div>
+              {nameMismatchModal.tradeName && (
+                <div className="text-xs text-emerald-700 dark:text-emerald-300 mt-1">
+                  Trade Name: <strong>{nameMismatchModal.tradeName}</strong>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* GSTIN-Registered Mobile Number Mismatch Error Popup (Shows Last 3 Digits Only) */}
+      <Dialog
+        isOpen={mobileMismatchModal.open}
+        onClose={() => setMobileMismatchModal((prev) => ({ ...prev, open: false }))}
+        title="Mobile Number Not Registered With GSTIN"
+        size="md"
+        footer={
+          <div className="flex justify-end w-full">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMismatchModal((prev) => ({ ...prev, open: false }));
+                setCurrentStep(1);
+              }}
+              className="px-5 py-2.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+            >
+              Update Mobile Number
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-sm text-text-secondary">
+          <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200 text-xs leading-relaxed">
+            The mobile number you entered{mobileMismatchModal.enteredMobile ? ` (+91 ${mobileMismatchModal.enteredMobile})` : ''} is <strong>not registered</strong> with this GSTIN. Please enter the mobile number linked to your GSTIN to receive the OTP.
+          </div>
+          {mobileMismatchModal.last3 && (
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-center">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                GSTIN-Registered Mobile Number Ends With
+              </div>
+              <div className="text-2xl font-black tracking-[0.18em] text-text-primary mt-1 font-mono">
+                XXXX XXX {mobileMismatchModal.last3}
+              </div>
+            </div>
+          )}
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -3,15 +3,6 @@ import { createPortal } from "react-dom";
 import { Listbox, Transition } from "@headlessui/react";
 import { FaChevronDown, FaCheck, FaSearch, FaTimes } from "react-icons/fa";
 
-// Debounce utility
-const debounce = (fn, delay) => {
-  let timer;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), delay);
-  };
-};
-
 export default function DropdownWithSearchInput({
   label,
   value,
@@ -27,7 +18,6 @@ export default function DropdownWithSearchInput({
   sheetTitle,
 }) {
   const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [openUp, setOpenUp] = useState(false);
   const [portalOpen, setPortalOpen] = useState(false);
   const [isMobileView, setIsMobileView] = useState(
@@ -38,19 +28,24 @@ export default function DropdownWithSearchInput({
   const buttonRef = useRef(null);
   const optionsRef = useRef(null);
   const portalMenuRef = useRef(null);
+  const searchInputRef = useRef(null);
   const observerRef = useRef(null);
   const loadingRef = useRef(null);
 
-  const debouncedSetQuery = useMemo(
-    () => debounce((q) => setDebouncedQuery(q), 150),
-    []
-  );
-
   const handleQueryChange = useCallback((e) => {
-    const q = e.target.value;
-    setQuery(q);
-    debouncedSetQuery(q);
-  }, [debouncedSetQuery]);
+    setQuery(e.target.value);
+  }, []);
+
+  const handleSearchKeyDown = useCallback((e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (e.key !== "Escape" && e.key !== "Tab") {
+      e.stopPropagation();
+    }
+  }, []);
 
   // Recursively get text from JSX/React components
   const getTextFromNode = useCallback((node) => {
@@ -66,12 +61,26 @@ export default function DropdownWithSearchInput({
     return '';
   }, []);
 
-  // 🔍 Filter options by search text
+  // Instant ranked auto-suggest filter (prefix matches first, then word-start, then substring)
   const filteredOptions = useMemo(() => {
-    if (!debouncedQuery.trim()) return options;
-    const lower = debouncedQuery.toLowerCase();
-    return options.filter((opt) => getTextFromNode(opt.text).toLowerCase().includes(lower));
-  }, [options, debouncedQuery, getTextFromNode]);
+    const trimmed = query.trim().toLowerCase();
+    if (!trimmed) return options;
+    const starts = [];
+    const wordStarts = [];
+    const contains = [];
+    for (let i = 0; i < options.length; i++) {
+      const opt = options[i];
+      const raw = typeof opt.searchable === 'string'
+        ? opt.searchable
+        : getTextFromNode(opt.text).toLowerCase();
+      const idx = raw.indexOf(trimmed);
+      if (idx === -1) continue;
+      if (idx === 0) starts.push(opt);
+      else if (raw[idx - 1] === ' ' || raw[idx - 1] === '-' || raw[idx - 1] === '/') wordStarts.push(opt);
+      else contains.push(opt);
+    }
+    return starts.concat(wordStarts, contains);
+  }, [options, query, getTextFromNode]);
 
   const selectedOption = useMemo(() => 
     options.find((opt) => opt.value === value),
@@ -84,7 +93,7 @@ export default function DropdownWithSearchInput({
     if (optionsRef.current) {
       optionsRef.current.scrollTop = 0;
     }
-  }, [debouncedQuery]);
+  }, [query]);
 
   // Get visible options based on visibleCount
   const visibleOptions = useMemo(() => {
@@ -127,7 +136,6 @@ export default function DropdownWithSearchInput({
   // Reset query when dropdown closes
   const handleAfterLeave = useCallback(() => {
     setQuery("");
-    setDebouncedQuery("");
     setVisibleCount(30);
   }, []);
 
@@ -209,13 +217,31 @@ export default function DropdownWithSearchInput({
     <div className="sticky top-0 z-10 bg-surface border-b border-border p-2.5 flex items-center gap-2 shrink-0">
       <FaSearch className="text-text-secondary text-xs shrink-0" />
       <input
+        ref={searchInputRef}
         type="text"
         value={query}
         onChange={handleQueryChange}
+        onKeyDown={handleSearchKeyDown}
+        onMouseDown={(e) => e.stopPropagation()}
         placeholder={searchPlaceholder}
         className="w-full text-sm bg-transparent outline-none text-text-primary placeholder-text-secondary"
         onClick={(e) => e.stopPropagation()}
+        autoComplete="off"
       />
+      {query && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setQuery("");
+            searchInputRef.current?.focus();
+          }}
+          className="text-text-secondary hover:text-text-primary p-0.5 cursor-pointer"
+          aria-label="Clear search"
+        >
+          <FaTimes className="text-xs" />
+        </button>
+      )}
       {filteredOptions.length > 0 && (
         <span className="text-xs text-text-secondary bg-surface-hover px-2 py-0.5 rounded-full shrink-0 border border-border">
           {filteredOptions.length}
@@ -396,6 +422,14 @@ export default function DropdownWithSearchInput({
             }
           }, [open]);
 
+          // eslint-disable-next-line react-hooks/rules-of-hooks
+          useEffect(() => {
+            if (open && typeof window !== "undefined" && window.innerWidth >= 640) {
+              const raf = requestAnimationFrame(() => searchInputRef.current?.focus());
+              return () => cancelAnimationFrame(raf);
+            }
+          }, [open]);
+
           return (
             <div className="relative">
               <Listbox.Button
@@ -427,17 +461,35 @@ export default function DropdownWithSearchInput({
                   max-h-64 overflow-auto scrollbar-hover ${openUp ? "bottom-full mb-1" : "mt-1"}`}
                   static
                 >
-                  {/* 🔍 Search box - sticky at top */}
+                  {/* Search box - sticky at top (stop keydown so Listbox typeahead does not steal typing/space) */}
                   <div className="sticky top-0 z-10 bg-surface border-b border-border p-2 flex items-center gap-2">
                     <FaSearch className="text-text-secondary text-xs shrink-0" />
                     <input
+                      ref={searchInputRef}
                       type="text"
                       value={query}
                       onChange={handleQueryChange}
+                      onKeyDown={handleSearchKeyDown}
+                      onMouseDown={(e) => e.stopPropagation()}
                       placeholder={searchPlaceholder}
                       className="w-full text-sm bg-transparent outline-none text-text-primary placeholder-text-secondary"
                       onClick={(e) => e.stopPropagation()}
+                      autoComplete="off"
                     />
+                    {query && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQuery("");
+                          searchInputRef.current?.focus();
+                        }}
+                        className="text-text-secondary hover:text-text-primary p-0.5 cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <FaTimes className="text-xs" />
+                      </button>
+                    )}
                     {filteredOptions.length > 0 && (
                       <span className="text-xs text-text-secondary bg-gray-100 px-2 py-1 rounded-full shrink-0">
                         {filteredOptions.length}

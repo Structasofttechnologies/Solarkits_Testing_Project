@@ -125,6 +125,7 @@ schema.index({ status: 1, deleted_at: 1 });
 schema.index({ email: 1, deleted_at: 1 });
 schema.index({ whatsapp: 1, deleted_at: 1 });
 schema.index({ created_at: -1 });
+schema.index({ deleted_at: 1, created_at: -1 });
 
 schema.virtual('id').get(function () { return this._id; });
 module.exports = india_solarshop_db.model('epc_accounts', schema);

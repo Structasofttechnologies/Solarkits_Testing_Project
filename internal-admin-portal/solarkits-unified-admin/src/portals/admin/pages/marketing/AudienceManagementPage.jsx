@@ -1402,7 +1402,7 @@ export default function AudienceManagementPage() {
 
             <div className="overflow-x-auto max-h-[560px]">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase tracking-wider font-bold sticky top-0 z-10 backdrop-blur-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase tracking-wider font-bold sticky top-0 z-10">
                   <tr>
                     <th className="p-3 pl-4">EPC Company &amp; Contact</th>
                     <th className="p-3">Cluster, District &amp; State</th>
@@ -1659,7 +1659,7 @@ export default function AudienceManagementPage() {
 
       {/* ── Territory EPC Details Modal (View button / View All EPC Details) ── */}
       {detailsModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-5xl max-h-[86vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
               <div>

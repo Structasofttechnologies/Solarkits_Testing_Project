@@ -315,6 +315,9 @@ app.use((req, res, next) => {
       scopes.add('clusters');
       scopes.add('cluster_pricing');
     }
+    if (url.includes('/website-content') || url.includes('/website-configurations')) {
+      scopes.add('website_config');
+    }
     if (url.includes('/feature-flag') || url.includes('/flag') || url.includes('/setting') || url.includes('/config')) {
       scopes.add('feature_flags');
       if (!isMarketingRoute) {

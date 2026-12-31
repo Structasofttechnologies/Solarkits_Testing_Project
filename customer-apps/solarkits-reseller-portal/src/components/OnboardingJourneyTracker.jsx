@@ -193,7 +193,7 @@ export default function OnboardingJourneyTracker({ reseller, onRefresh }) {
     {
       num: 1,
       title: "Lead & GST Verification",
-      subtitle: isGstVerified ? "QuickeKYC Authenticated" : "GSTIN Linked",
+      subtitle: isGstVerified ? "GSTIN Verified" : "GSTIN Linked",
       status: "completed",
       statusText: "Verified",
       icon: FiShield,

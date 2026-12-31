@@ -871,7 +871,7 @@ const verify_gst_public = async (req, res) => {
       return res.status(200).json({
         status: 'success',
         success: true,
-        message: 'GSTIN successfully verified via QuickKYC.',
+        message: 'GSTIN successfully verified.',
         data: {
           gstin: cleanGstin,
           legal_name: result.legal_name,

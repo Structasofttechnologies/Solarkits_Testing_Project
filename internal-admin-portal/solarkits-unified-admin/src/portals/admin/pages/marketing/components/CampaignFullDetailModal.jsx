@@ -129,16 +129,18 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
 
           <div className="flex items-center gap-3 self-start sm:self-center shrink-0">
             {(() => {
-              const ratios = campaign.conversion_ratios || journeySummary.conversion_ratios || null;
-              const readCt = Number(ratios?.read_count ?? (journeySummary.read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length));
+              const ratios = journeySummary.conversion_ratios || campaign.conversion_ratios || null;
+              const rawReadCt = Number(ratios?.read_count ?? journeySummary.read ?? campaign.stats?.opened_or_read ?? 0);
+              const effReadCt = Number(ratios?.effective_read_count ?? Math.max(rawReadCt, Number(ratios?.unique_clickers ?? journeySummary.clicked_users ?? 0)));
               const uniqClk = Number(ratios?.unique_clickers ?? journeySummary.clicked_users ?? 0);
               const totClk = Number(ratios?.total_cta_clicks ?? journeySummary.total_cta_clicks ?? 0);
-              const uniquePct = ratios?.read_to_cta_unique_pct ?? (readCt > 0 ? Number(((uniqClk / readCt) * 100).toFixed(1)) : 0);
-              const totalPct = ratios?.read_to_cta_total_pct ?? (readCt > 0 ? Number(((totClk / readCt) * 100).toFixed(1)) : 0);
+              const uniquePct = ratios?.read_to_cta_unique_pct ?? (effReadCt > 0 ? Number(((uniqClk / effReadCt) * 100).toFixed(1)) : 0);
+              const totalPct = ratios?.read_to_cta_total_pct ?? (effReadCt > 0 ? Number(((totClk / effReadCt) * 100).toFixed(1)) : 0);
+              const gapCt = Number(ratios?.clickers_without_read_receipt ?? Math.max(0, uniqClk - rawReadCt));
               return (
                 <div
                   className="px-3 py-1.5 rounded-2xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-right"
-                  title={`Unique Read → CTA Click: ${uniqClk}/${readCt} (${uniquePct}%). Total Clicks / Read: ${totClk}/${readCt} (${totalPct}%).${ratios?.read_receipts_gap ? ' Note: includes clicks from users with read receipts turned off.' : ''}`}
+                  title={`Unique Read → CTA Click: ${uniqClk}/${effReadCt} (${uniquePct}%). Confirmed read receipts: ${rawReadCt}.${gapCt > 0 ? ` Includes ${gapCt} clicker(s) with WhatsApp read receipts turned off.` : ''}`}
                 >
                   <div className="text-[9.5px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300">
                     Read → CTA Conv.
@@ -146,11 +148,11 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                   <div className="text-base font-black text-violet-900 dark:text-white leading-tight">
                     {uniquePct}%
                     <span className="text-[10px] font-semibold text-violet-600 dark:text-violet-300 ml-1">
-                      ({uniqClk}/{readCt})
+                      ({uniqClk}/{effReadCt})
                     </span>
                   </div>
                   <div className="text-[9.5px] text-violet-600/80 dark:text-violet-300/80 font-semibold">
-                    Total clicks: {totalPct}%
+                    {gapCt > 0 ? `Total clicks: ${totalPct}% • ${gapCt} w/o receipt` : `Total clicks: ${totalPct}%`}
                   </div>
                 </div>
               );
@@ -185,25 +187,30 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                 <div className="p-3 rounded-2xl bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/50">
                   <div className="text-[10px] font-bold uppercase text-cyan-600">Sent</div>
                   <div className="text-xl font-black text-cyan-900 dark:text-white mt-0.5">
-                    {(campaign.stats?.sent ?? userJourneys.filter((u) => !['queued', 'failed'].includes(u.delivery_status)).length).toLocaleString('en-IN')}
+                    {Number(journeySummary.sent ?? campaign.stats?.messages_sent ?? userJourneys.filter((u) => !['queued', 'failed', 'unsubscribed', 'skipped_unsubscribed'].includes(u.delivery_status)).length).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50">
                   <div className="text-[10px] font-bold uppercase text-blue-600">Delivered</div>
                   <div className="text-xl font-black text-blue-900 dark:text-white mt-0.5">
-                    {(campaign.stats?.delivered ?? journeySummary.delivered ?? 0).toLocaleString('en-IN')}
+                    {Number(journeySummary.delivered ?? campaign.stats?.delivered ?? 0).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/50">
                   <div className="text-[10px] font-bold uppercase text-teal-600">Read</div>
                   <div className="text-xl font-black text-teal-900 dark:text-white mt-0.5">
-                    {(campaign.stats?.read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length).toLocaleString('en-IN')}
+                    {Number(journeySummary.read ?? campaign.stats?.opened_or_read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length).toLocaleString('en-IN')}
                   </div>
+                  {(journeySummary.conversion_ratios?.clickers_without_read_receipt || 0) > 0 && (
+                    <div className="text-[9.5px] font-semibold text-teal-600/80 dark:text-teal-300/80 mt-0.5">
+                      +{journeySummary.conversion_ratios.clickers_without_read_receipt} clicked (receipt off)
+                    </div>
+                  )}
                 </div>
                 <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50">
                   <div className="text-[10px] font-bold uppercase text-rose-600">Failed</div>
                   <div className="text-xl font-black text-rose-700 dark:text-rose-300 mt-0.5">
-                    {(campaign.stats?.failed ?? userJourneys.filter((u) => u.delivery_status === 'failed').length).toLocaleString('en-IN')}
+                    {Number(journeySummary.failed ?? campaign.stats?.failed ?? userJourneys.filter((u) => u.delivery_status === 'failed').length).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/50">

@@ -221,7 +221,7 @@ export default function Login() {
 
       const res = await axios.post(`${API_URL}/india/v1/auth/login`, payload, {
         signal: abortControllerRef.current.signal,
-        timeout: 10000,
+        timeout: 0,
         withCredentials: true,
       });
 
@@ -271,7 +271,7 @@ export default function Login() {
 
       const res = await axios.post(`${API_URL}/india/v1/auth/login-pin`, payload, {
         signal: abortControllerRef.current.signal,
-        timeout: 10000,
+        timeout: 0,
         withCredentials: true,
       });
 

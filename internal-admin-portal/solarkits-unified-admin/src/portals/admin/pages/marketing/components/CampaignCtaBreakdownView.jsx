@@ -39,15 +39,17 @@ const renderDeviceBadge = (device) => {
 };
 
 export default function CampaignCtaBreakdownView({ ctaAnalytics, conversionRatios = null }) {
-  const totalClicks = Number(ctaAnalytics?.total_clicks || 0);
-  const uniqueClickers = Number(ctaAnalytics?.unique_clickers || 0);
+  const totalClicks = Number(conversionRatios?.total_cta_clicks ?? ctaAnalytics?.total_clicks ?? 0);
+  const uniqueClickers = Number(conversionRatios?.unique_clickers ?? ctaAnalytics?.unique_clickers ?? 0);
   const byCta = Array.isArray(ctaAnalytics?.by_cta) ? ctaAnalytics.by_cta : [];
   const userClicks = Array.isArray(ctaAnalytics?.user_clicks) ? ctaAnalytics.user_clicks : [];
   const maxCtaClicks = Math.max(1, ...byCta.map((b) => Number(b.clicks || 0)));
-  const readCount = Number(conversionRatios?.read_count || 0);
-  const deliveredCount = Number(conversionRatios?.delivered_count || 0);
-  const readToCtaUnique = Number(conversionRatios?.read_to_cta_unique_pct ?? (readCount > 0 ? ((uniqueClickers / readCount) * 100).toFixed(1) : 0));
-  const readToCtaTotal = Number(conversionRatios?.read_to_cta_total_pct ?? (readCount > 0 ? ((totalClicks / readCount) * 100).toFixed(1) : 0));
+  const rawReadCount = Number(conversionRatios?.read_count || 0);
+  const effectiveReadCount = Number(conversionRatios?.effective_read_count ?? Math.max(rawReadCount, uniqueClickers));
+  const gapCount = Number(conversionRatios?.clickers_without_read_receipt ?? Math.max(0, uniqueClickers - rawReadCount));
+  const deliveredCount = Number(conversionRatios?.effective_delivered_count ?? conversionRatios?.delivered_count ?? 0);
+  const readToCtaUnique = Number(conversionRatios?.read_to_cta_unique_pct ?? (effectiveReadCount > 0 ? ((uniqueClickers / effectiveReadCount) * 100).toFixed(1) : 0));
+  const readToCtaTotal = Number(conversionRatios?.read_to_cta_total_pct ?? (effectiveReadCount > 0 ? ((totalClicks / effectiveReadCount) * 100).toFixed(1) : 0));
   const deliveredToCta = Number(conversionRatios?.delivered_to_cta_pct ?? (deliveredCount > 0 ? ((uniqueClickers / deliveredCount) * 100).toFixed(1) : 0));
 
   if (byCta.length === 0 && userClicks.length === 0) {
@@ -76,12 +78,17 @@ export default function CampaignCtaBreakdownView({ ctaAnalytics, conversionRatio
           <div className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Unique Users Clicked</div>
           <div className="text-xl font-black text-emerald-900 dark:text-white mt-0.5">{uniqueClickers.toLocaleString('en-IN')}</div>
         </div>
-        <div className="p-3 rounded-xl bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800/60" title="Unique users who clicked CTA divided by recipients who read the message (includes read-receipt-off clicks if any).">
+        <div className="p-3 rounded-xl bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800/60" title={`Unique clickers / effective read (${uniqueClickers}/${effectiveReadCount}). Confirmed read receipts: ${rawReadCount}.${gapCount > 0 ? ` Includes ${gapCount} clicker(s) with read receipts turned off.` : ''}`}>
           <div className="text-[10px] font-bold uppercase text-violet-600 dark:text-violet-400">Read → CTA %</div>
           <div className="text-xl font-black text-violet-900 dark:text-white mt-0.5">{readToCtaUnique}%</div>
           <div className="text-[10px] text-violet-600/80 dark:text-violet-300 font-semibold">
-            {uniqueClickers}/{readCount} read • Total: {readToCtaTotal}%
+            {uniqueClickers}/{effectiveReadCount} read • Total: {readToCtaTotal}%
           </div>
+          {gapCount > 0 && (
+            <div className="text-[9.5px] text-violet-500 font-semibold mt-0.5">
+              ({rawReadCount} receipts + {gapCount} receipt-off clicks)
+            </div>
+          )}
         </div>
         <div className="p-3 rounded-xl bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/60">
           <div className="text-[10px] font-bold uppercase text-cyan-600 dark:text-cyan-400">Delivered → CTA (CTR)</div>

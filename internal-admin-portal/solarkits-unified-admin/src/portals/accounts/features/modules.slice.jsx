@@ -49,7 +49,7 @@ export const fetchUserModules = createAsyncThunk(
       const authHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
       const res = await axios.get(`${import.meta.env.VITE_ACCOUNT_API_URL || import.meta.env.VITE_API_URL}/user-modules`, {
         headers: { Authorization: authHeader },
-        timeout: 10000,
+        timeout: 0,
       });
 
       const modules = res.data?.data || [];

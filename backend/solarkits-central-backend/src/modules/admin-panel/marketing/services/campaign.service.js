@@ -1055,17 +1055,61 @@ const dispatchCampaignRecipientJob = async (jobDoc) => {
 
   const errMessage = errors.join(' | ');
   const errCode = emailRes?.errorCode || waRes?.errorCode || 'DELIVERY_FAILED';
+  const errCodeStr = String(errCode || '').trim();
+  const isPaymentIssue131042 = errCodeStr === 'META_131042' || errCodeStr === '131042' || /unsettled payments|business eligibility payment issue/i.test(errMessage);
+  const isFreqCap131049 = errCodeStr === 'META_131049' || errCodeStr === '131049' || errCodeStr === 'META_FREQUENCY_CAP_BACKOFF';
+  const isNonRetryable = [
+    'INVALID_RECIPIENT', 'INVALID_PHONE', 'NO_EMAIL_PROVIDER_CONFIGURED', 'MISSING_RESEND_KEY',
+    'RESEND_KEY_DECRYPT_ERROR', 'MISSING_SMTP_CREDENTIALS', 'MISSING_META_CREDENTIALS',
+    'SENDER_NOT_AVAILABLE', 'SENDER_CONFIG_ERROR', 'OPTED_OUT', 'QUIET_HOURS',
+    'META_131042', '131042', 'META_131049', '131049', 'META_FREQUENCY_CAP_BACKOFF', 'DAILY_NUMBER_CAP_REACHED'
+  ].includes(errCodeStr);
+  const isRateLimitErr = ['HTTP_429', 'rate_limit_exceeded', 'too_many_requests', 'META_130429', 'META_80007', 'META_131056'].includes(errCodeStr);
+  const retryAttemptNum = Number(jobDoc?.attempt || 1);
+  const effectiveMaxAttempts = isRateLimitErr ? Math.max(5, Number(jobDoc?.max_attempts || 5)) : Number(jobDoc?.max_attempts || 3);
+  const willRetry = !isPaymentIssue131042 && !isNonRetryable && retryAttemptNum < effectiveMaxAttempts;
+
+  if (willRetry) {
+    // Keep recipient queued so the next retry attempt in emailQueueService actually executes instead of skipping!
+    await updateRecipientDoc({
+      error_code: errCode,
+      error_message: `${errMessage} (retrying ${retryAttemptNum}/${effectiveMaxAttempts})`
+    });
+    return {
+      success: false,
+      provider: emailRes?.provider || waRes?.provider || null,
+      errorCode: errCode,
+      retryAfterSec: emailRes?.retryAfterSec || waRes?.retryAfterSec || null,
+      error: errMessage
+    };
+  }
+
   await updateRecipientDoc({
     status: 'failed',
     error_code: errCode,
-    error_message: errMessage
+    error_message: isPaymentIssue131042
+      ? `Meta Billing / Payment Issue (131042): WhatsApp Business account has unsettled payments. Clear dues in Meta Business Billing Hub. (${errMessage})`
+      : errMessage
   });
   const incFail = { 'stats.failed': 1 };
   if (emailRes && !emailRes.success) incFail['delivery_summary.email_failed'] = 1;
   if (waRes && !waRes.success) incFail['delivery_summary.wa_failed'] = 1;
+  const campSet = {};
+  if (isPaymentIssue131042) {
+    campSet.status = 'paused';
+    campSet.pause_reason = 'META_PAYMENT_ISSUE';
+    campSet.last_error = `Meta Billing / Payment Issue (131042): WhatsApp Business account has unsettled payments. Campaign auto-paused — clear dues in Meta Business Billing Hub to resume.`;
+    emailQueueService.clearCampaignJobs(campaign._id);
+    _campaignMetaCache.delete(String(campaign._id));
+  } else if (!isFreqCap131049) {
+    campSet.last_error = errMessage;
+  }
   await MarketingCampaign.updateOne(
     { _id: campaign._id },
-    { $inc: incFail, $set: { last_error: errMessage } }
+    {
+      $inc: incFail,
+      ...(Object.keys(campSet).length > 0 ? { $set: campSet } : {})
+    }
   ).catch(() => {});
   syncVersion.bump('campaigns');
 
@@ -1097,9 +1141,13 @@ const finalizeCampaignIfComplete = async (campaignId) => {
   );
   if (!computed) return;
 
-  const lastFailedDoc = await MarketingDeliveryLog.findOne({ campaign_id: latest._id, status: 'failed' })
+  const lastSystemicFailedDoc = await MarketingDeliveryLog.findOne({
+    campaign_id: latest._id,
+    status: 'failed',
+    error_code: { $nin: ['131049', 'META_131049', 'META_FREQUENCY_CAP_BACKOFF'] }
+  })
     .sort({ dispatched_at: -1 })
-    .select('error_message')
+    .select('error_code error_message')
     .lean()
     .catch(() => null);
 
@@ -1110,12 +1158,21 @@ const finalizeCampaignIfComplete = async (campaignId) => {
     'stats.failed': computed.failed,
     'stats.unsubscribed': computed.unsubscribed,
     delivery_summary: computed.delivery_summary,
-    last_error: computed.failed > 0 ? (lastFailedDoc?.error_message || null) : null
+    last_error: computed.failed > 0 ? (lastSystemicFailedDoc?.error_message || null) : null
   };
 
   let resetRecurring = false;
+  let completedRunSnapshot = null;
   if (latest.status === 'running' && computed.queued === 0) {
     _campaignMetaCache.delete(String(latest._id));
+    completedRunSnapshot = {
+      completed_at: new Date(),
+      messages_sent: computed.messages_sent,
+      delivered: computed.delivered,
+      opened_or_read: computed.opened_or_read,
+      failed: computed.failed,
+      unsubscribed: computed.unsubscribed
+    };
     if (latest.send_mode === 'recurring') {
       const nextDate = computeNextRunAtUtc({
         repeatFrequency: latest.repeat_frequency || 'daily',
@@ -1136,7 +1193,23 @@ const finalizeCampaignIfComplete = async (campaignId) => {
     }
   }
 
-  await MarketingCampaign.updateOne({ _id: latest._id }, { $set: updateSet });
+  const updateOps = { $set: updateSet };
+  if (completedRunSnapshot) {
+    // Save per-run summary into the latest run_history entry before resetting recurring recipients
+    updateOps.$push = {
+      run_history: {
+        $each: [{
+          run_number: Number(latest.run_count || 1),
+          run_type: 'launch',
+          started_at: latest.last_run_at || new Date(),
+          recipients_count: computed.messages_sent + computed.failed + computed.unsubscribed,
+          ...completedRunSnapshot
+        }],
+        $slice: -30
+      }
+    };
+  }
+  await MarketingCampaign.updateOne({ _id: latest._id }, updateOps);
 
   // Reset non-suppressed recipients server-side (external updateMany or legacy arrayFilters)
   if (resetRecurring) {

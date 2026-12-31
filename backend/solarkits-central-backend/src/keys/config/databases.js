@@ -74,7 +74,7 @@ if (!MONGODB_URI) {
   mongoose.connect(MONGODB_URI, {
     serverSelectionTimeoutMS: 30000,
     connectTimeoutMS: 30000,
-    socketTimeoutMS: 60000,
+    socketTimeoutMS: 120000,
     maxPoolSize: 25,
     minPoolSize: 5,
     maxIdleTimeMS: 30000,

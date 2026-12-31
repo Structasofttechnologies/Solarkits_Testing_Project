@@ -41,15 +41,15 @@ const ms_conversion = (time) => {
     return map[unit] ? value * map[unit] : null;
 };
 
-const REFRESH_EXP = () => process.env.AUTH_JWT_REFRESH_EXPIRES || '7d';
-const ACCESS_EXP  = () => process.env.AUTH_JWT_ACCESS_EXPIRES  || process.env.AUTH_JWT_EXPIRES || '17m';
+const REFRESH_EXP = () => process.env.AUTH_JWT_REFRESH_EXPIRES || '3h';
+const ACCESS_EXP  = () => process.env.AUTH_JWT_ACCESS_EXPIRES  || process.env.AUTH_JWT_EXPIRES || '3h';
 
 const set_refresh_cookie = (res, token) => {
     res.cookie('supplier_refresh_token', token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-        maxAge: ms_conversion(REFRESH_EXP()) || 7 * 24 * 60 * 60 * 1000,
+        maxAge: ms_conversion(REFRESH_EXP()) || 3 * 60 * 60 * 1000,
     });
 };
 
@@ -1039,7 +1039,7 @@ const gst_generate_otp = async (req, res) => {
 
         const apiKey = process.env.QUICKEKYC_API_KEY;
         if (!apiKey) {
-            return res.status(400).json({ status: 'error', message: 'QuickeKYC API key is not configured.' });
+            return res.status(400).json({ status: 'error', message: 'GSTIN verification service is not configured.' });
         }
 
         const baseUrl = 'https://api.quickekyc.com';
@@ -1064,7 +1064,7 @@ const gst_generate_otp = async (req, res) => {
             console.error('QuickeKYC generate-otp response was not JSON:', text);
             return res.status(response.status || 500).json({
                 status: 'error',
-                message: `QuickeKYC server returned non-JSON response (HTTP ${response.status}).`
+                message: `GSTIN verification service returned an invalid response (HTTP ${response.status}).`
             });
         }
         if (data.status !== 'success') {
@@ -1141,7 +1141,7 @@ const gst_submit_otp = async (req, res) => {
 
         const apiKey = process.env.QUICKEKYC_API_KEY;
         if (!apiKey) {
-            return res.status(400).json({ status: 'error', message: 'QuickeKYC API key is not configured.' });
+            return res.status(400).json({ status: 'error', message: 'GSTIN verification service is not configured.' });
         }
 
         const baseUrl = 'https://api.quickekyc.com';
@@ -1165,7 +1165,7 @@ const gst_submit_otp = async (req, res) => {
             console.error('QuickeKYC submit-otp response was not JSON:', text);
             return res.status(response.status || 500).json({
                 status: 'error',
-                message: `QuickeKYC server returned non-JSON response (HTTP ${response.status}).`
+                message: `GSTIN verification service returned an invalid response (HTTP ${response.status}).`
             });
         }
         if (resJson.status !== 'success' || !resJson.data) {

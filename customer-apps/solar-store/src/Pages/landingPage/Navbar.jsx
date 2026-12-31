@@ -1,3 +1,4 @@
+import FestivalAnnouncementBar from "../../Components/storefront/FestivalAnnouncementBar";
 import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
@@ -206,6 +207,7 @@ export default function Navbar({ headerConfig }) {
     }
   };
   const showAnnouncementStrip = headerConfig?.announcement_enabled !== false;
+  const [festivalActive, setFestivalActive] = useState(false);
   const announcementItems =
     headerConfig?.announcement_items && headerConfig.announcement_items.length > 0
       ? headerConfig.announcement_items
@@ -213,7 +215,8 @@ export default function Navbar({ headerConfig }) {
 
   return (
     <>
-      {showAnnouncementStrip && announcementItems.length > 0 && (
+      <FestivalAnnouncementBar site="solar-store" isLoggedIn={false} onActiveChange={setFestivalActive} />
+      {!festivalActive && showAnnouncementStrip && announcementItems.length > 0 && (
         <div className="bg-gradient-to-r from-primary-900 via-primary-700 to-primary-800 text-white text-xs font-medium overflow-hidden border-b border-primary-600/40 select-none">
           <div className="flex items-center justify-center">
             <div className="marquee-inner py-2 gap-8 flex items-center">

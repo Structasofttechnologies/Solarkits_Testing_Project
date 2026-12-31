@@ -50,10 +50,12 @@ const schema = new mongoose.Schema(
     subject_or_template: { type: String, default: null, trim: true },
     status: {
       type: String,
-      enum: ['queued', 'sent', 'delivered', 'failed', 'skipped_unsubscribed', 'simulated'],
+      enum: ['queued', 'sent', 'delivered', 'read', 'clicked', 'failed', 'skipped_unsubscribed', 'simulated'],
       required: true,
       index: true
     },
+    recipient_id: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+    clicked_at: { type: Date, default: null },
     simulated: { type: Boolean, default: false },
     message_id: { type: String, default: null, trim: true },
     error_code: { type: String, default: null, trim: true },

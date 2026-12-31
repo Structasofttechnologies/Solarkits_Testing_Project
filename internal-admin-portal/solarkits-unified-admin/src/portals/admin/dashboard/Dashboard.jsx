@@ -477,6 +477,12 @@ const menus = [
           path: "/admin-panel/website-configurations/solar-store",
           unique_id: "ADM_WEBSITE_SOLARSTORE"
         },
+        {
+          name: "Festival & Sale Banners",
+          icon: <FaGlobe />,
+          path: "/admin-panel/website-configurations/festivals",
+          unique_id: "ADM_WEBSITE_CONFIG"
+        },
         // {
         //   name: "Website EPC Leads",
         //   icon: <FiUsers />,
