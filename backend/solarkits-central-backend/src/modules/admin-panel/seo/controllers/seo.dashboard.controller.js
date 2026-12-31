@@ -1,4 +1,5 @@
-const { SeoHealthScore } = require('../models');
+const mongoose = require('mongoose');
+const { SeoHealthScore, SeoKeywordRanking } = require('../models');
 const { getOverviewDashboard } = require('../services/seoDashboard.service');
 const { ensureInitialSeoSetup } = require('../services/seoSeed.service');
 
@@ -16,6 +17,52 @@ exports.getOverview = async (req, res) => {
       endDate,
     });
     res.json({ status: 'success', data });
+  } catch (err) {
+    res.status(500).json({ status: 'error', message: err.message });
+  }
+};
+
+exports.getKeywords = async (req, res) => {
+  try {
+    const { websiteId, countryCode, maxPosition = '10', search = '', limit = '100' } = req.query;
+    const baseFilter = {};
+    if (websiteId && websiteId !== 'all' && mongoose.Types.ObjectId.isValid(websiteId)) {
+      baseFilter.websiteId = new mongoose.Types.ObjectId(websiteId);
+    }
+    if (countryCode && countryCode !== 'ALL') {
+      baseFilter.countryCode = String(countryCode).toUpperCase();
+    }
+
+    const filter = { ...baseFilter };
+    const maxPos = Number(maxPosition);
+    if (Number.isFinite(maxPos) && maxPos > 0) {
+      filter.position = { $gt: 0, $lte: maxPos };
+    }
+    if (search && String(search).trim()) {
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.query = { $regex: escaped, $options: 'i' };
+    }
+
+    const lim = Math.min(300, Math.max(10, Number(limit) || 100));
+
+    const [items, totalTop3, totalTop10, totalTop20, totalAll] = await Promise.all([
+      SeoKeywordRanking.find(filter)
+        .sort({ position: 1, clicks: -1, impressions: -1 })
+        .limit(lim)
+        .lean(),
+      SeoKeywordRanking.countDocuments({ ...baseFilter, position: { $gt: 0, $lte: 3 } }),
+      SeoKeywordRanking.countDocuments({ ...baseFilter, position: { $gt: 0, $lte: 10 } }),
+      SeoKeywordRanking.countDocuments({ ...baseFilter, position: { $gt: 0, $lte: 20 } }),
+      SeoKeywordRanking.countDocuments(baseFilter),
+    ]);
+
+    res.json({
+      status: 'success',
+      data: {
+        items,
+        summary: { totalTop3, totalTop10, totalTop20, totalAll },
+      },
+    });
   } catch (err) {
     res.status(500).json({ status: 'error', message: err.message });
   }

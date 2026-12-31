@@ -1,5 +1,5 @@
 const axios = require('axios');
-const { SeoIntegration, SeoSyncLog, SeoPage, SeoPageAnalytics, SeoStateAnalytics, SeoWebsite } = require('../models');
+const { SeoIntegration, SeoSyncLog, SeoPage, SeoPageAnalytics, SeoStateAnalytics, SeoWebsite, SeoKeywordRanking } = require('../models');
 const { getGoogleAccessToken } = require('../utils/googleAuth.util');
 const { syncPageSpeed } = require('./seoPageSpeed.service');
 const { toIso2, normalizePageUrl, hostFromDomain, normalizeIndiaStateName } = require('../utils/seoNormalize.util');
@@ -292,6 +292,11 @@ async function syncGoogleSearchConsole(integration) {
 
 async function syncGscKeywordCounts({ apiUrl, token, startDate, endDate, hostToWebsite, integration }) {
   const byPageCountry = new Map();
+  const kwOps = [];
+  const flushKeywords = async () => {
+    if (!kwOps.length) return;
+    await SeoKeywordRanking.bulkWrite(kwOps.splice(0, kwOps.length), { ordered: false });
+  };
 
   for (let startRow = 0; startRow < MAX_ROWS_PER_SYNC; startRow += GSC_PAGE_SIZE) {
     const resp = await axios.post(
@@ -308,7 +313,7 @@ async function syncGscKeywordCounts({ apiUrl, token, startDate, endDate, hostToW
 
     const rows = resp.data?.rows || [];
     for (const row of rows) {
-      const [rawUrl, country3] = row.keys || [];
+      const [rawUrl, country3, rawQuery] = row.keys || [];
       const norm = normalizePageUrl(rawUrl);
       if (!norm) continue;
       const websiteId = resolveWebsiteId(norm.host, hostToWebsite, integration);
@@ -316,6 +321,30 @@ async function syncGscKeywordCounts({ apiUrl, token, startDate, endDate, hostToW
 
       const countryCode = toIso2(country3);
       const pos = Number(row.position || 0);
+      const clicks = Number(row.clicks || 0);
+      const impressions = Number(row.impressions || 0);
+      const ctr = impressions > 0 ? Math.round((clicks / impressions) * 10000) / 100 : 0;
+      const queryText = String(rawQuery || '').trim();
+
+      if (queryText) {
+        kwOps.push({
+          updateOne: {
+            filter: { websiteId, pageUrl: norm.url, countryCode, query: queryText },
+            update: {
+              $set: {
+                clicks,
+                impressions,
+                ctr,
+                position: Math.round(pos * 10) / 10,
+                syncedAt: new Date(),
+              },
+            },
+            upsert: true,
+          },
+        });
+        if (kwOps.length >= 500) await flushKeywords();
+      }
+
       const key = `${websiteId}|${norm.url}|${countryCode}`;
       const bucket = byPageCountry.get(key) || {
         websiteId,
@@ -334,6 +363,8 @@ async function syncGscKeywordCounts({ apiUrl, token, startDate, endDate, hostToW
     }
     if (rows.length < GSC_PAGE_SIZE) break;
   }
+
+  await flushKeywords();
 
   const ops = [];
   for (const b of byPageCountry.values()) {

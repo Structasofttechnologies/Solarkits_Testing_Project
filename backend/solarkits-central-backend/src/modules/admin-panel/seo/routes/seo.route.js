@@ -16,6 +16,7 @@ router.use(check_auth);
 
 // 1. SEO Overview Dashboard & Health Score
 router.get('/dashboard/overview', DashboardController.getOverview);
+router.get('/dashboard/keywords', DashboardController.getKeywords);
 router.get('/health/history', DashboardController.getHealthHistory);
 router.put('/health/weights', DashboardController.updateHealthWeights);
 
