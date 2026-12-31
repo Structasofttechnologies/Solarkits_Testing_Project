@@ -15,7 +15,7 @@
   .hero-section {
     min-height: auto !important;
     height: auto !important;
-    padding: 74px 14px 22px !important;
+    padding: 66px 0 20px !important;
     display: block !important;
     align-items: initial !important;
     justify-content: initial !important;
@@ -30,7 +30,7 @@
   .hero-responsive-wrap {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
 }
 
@@ -42,10 +42,11 @@
 
 /* BOX 1: Top Navy Specifications Card (Mobile) / Left Column (Tablet) */
 .hero-resp-info-card {
+  margin: 0 12px;
   background: linear-gradient(145deg, rgba(16, 44, 98, 0.94), rgba(10, 29, 68, 0.98));
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 16px;
-  padding: 18px 16px;
+  padding: 16px 15px;
   box-shadow: 0 14px 36px rgba(2, 10, 28, 0.45);
   color: #ffffff;
   text-align: left;
@@ -107,13 +108,13 @@
   font-size: 0.88rem;
 }
 
-/* BOX 2: Bottom Framed Visual Showcase Card + Embedded CTA Button */
+/* BOX 2: Full-Bleed Mobile Banner Showcase + Embedded CTA Button */
 .hero-resp-visual-card {
-  background: rgba(13, 35, 79, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 16px;
-  padding: 12px;
-  box-shadow: 0 16px 38px rgba(2, 10, 28, 0.45);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -121,20 +122,30 @@
 
 .hero-resp-visual-frame {
   width: 100%;
-  aspect-ratio: 1.18 / 1;
-  border-radius: 12px;
+  border-radius: 0;
   overflow: hidden;
   background: #0a1f47;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 30px rgba(2, 10, 28, 0.42);
 }
 
 .hero-resp-cropped-img {
-  width: 236%;
-  max-width: none !important;
+  width: 100%;
+  max-width: 100%;
   height: auto;
   display: block;
-  transform: translateX(-52.4%);
-  margin-top: -2.2%;
+  object-fit: contain;
+}
+
+.hero-resp-cta-mobile {
+  display: block;
+  padding: 0 14px;
+}
+
+.hero-responsive-grid.is-image-only {
+  display: flex;
+  flex-direction: column;
 }
 
 .hero-resp-cta-btn {
@@ -166,17 +177,13 @@
   display: none;
 }
 
-.hero-resp-cta-mobile {
-  display: block;
-}
-
 /* Clean Bottom Control Bar */
 .hero-resp-controls {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 2px;
+  padding: 2px 14px 0;
 }
 
 .hero-resp-nav-btn {
@@ -242,7 +249,23 @@
     gap: 18px;
   }
 
+  .hero-responsive-grid.is-image-only {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hero-responsive-grid.is-image-only .hero-resp-cta-mobile {
+    display: flex;
+    justify-content: center;
+  }
+
+  .hero-responsive-grid.is-image-only .hero-resp-cta-btn--full {
+    width: auto;
+    min-width: 240px;
+  }
+
   .hero-resp-info-card {
+    margin: 0;
     padding: 24px 22px;
     display: flex;
     flex-direction: column;
@@ -263,12 +286,22 @@
   }
 
   .hero-resp-visual-card {
+    background: rgba(13, 35, 79, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
     justify-content: center;
     padding: 14px;
+    box-shadow: 0 16px 38px rgba(2, 10, 28, 0.45);
+  }
+
+  .hero-resp-visual-frame {
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
   }
 
   .hero-resp-controls {
     justify-content: center;
     gap: 18px;
+    padding: 2px 0 0;
   }
 }

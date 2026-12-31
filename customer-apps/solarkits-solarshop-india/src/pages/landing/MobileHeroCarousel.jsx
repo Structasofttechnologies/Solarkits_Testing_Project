@@ -83,6 +83,12 @@ export default function MobileHeroCarousel({ slides = [] }) {
 
   if (!enrichedSlides.length) return null;
   const activeSlide = enrichedSlides[index % enrichedSlides.length];
+  const hasInfoContent = Boolean(
+    activeSlide.badge ||
+    activeSlide.heading ||
+    activeSlide.subHeading ||
+    activeSlide.bullets.length > 0
+  );
 
   const handlePrev = () => {
     setIndex((prev) => (prev - 1 + enrichedSlides.length) % enrichedSlides.length);
@@ -95,40 +101,44 @@ export default function MobileHeroCarousel({ slides = [] }) {
   return (
     <div className="hero-responsive-wrap">
       {/* Stacked on Mobile (<768px), 2-Column Balanced Grid on Tablet (768px-1023px) */}
-      <div className="hero-responsive-grid">
-        {/* BOX 1 (Top on Mobile, Left on Tablet): Crisp Readable Specifications Card */}
-        <div className="hero-resp-info-card">
-          <div className="hero-resp-badge">{activeSlide.badge}</div>
-          <h2 className="hero-resp-title">{activeSlide.heading}</h2>
-          <p className="hero-resp-subtitle">{activeSlide.subHeading}</p>
+      <div className={`hero-responsive-grid ${hasInfoContent ? "" : "is-image-only"}`}>
+        {/* BOX 1 (Top on Mobile, Left on Tablet): Crisp Readable Specifications Card (only when slide has text) */}
+        {hasInfoContent && (
+          <div className="hero-resp-info-card">
+            {activeSlide.badge && <div className="hero-resp-badge">{activeSlide.badge}</div>}
+            {activeSlide.heading && <h2 className="hero-resp-title">{activeSlide.heading}</h2>}
+            {activeSlide.subHeading && <p className="hero-resp-subtitle">{activeSlide.subHeading}</p>}
 
-          <ul className="hero-resp-bullets">
-            {activeSlide.bullets.map((point, idx) => (
-              <li key={idx}>
-                <FiCheck className="hero-resp-check" />
-                <span>{point}</span>
-              </li>
-            ))}
-          </ul>
+            {activeSlide.bullets.length > 0 && (
+              <ul className="hero-resp-bullets">
+                {activeSlide.bullets.map((point, idx) => (
+                  <li key={idx}>
+                    <FiCheck className="hero-resp-check" />
+                    <span>{point}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-          {/* Tablet-only CTA placement inside left info column */}
-          <div className="hero-resp-cta-tablet">
-            <a
-              href={activeSlide.ctaHref}
-              className="hero-resp-cta-btn"
-            >
-              <span>{activeSlide.buttonLabel || "EXPLORE SOLAR KITS"}</span>
-              <FiArrowRight />
-            </a>
+            {/* Tablet-only CTA placement inside left info column */}
+            <div className="hero-resp-cta-tablet">
+              <a
+                href={activeSlide.ctaHref}
+                className="hero-resp-cta-btn"
+              >
+                <span>{activeSlide.buttonLabel || "EXPLORE SOLAR KITS"}</span>
+                <FiArrowRight />
+              </a>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* BOX 2 (Bottom on Mobile, Right on Tablet): Product Card Crop + Embedded CTA */}
+        {/* BOX 2 (Bottom on Mobile, Right on Tablet): Full Uncropped Banner Visual + Embedded CTA */}
         <div className="hero-resp-visual-card">
           <div className="hero-resp-visual-frame">
             <img
               src={activeSlide.url}
-              alt={activeSlide.alt || activeSlide.heading}
+              alt={activeSlide.alt || activeSlide.heading || "SolarKits Banner"}
               className="hero-resp-cropped-img"
             />
           </div>

@@ -490,7 +490,7 @@ async function listPublicBlogs({ category, search, page = 1, limit = 12 } = {}) 
     filter.$or = [{ title: rx }, { excerpt: rx }, { primaryKeyword: rx }, { tags: rx }];
   }
 
-  const [items, total, rawCategories, dbCats] = await Promise.all([
+  const [items, total, rawCategories, dbCats, categoryAgg] = await Promise.all([
     SeoBlogPost.find(filter)
       .select('title slug excerpt coverImage category tags authorName publishedAt readTimeMinutes wordCount')
       .sort({ publishedAt: -1, createdAt: -1 })
@@ -500,7 +500,22 @@ async function listPublicBlogs({ category, search, page = 1, limit = 12 } = {}) 
     SeoBlogPost.countDocuments(filter),
     SeoBlogPost.distinct('category', { status: 'published' }),
     SeoBlogCategory.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).lean(),
+    SeoBlogPost.aggregate([
+      { $match: { status: 'published' } },
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+    ]),
   ]);
+
+  const categoryCounts = {};
+  let totalPublished = 0;
+  for (const row of categoryAgg || []) {
+    const catName = String(row._id || '').trim();
+    const cnt = Number(row.count || 0);
+    if (catName) {
+      categoryCounts[catName] = cnt;
+      totalPublished += cnt;
+    }
+  }
 
   const catMetaByName = new Map();
   const categoryMeta = {};
@@ -533,6 +548,8 @@ async function listPublicBlogs({ category, search, page = 1, limit = 12 } = {}) 
     items,
     categories: orderedCategories,
     categoryMeta,
+    categoryCounts,
+    totalPublished,
     pagination: { total, page: pageNum, limit: limitNum, pages: Math.max(1, Math.ceil(total / limitNum)) },
   };
   blogCache.set(cacheKey, result);

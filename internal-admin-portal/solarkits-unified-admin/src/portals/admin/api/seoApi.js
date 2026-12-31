@@ -16,6 +16,11 @@ export const getSeoOverview = async (params = {}) => {
   return res.data;
 };
 
+export const getSeoKeywords = async (params = {}) => {
+  const res = await axios.get(seoUrl("/dashboard/keywords"), { ...config(), params });
+  return res.data;
+};
+
 export const updateSeoHealthWeights = async (websiteId, weights) => {
   const res = await axios.put(seoUrl("/health/weights"), { websiteId, weights }, config());
   return res.data;

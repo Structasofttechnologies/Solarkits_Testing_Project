@@ -135,7 +135,13 @@ function renderDpdpCookieWidget() {
 
 const SHARED_STYLES = `
   *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 84px; }
   body { margin: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif; color: #0f172a; background: #f8fafc; line-height: 1.65; }
+  [id], .sk-prose h2, .sk-prose h3, .sk-prose h4 { scroll-margin-top: 84px; }
+  @media (max-width: 640px) {
+    html { scroll-padding-top: 120px; }
+    [id], .sk-prose h2, .sk-prose h3, .sk-prose h4 { scroll-margin-top: 120px; }
+  }
   a { color: #253880; text-decoration: none; }
   a:hover { text-decoration: underline; }
   .sk-header { position: sticky; top: 0; z-index: 40; background: rgba(255,255,255,0.96); backdrop-filter: blur(8px); border-bottom: 1px solid #e2e8f0; }
@@ -148,10 +154,21 @@ const SHARED_STYLES = `
   .sk-nav-links a.active { color: #253880; }
   .sk-cta-btn { background: #253880; color: #fff !important; padding: 8px 16px; border-radius: 999px; font-size: 0.85rem; font-weight: 700; text-decoration: none !important; }
   .sk-cta-btn:hover { background: #1e2d66; }
-  .sk-footer { background: #080d1a; color: #cbd5e1; padding: 48px 20px 28px; margin-top: 64px; border-top: 3px solid #f59e0b; text-align: center; }
-  .sk-footer-links { display: flex; justify-content: center; gap: 22px; flex-wrap: wrap; margin: 18px 0; font-size: 0.88rem; }
-  .sk-footer-links a { color: #cbd5e1; font-weight: 600; }
-  .sk-footer-links a:hover { color: #fbbf24; }
+  .sk-footer { background: #080d1a; color: #ffffff; padding: 60px 20px 36px; margin-top: 64px; position: relative; overflow: hidden; border-top: 1px solid rgba(255,255,255,0.08); text-align: center; }
+  .sk-footer-topline { position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, #1e40af 0%, #3b82f6 30%, #eab308 70%, #f59e0b 100%); }
+  .sk-footer-glow { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); width: 850px; height: 400px; background: radial-gradient(circle, rgba(59,130,246,0.15) 0%, rgba(234,179,8,0.1) 40%, transparent 75%); filter: blur(90px); pointer-events: none; }
+  .sk-footer-inner { max-width: 1340px; margin: 0 auto; display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; z-index: 1; }
+  .sk-footer-links { display: flex; justify-content: center; gap: 28px; flex-wrap: wrap; align-items: center; margin-bottom: 28px; }
+  .sk-footer-links a { color: rgba(255,255,255,0.7); font-size: 0.9rem; font-weight: 600; padding: 4px 8px; transition: all 0.2s ease; text-decoration: none; }
+  .sk-footer-links a:hover { color: #fbbf24; transform: translateY(-1px); text-decoration: none; }
+  .sk-social-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-bottom: 32px; }
+  .sk-social-btn { width: 44px; height: 44px; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: rgba(255,255,255,0.7); display: inline-flex; align-items: center; justify-content: center; transition: all 0.3s cubic-bezier(0.4,0,0.2,1); box-shadow: 0 4px 12px rgba(0,0,0,0.2); text-decoration: none !important; }
+  .sk-social-btn.linkedin:hover { background: rgba(0,119,181,0.19); border-color: #0077b5; color: #fff; transform: translateY(-3px); box-shadow: 0 8px 20px rgba(0,119,181,0.31); }
+  .sk-social-btn.twitter:hover { background: rgba(29,161,242,0.19); border-color: #1da1f2; color: #fff; transform: translateY(-3px); box-shadow: 0 8px 20px rgba(29,161,242,0.31); }
+  .sk-social-btn.facebook:hover { background: rgba(66,103,178,0.19); border-color: #4267b2; color: #fff; transform: translateY(-3px); box-shadow: 0 8px 20px rgba(66,103,178,0.31); }
+  .sk-social-btn.instagram:hover { background: rgba(225,48,108,0.19); border-color: #e1306c; color: #fff; transform: translateY(-3px); box-shadow: 0 8px 20px rgba(225,48,108,0.31); }
+  .sk-footer-copy { width: 100%; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 20px; display: flex; justify-content: center; align-items: center; }
+  .sk-footer-copy p { color: rgba(255,255,255,0.45); font-size: 0.85rem; font-weight: 500; letter-spacing: 0.02em; margin: 0; text-align: center; }
   .sk-wrap { max-width: 1200px; margin: 0 auto; padding: 32px 20px; }
   .sk-article-wrap { max-width: 860px; margin: 0 auto; padding: 28px 20px; }
   .sk-prose { font-size: 1.04rem; line-height: 1.8; color: #1e293b; }
@@ -198,19 +215,54 @@ function renderFooter() {
   const year = new Date().getFullYear();
   return `
   <footer class="sk-footer">
-    <div style="max-width:1100px;margin:0 auto;">
-      <div style="font-weight:900;font-size:1.3rem;letter-spacing:0.06em;color:#fbbf24;">SOLARKITS TECHNOLOGIES PVT. LTD.</div>
-      <p style="font-size:0.88rem;color:#94a3b8;max-width:580px;margin:10px auto;">India's B2B Solar Kits Marketplace — Kit Availability &amp; Pan-India Serviceability on One Platform.</p>
-      <div class="sk-footer-links">
-        <a href="${SITE_URL}/">Main Website</a>
-        <a href="${STORE_URL}/shop">B2B Store</a>
-        <a href="/blog">Solar Blog &amp; Guides</a>
-        <a href="${SITE_URL}/industries">Industries</a>
-        <a href="${SITE_URL}/privacy-policy">Privacy Policy</a>
-        <a href="${SITE_URL}/terms-of-service">Terms of Service</a>
+    <div class="sk-footer-topline"></div>
+    <div class="sk-footer-glow"></div>
+    <div class="sk-footer-inner">
+      <div style="margin-bottom:20px;display:flex;flex-direction:column;align-items:center;">
+        <img src="/blog/assets/logo.png" alt="SolarKits SolarShop" style="height:56px;object-fit:contain;margin-bottom:12px;filter:drop-shadow(0 4px 16px rgba(234,179,8,0.3));" />
+        <p style="font-size:0.88rem;letter-spacing:0.12em;text-transform:uppercase;font-weight:700;color:#fbbf24;margin:0;">INDIA'S PREMIER SOLAR KITS MARKETPLACE</p>
+        <p style="max-width:600px;color:rgba(255,255,255,0.65);font-size:0.88rem;line-height:1.6;margin:10px 0 0;">India's premier e-commerce platform supplying certified, pre-engineered solar combo kits, inverters, and BOS hardware.</p>
       </div>
-      <div style="font-size:0.8rem;color:#64748b;border-top:1px solid rgba(255,255,255,0.08);padding-top:16px;">
-        © ${year} SolarKits Technologies Pvt. Ltd. All rights reserved.
+
+      <div style="width:100%;max-width:1150px;margin:10px 0 24px 0;display:flex;justify-content:center;align-items:center;user-select:none;">
+        <svg viewBox="0 0 1100 150" width="100%" style="height:auto;max-height:160px;overflow:visible;filter:drop-shadow(0 10px 25px rgba(234,179,8,0.2));" aria-hidden="true">
+          <defs>
+            <linearGradient id="solarkitsBrightGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#60a5fa" />
+              <stop offset="35%" stop-color="#3b82f6" />
+              <stop offset="70%" stop-color="#f59e0b" />
+              <stop offset="100%" stop-color="#fbbf24" />
+            </linearGradient>
+          </defs>
+          <text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="url(#solarkitsBrightGrad)" style="font-size:122px;font-weight:900;font-family:'Outfit','Inter',system-ui,-apple-system,sans-serif;letter-spacing:-0.03em;text-transform:uppercase;">SOLARKITS</text>
+        </svg>
+      </div>
+
+      <div class="sk-footer-links">
+        <a href="${SITE_URL}/privacy-policy">Privacy Policy</a>
+        <a href="${SITE_URL}/terms-of-service">User Policy &amp; Terms</a>
+        <a href="${SITE_URL}/refund-policy">Refund &amp; Cancellation</a>
+        <a href="${SITE_URL}/shipping-policy">Shipping Policy</a>
+        <a href="/blog">Solar Blog &amp; Guides</a>
+      </div>
+
+      <div class="sk-social-row">
+        <a class="sk-social-btn linkedin" href="https://www.linkedin.com/in/solarkits-energy" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn" title="LinkedIn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z"></path><rect x="2" y="9" width="4" height="12"></rect><circle cx="4" cy="4" r="2"></circle></svg>
+        </a>
+        <a class="sk-social-btn twitter" href="#" aria-label="Twitter" title="Twitter (Coming Soon)" onclick="return false;" style="cursor:default;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 3a10.9 10.9 0 0 1-3.14 1.53 4.48 4.48 0 0 0-7.86 3v1A10.66 10.66 0 0 1 3 4s-4 9 5 13a11.64 11.64 0 0 1-7 2c9 5 20 0 20-11.5a4.5 4.5 0 0 0-.08-.83A7.72 7.72 0 0 0 23 3z"></path></svg>
+        </a>
+        <a class="sk-social-btn facebook" href="#" aria-label="Facebook" title="Facebook (Coming Soon)" onclick="return false;" style="cursor:default;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"></path></svg>
+        </a>
+        <a class="sk-social-btn instagram" href="#" aria-label="Instagram" title="Instagram (Coming Soon)" onclick="return false;" style="cursor:default;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+        </a>
+      </div>
+
+      <div class="sk-footer-copy">
+        <p>© ${year} Solarkits Platform India. All Rights Reserved.</p>
       </div>
     </div>
   </footer>`;
@@ -234,7 +286,16 @@ function getCategoryStyle(categoryMeta = {}, catName = '') {
   return { palette, badgeLabel: meta.badgeLabel || '' };
 }
 
-function renderBlogIndexHtml({ items = [], categories = [], categoryMeta = {}, activeCategory = '', search = '', pagination = {} }) {
+function renderBlogIndexHtml({
+  items = [],
+  categories = [],
+  categoryMeta = {},
+  categoryCounts = {},
+  totalPublished = 0,
+  activeCategory = '',
+  search = '',
+  pagination = {},
+}) {
   const title = activeCategory
     ? `${activeCategory} — SolarKits Blog & EPC Guides`
     : 'SolarKits Blog — Solar EPC Guides, PM Surya Ghar & Kit Insights';
@@ -249,7 +310,7 @@ function renderBlogIndexHtml({ items = [], categories = [], categoryMeta = {}, a
       name: 'SolarKits India Blog',
       url: canonical,
       description,
-      publisher: { '@type': 'Organization', name: 'SolarKits Technologies Pvt. Ltd.', url: SITE_URL },
+      publisher: { '@type': 'Organization', name: 'Solarkits Platform India', url: SITE_URL },
     },
     {
       '@context': 'https://schema.org',
@@ -262,7 +323,7 @@ function renderBlogIndexHtml({ items = [], categories = [], categoryMeta = {}, a
   ];
 
   const cardsHtml = items.length
-    ? `<div class="sk-grid">${items
+    ? `<div id="sk-blog-grid" class="sk-grid">${items
         .map((post) => {
           const img = post.coverImage?.url
             ? `<img class="sk-card-img" src="${esc(post.coverImage.url)}" alt="${esc(post.coverImage.alt || post.title)}" width="${Number(post.coverImage.width || 1200)}" height="${Number(post.coverImage.height || 630)}" loading="lazy" />`
@@ -292,27 +353,143 @@ function renderBlogIndexHtml({ items = [], categories = [], categoryMeta = {}, a
          <p style="font-size:0.9rem;margin:0;">Check back soon for certified solar kit guides or <a href="${STORE_URL}/shop">explore SolarKits Store</a>.</p>
        </div>`;
 
+  const allCount = Number(totalPublished || Object.values(categoryCounts).reduce((a, b) => a + Number(b || 0), 0));
+  const countPill = (cnt, isAct) =>
+    `<span style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:5px;border-radius:999px;font-size:0.68rem;font-weight:800;background:${isAct ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.08)'};color:${isAct ? '#fff' : 'inherit'};">${Number(cnt || 0)}</span>`;
+
   const catFilters = [
-    `<a href="/blog" class="sk-chip" style="${!activeCategory ? 'background:#253880;color:#fff;border-color:#253880;' : ''}">All Articles</a>`,
+    `<a href="/blog" class="sk-chip" style="${!activeCategory ? 'background:#253880;color:#fff;border-color:#253880;' : ''}">All Articles${allCount > 0 ? countPill(allCount, !activeCategory) : ''}</a>`,
     ...categories.map((cat) => {
       const isAct = activeCategory === cat;
       const { palette, badgeLabel } = getCategoryStyle(categoryMeta, cat);
+      const cnt = Number(categoryCounts[cat] || 0);
       const chipStyle = isAct
         ? `background:${palette.activeBg};color:#fff;border-color:${palette.activeBg};`
         : `background:${palette.bg};color:${palette.text};border-color:${palette.border};`;
-      return `<a href="/blog?category=${encodeURIComponent(cat)}" class="sk-chip" style="${chipStyle}">${esc(cat)}${badgeLabel ? ` <span style="font-size:0.68rem;opacity:0.9;">(${esc(badgeLabel)})</span>` : ''}</a>`;
+      return `<a href="/blog?category=${encodeURIComponent(cat)}" class="sk-chip" style="${chipStyle}">${esc(cat)}${badgeLabel ? ` <span style="font-size:0.68rem;opacity:0.9;">(${esc(badgeLabel)})</span>` : ''}${countPill(cnt, isAct)}</a>`;
     }),
   ].join('');
 
   const page = Number(pagination.page || 1);
   const pages = Number(pagination.pages || 1);
-  const pagerHtml =
-    pages > 1
-      ? `<div style="display:flex;justify-content:center;gap:12px;margin-top:36px;">
-           ${page > 1 ? `<a class="sk-chip" href="/blog?page=${page - 1}${activeCategory ? `&category=${encodeURIComponent(activeCategory)}` : ''}">← Previous</a>` : ''}
-           <span style="font-size:0.88rem;color:#475569;padding:4px 10px;">Page ${page} of ${pages}</span>
-           ${page < pages ? `<a class="sk-chip" href="/blog?page=${page + 1}${activeCategory ? `&category=${encodeURIComponent(activeCategory)}` : ''}">Next →</a>` : ''}
-         </div>`
+  const limit = Number(pagination.limit || 12);
+  const totalItems = Number(pagination.total || items.length);
+  const infiniteScrollHtml =
+    items.length > 0
+      ? `<div id="sk-scroll-sentinel" style="display:flex;justify-content:center;align-items:center;gap:10px;margin-top:36px;min-height:36px;font-size:0.88rem;color:#64748b;font-weight:600;">
+           ${pages > page ? '<span id="sk-scroll-status">Scroll for more articles…</span>' : `<span>All ${totalItems} article${totalItems === 1 ? '' : 's'} loaded</span>`}
+         </div>
+         <noscript>
+           ${pages > page ? `<div style="display:flex;justify-content:center;gap:12px;margin-top:16px;"><a class="sk-chip" href="/blog?page=${page + 1}${activeCategory ? `&category=${encodeURIComponent(activeCategory)}` : ''}${search ? `&search=${encodeURIComponent(search)}` : ''}">Next Page →</a></div>` : ''}
+         </noscript>
+         ${pages > page ? `<script>
+(function(){
+  var currentPage = ${page};
+  var totalPages = ${pages};
+  var totalCount = ${totalItems};
+  var limit = ${limit};
+  var activeCategory = ${JSON.stringify(activeCategory || '')};
+  var searchQuery = ${JSON.stringify(search || '')};
+  var colorMap = ${JSON.stringify(CATEGORY_COLOR_MAP)};
+  var catMeta = ${JSON.stringify(categoryMeta || {})};
+  var loading = false;
+  var grid = document.getElementById('sk-blog-grid');
+  var sentinel = document.getElementById('sk-scroll-sentinel');
+  var statusEl = document.getElementById('sk-scroll-status');
+  if (!grid || !sentinel) return;
+
+  function esc(v) {
+    return String(v || '').replace(/[&<>"']/g, function(ch){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
+    });
+  }
+  function fmtDate(d) {
+    if (!d) return '';
+    try {
+      return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    } catch (e) { return ''; }
+  }
+  function getCatStyle(name) {
+    var lower = String(name || '').trim().toLowerCase();
+    var meta = null;
+    for (var k in catMeta) {
+      if (Object.prototype.hasOwnProperty.call(catMeta, k) && k.trim().toLowerCase() === lower) {
+        meta = catMeta[k]; break;
+      }
+    }
+    var cKey = (meta && meta.color) ? meta.color : 'blue';
+    return { palette: colorMap[cKey] || colorMap.blue, badgeLabel: (meta && meta.badgeLabel) || '' };
+  }
+  function buildCard(post) {
+    var href = '/blog/' + encodeURIComponent(post.slug || '');
+    var imgUrl = post.coverImage && post.coverImage.url ? post.coverImage.url : '';
+    var imgAlt = (post.coverImage && post.coverImage.alt) || post.title || '';
+    var imgHtml = imgUrl
+      ? '<img class="sk-card-img" src="' + esc(imgUrl) + '" alt="' + esc(imgAlt) + '" width="' + Number((post.coverImage && post.coverImage.width) || 1200) + '" height="' + Number((post.coverImage && post.coverImage.height) || 630) + '" loading="lazy" />'
+      : '<div class="sk-card-img" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e3a8a,#f59e0b);color:#fff;font-weight:800;">SOLARKITS</div>';
+    var catName = post.category || 'Solar Guides';
+    var st = getCatStyle(catName);
+    var chip = '<span class="sk-chip" style="background:' + st.palette.bg + ';color:' + st.palette.text + ';border-color:' + st.palette.border + ';">' + esc(catName) + (st.badgeLabel ? ' • ' + esc(st.badgeLabel) : '') + '</span>';
+    return '<article class="sk-card">' +
+      '<a href="' + href + '" aria-label="' + esc(post.title) + '">' + imgHtml + '</a>' +
+      '<div style="padding:14px 16px;flex:1;display:flex;flex-direction:column;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:0.74rem;color:#64748b;">' +
+          chip +
+          '<span>' + esc(fmtDate(post.publishedAt)) + ' • ' + Number(post.readTimeMinutes || 1) + 'm read</span>' +
+        '</div>' +
+        '<h2 class="sk-line-2" style="font-size:1.02rem;line-height:1.35;margin:0 0 6px;color:#0f172a;">' +
+          '<a href="' + href + '" style="color:#0f172a;">' + esc(post.title) + '</a>' +
+        '</h2>' +
+        '<p class="sk-line-2" style="font-size:0.84rem;line-height:1.5;color:#475569;margin:0 0 12px;flex:1;">' + esc(post.excerpt || '') + '</p>' +
+        '<a href="' + href + '" style="font-size:0.84rem;font-weight:700;color:#253880;">Read Full Guide →</a>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function loadMore() {
+    if (loading || currentPage >= totalPages) return;
+    loading = true;
+    if (statusEl) statusEl.textContent = 'Loading more articles…';
+    var nextPage = currentPage + 1;
+    var qs = '?page=' + nextPage + '&limit=' + limit;
+    if (activeCategory) qs += '&category=' + encodeURIComponent(activeCategory);
+    if (searchQuery) qs += '&search=' + encodeURIComponent(searchQuery);
+
+    fetch('/api/public/blogs' + qs)
+      .then(function(r){ return r.json(); })
+      .then(function(json){
+        var data = json && json.data ? json.data : {};
+        if (data.categoryMeta) catMeta = data.categoryMeta;
+        var list = Array.isArray(data.items) ? data.items : [];
+        if (list.length) {
+          var frag = document.createElement('div');
+          frag.innerHTML = list.map(buildCard).join('');
+          while (frag.firstChild) grid.appendChild(frag.firstChild);
+        }
+        currentPage = Number((data.pagination && data.pagination.page) || nextPage);
+        totalPages = Number((data.pagination && data.pagination.pages) || totalPages);
+        if (currentPage >= totalPages || !list.length) {
+          if (observer) observer.disconnect();
+          sentinel.innerHTML = '<span>All ' + Number((data.pagination && data.pagination.total) || totalCount) + ' articles loaded</span>';
+        } else if (statusEl) {
+          statusEl.textContent = 'Scroll for more articles…';
+        }
+      })
+      .catch(function(){
+        if (statusEl) statusEl.textContent = 'Could not load more articles. Scroll again to retry.';
+      })
+      .finally(function(){ loading = false; });
+  }
+
+  var observer = null;
+  if ('IntersectionObserver' in window) {
+    observer = new IntersectionObserver(function(entries){
+      if (entries.some(function(e){ return e.isIntersecting; })) loadMore();
+    }, { rootMargin: '260px 0px' });
+    observer.observe(sentinel);
+  }
+})();
+</script>` : ''}`
       : '';
 
   return `<!doctype html>
@@ -357,7 +534,7 @@ function renderBlogIndexHtml({ items = [], categories = [], categoryMeta = {}, a
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px;">${catFilters}</div>
     ${cardsHtml}
-    ${pagerHtml}
+    ${infiniteScrollHtml}
   </main>
   ${renderFooter()}
   ${renderDpdpCookieWidget()}
@@ -386,7 +563,7 @@ function renderBlogDetailHtml({ post, relatedPosts = [] }) {
       author: { '@type': 'Person', name: post.authorName || 'SolarKits Editorial Team' },
       publisher: {
         '@type': 'Organization',
-        name: 'SolarKits Technologies Pvt. Ltd.',
+        name: 'Solarkits Platform India',
         logo: { '@type': 'ImageObject', url: `${SITE_URL}/favicon.png` },
       },
       mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },

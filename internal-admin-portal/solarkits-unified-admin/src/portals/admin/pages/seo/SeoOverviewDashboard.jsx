@@ -27,9 +27,11 @@ import {
   Sliders,
   Gauge,
   MapPin,
+  X,
 } from "lucide-react";
 import {
   getSeoCountries,
+  getSeoKeywords,
   getSeoOverview,
   getSeoPageSpeed,
   getSeoWebsites,
@@ -51,10 +53,18 @@ function fmtMs(ms) {
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
 }
 
-function KpiCard({ title, actual, target, achievementPct, deltaPct, subtitle, icon: Icon }) {
+function KpiCard({ title, actual, target, achievementPct, deltaPct, subtitle, icon: Icon, onClick, clickHint }) {
   const positive = Number(deltaPct || 0) >= 0;
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between">
+    <div
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === "Enter" || e.key === " ") onClick(); } : undefined}
+      className={`bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between ${
+        onClick ? "cursor-pointer hover:border-[#263880] hover:shadow-md transition" : ""
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</p>
@@ -92,6 +102,11 @@ function KpiCard({ title, actual, target, achievementPct, deltaPct, subtitle, ic
           </span>
         )}
       </div>
+      {clickHint && (
+        <div className="mt-2 pt-1.5 border-t border-slate-100 text-[11px] font-semibold text-[#263880]">
+          {clickHint}
+        </div>
+      )}
     </div>
   );
 }
@@ -111,6 +126,11 @@ export default function SeoOverviewDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [weightModalOpen, setWeightModalOpen] = useState(false);
+  const [kwModalOpen, setKwModalOpen] = useState(false);
+  const [kwMaxPos, setKwMaxPos] = useState(10);
+  const [kwSearch, setKwSearch] = useState("");
+  const [kwLoading, setKwLoading] = useState(false);
+  const [kwData, setKwData] = useState({ items: [], summary: { totalTop3: 0, totalTop10: 0, totalTop20: 0, totalAll: 0 } });
   const [weights, setWeights] = useState({
     technical: 25,
     onPage: 20,
@@ -174,6 +194,35 @@ export default function SeoOverviewDashboard() {
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
+
+  const loadKeywords = useCallback(
+    async (maxPos = kwMaxPos, q = kwSearch) => {
+      setKwLoading(true);
+      try {
+        const res = await getSeoKeywords({
+          websiteId,
+          countryCode,
+          maxPosition: maxPos,
+          search: q,
+          limit: 150,
+        });
+        if (res?.data) setKwData(res.data);
+      } catch (err) {
+        console.error("Failed loading SEO keywords", err);
+      } finally {
+        setKwLoading(false);
+      }
+    },
+    [websiteId, countryCode, kwMaxPos, kwSearch]
+  );
+
+  useEffect(() => {
+    if (!kwModalOpen) return;
+    const t = setTimeout(() => {
+      loadKeywords(kwMaxPos, kwSearch);
+    }, 180);
+    return () => clearTimeout(t);
+  }, [kwModalOpen, kwMaxPos, kwSearch, loadKeywords]);
 
   const handleSaveWeights = async (e) => {
     e.preventDefault();
@@ -302,6 +351,8 @@ export default function SeoOverviewDashboard() {
           achievementPct={kpis.keywordsTop10?.achievementPct}
           deltaPct={kpis.keywordsTop10?.deltaPct}
           icon={Search}
+          onClick={() => { setKwMaxPos(10); setKwModalOpen(true); }}
+          clickHint="View ranked keywords →"
         />
         <KpiCard
           title="Organic Conversions"
@@ -697,6 +748,119 @@ export default function SeoOverviewDashboard() {
           </table>
         </div>
       </div>
+
+      {/* Keywords Ranking Modal */}
+      {kwModalOpen && (
+        <div className="fixed inset-0 bg-black/45 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Google Search Console — Ranked Keywords</h3>
+                <p className="text-xs text-slate-500">
+                  Real query data from synced GSC reports (Top 3: {kwData.summary?.totalTop3 || 0} &bull; Top 10:{" "}
+                  {kwData.summary?.totalTop10 || 0} &bull; Top 20: {kwData.summary?.totalTop20 || 0} &bull; All:{" "}
+                  {kwData.summary?.totalAll || 0})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setKwModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                aria-label="Close keywords modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: "Top 3", val: 3, cnt: kwData.summary?.totalTop3 || 0 },
+                  { label: "Top 10", val: 10, cnt: kwData.summary?.totalTop10 || 0 },
+                  { label: "Top 20", val: 20, cnt: kwData.summary?.totalTop20 || 0 },
+                  { label: "All", val: 0, cnt: kwData.summary?.totalAll || 0 },
+                ].map((tab) => (
+                  <button
+                    key={tab.label}
+                    type="button"
+                    onClick={() => setKwMaxPos(tab.val)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition ${
+                      kwMaxPos === tab.val
+                        ? "bg-[#263880] text-white border-[#263880]"
+                        : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                    }`}
+                  >
+                    {tab.label} ({tab.cnt})
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={kwSearch}
+                onChange={(e) => setKwSearch(e.target.value)}
+                placeholder="Search keyword..."
+                className="h-8 rounded-lg border border-slate-300 px-3 text-xs w-56 bg-white"
+              />
+            </div>
+
+            <div className="overflow-auto flex-1 px-5 py-3">
+              {kwLoading ? (
+                <p className="text-center text-sm text-slate-500 py-10">Loading ranked keywords...</p>
+              ) : (kwData.items || []).length === 0 ? (
+                <div className="text-center py-10 space-y-2">
+                  <p className="text-sm font-semibold text-slate-800">No ranked keywords found yet</p>
+                  <p className="text-xs text-slate-500">
+                    Run a manual <strong>GSC Sync</strong> in{" "}
+                    <Link to="/seo-panel/integrations" className="text-[#263880] font-semibold underline" onClick={() => setKwModalOpen(false)}>
+                      SEO Integrations
+                    </Link>{" "}
+                    to populate live keyword rankings.
+                  </p>
+                </div>
+              ) : (
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="text-left text-slate-500 border-b border-slate-200 sticky top-0 bg-white">
+                      <th className="py-2 pr-3 font-semibold">Keyword</th>
+                      <th className="py-2 px-2 font-semibold">Page</th>
+                      <th className="py-2 px-2 font-semibold text-right">Pos</th>
+                      <th className="py-2 px-2 font-semibold text-right">Clicks</th>
+                      <th className="py-2 px-2 font-semibold text-right">Impr.</th>
+                      <th className="py-2 pl-2 font-semibold text-right">CTR</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {kwData.items.map((row) => (
+                      <tr key={row._id} className="border-b border-slate-100 hover:bg-slate-50">
+                        <td className="py-2 pr-3 font-semibold text-slate-900">{row.query}</td>
+                        <td className="py-2 px-2 text-slate-600 max-w-[260px] truncate" title={row.pageUrl}>
+                          {row.pageUrl || "/"}
+                        </td>
+                        <td className="py-2 px-2 text-right whitespace-nowrap">
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-bold ${
+                              row.position <= 3
+                                ? "bg-emerald-100 text-emerald-800"
+                                : row.position <= 10
+                                ? "bg-blue-100 text-blue-800"
+                                : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            #{Number(row.position || 0).toFixed(1)}
+                          </span>
+                        </td>
+                        <td className="py-2 px-2 text-right font-semibold text-slate-900">{fmtNum(row.clicks || 0)}</td>
+                        <td className="py-2 px-2 text-right text-slate-600">{fmtNum(row.impressions || 0)}</td>
+                        <td className="py-2 pl-2 text-right text-slate-600">{fmtPct(row.ctr || 0)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Health Weight Modal */}
       {weightModalOpen && (

@@ -109,11 +109,65 @@ export default function LandingPage() {
       {/* Hero — Full viewport */}
       <HeroSection heroConfig={dynamicContent?.hero} />
 
-      <div style={{ textAlign: "center", padding: "28px 16px 8px", background: "#ffffff" }}>
-        <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 4vw, 2.2rem)", fontWeight: 800, color: "#0f172a" }}
-
+      <div
+        style={{
+          textAlign: "center",
+          padding: "16px 16px",
+          background: "linear-gradient(90deg, #f8fafc 0%, #eef4ff 50%, #f8fafc 100%)",
+          borderTop: "1px solid #e2e8f0",
+          borderBottom: "1px solid #e2e8f0",
+        }}
+      >
+        <h1
+          style={{
+            margin: 0,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "12px",
+            flexWrap: "wrap",
+            fontFamily: "'Outfit', 'Inter', system-ui, sans-serif",
+            fontSize: "clamp(1.05rem, 2.2vw, 1.4rem)",
+            fontWeight: 700,
+            letterSpacing: "0.02em",
+            color: "#1e3a8a",
+          }}
         >
-          Solar Combo Kits, Inverters & BOS Hardware in India
+          <span
+            aria-hidden="true"
+            style={{
+              width: "28px",
+              height: "2px",
+              borderRadius: "999px",
+              background: "linear-gradient(90deg, transparent, #f59e0b)",
+              display: "inline-block",
+            }}
+          />
+          <span>
+            One stop{" "}
+            <span
+              style={{
+                color: "#0b254d",
+                fontWeight: 900,
+                letterSpacing: "0.05em",
+                borderBottom: "2.5px solid #f59e0b",
+                paddingBottom: "1px",
+              }}
+            >
+              BULK
+            </span>{" "}
+            procurement for solar EPCs
+          </span>
+          <span
+            aria-hidden="true"
+            style={{
+              width: "28px",
+              height: "2px",
+              borderRadius: "999px",
+              background: "linear-gradient(90deg, #f59e0b, transparent)",
+              display: "inline-block",
+            }}
+          />
         </h1>
       </div>
 

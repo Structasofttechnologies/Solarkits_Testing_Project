@@ -79,6 +79,7 @@ export default function Home() {
 
   // Loading & Metadata States
   const [loading, setLoading] = useState(true);
+  const [loadProgress, setLoadProgress] = useState({ loaded: 0, total: 4, failed: 0, currentLabel: '' });
   const [error, setError] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [autoRefresh, setAutoRefresh] = useState(0); // 0 = off, 30, 60, 300 seconds
@@ -122,7 +123,7 @@ export default function Home() {
     });
   };
 
-  // Fetch all dashboard data (single consolidated request with graceful fallback)
+  // Progressive batch loader: fast sections render immediately, circular ring tracks real completion
   const inFlightRef = useRef(false);
   const cooldownUntilRef = useRef(0);
 
@@ -140,120 +141,188 @@ export default function Home() {
     const requestParams = forceRefresh ? { ...filters, refresh: 'true' } : filters;
     const reqOpts = { signal: controller.signal };
 
+    const coreTasks = [
+      {
+        label: 'Overview KPIs',
+        run: () =>
+          mainDashboardApi.getOverviewKpis(requestParams, reqOpts).then((r) => {
+            if (r?.success) setOverviewKpis(r.data || []);
+            return r;
+          }),
+      },
+      {
+        label: 'Website Performance',
+        run: () =>
+          mainDashboardApi.getWebsitePerformance(requestParams, reqOpts).then((r) => {
+            if (r?.success) setWebsiteData(r.data || {});
+            return r;
+          }),
+      },
+      {
+        label: 'Enquiry Funnel',
+        run: () =>
+          mainDashboardApi.getEnquiryFunnel(requestParams, reqOpts).then((r) => {
+            if (r?.success) setEnquiryData(r.data || {});
+            return r;
+          }),
+      },
+      {
+        label: 'EPC Network',
+        run: () =>
+          mainDashboardApi.getEpcNetwork(requestParams, reqOpts).then((r) => {
+            if (r?.success) setEpcData(r.data || {});
+            return r;
+          }),
+      },
+    ];
+
+    const extendedTasks =
+      dashboardPhaseMode === 'all_sections'
+        ? [
+            {
+              label: 'Sales Pipeline',
+              run: () =>
+                mainDashboardApi.getSalesPipeline(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setPipelineData(r.data || {});
+                  return r;
+                }),
+            },
+            {
+              label: 'Conversion Analytics',
+              run: () =>
+                mainDashboardApi.getConversionAnalytics(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setConversionData(r.data || {});
+                  return r;
+                }),
+            },
+            {
+              label: 'Revenue & Margin',
+              run: () =>
+                mainDashboardApi.getRevenueMargin(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setRevenueData(r.data || {});
+                  return r;
+                }),
+            },
+            {
+              label: 'Kit Demand',
+              run: () =>
+                mainDashboardApi.getKitDemand(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setDemandData(r.data || {});
+                  return r;
+                }),
+            },
+            {
+              label: 'Geography Map',
+              run: () =>
+                mainDashboardApi.getGeographyAnalytics(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setGeographyData(r.data || []);
+                  return r;
+                }),
+            },
+            {
+              label: 'Cluster Geography',
+              run: () =>
+                mainDashboardApi.getClusterGeographyAnalytics(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setClusterGeographyData(r || {});
+                  return r;
+                }),
+            },
+            {
+              label: 'Campaign Performance',
+              run: () =>
+                mainDashboardApi.getCampaignPerformance(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setCampaignData(r.data || {});
+                  return r;
+                }),
+            },
+            {
+              label: 'Insights & AI',
+              run: () =>
+                mainDashboardApi.getInsightsAi(requestParams, reqOpts).then((r) => {
+                  if (r?.success) setInsightsAiData(r.data || {});
+                  return r;
+                }),
+            },
+          ]
+        : [];
+
+    const allTasks = [...coreTasks, ...extendedTasks];
+    const total = allTasks.length;
+    let loaded = 0;
+    let failed = 0;
+    let cancelled = false;
+    let hitRateLimit = false;
+
+    setLoadProgress({
+      loaded: 0,
+      total,
+      failed: 0,
+      currentLabel: allTasks[0]?.label || '',
+    });
+
+    const BATCH_SIZE = 3;
     try {
-      const summaryRes = await mainDashboardApi.getSummary(requestParams, reqOpts);
-      if (summaryRes?.success && summaryRes?.data) {
-        const d = summaryRes.data;
-        if (d.overview) setOverviewKpis(d.overview);
-        if (d.websitePerformance) setWebsiteData(d.websitePerformance);
-        if (d.enquiryFunnel) setEnquiryData(d.enquiryFunnel);
-        if (d.epcNetwork) setEpcData(d.epcNetwork);
-        if (d.salesPipeline) setPipelineData(d.salesPipeline);
-        if (d.conversions) setConversionData(d.conversions);
-        if (d.kitDemand) setDemandData(d.kitDemand);
-        if (d.geography) setGeographyData(d.geography);
-        if (d.clusterGeography) setClusterGeographyData(d.clusterGeography);
-        if (d.revenueMargin) setRevenueData(d.revenueMargin);
-        if (d.campaignPerformance) setCampaignData(d.campaignPerformance);
-        if (d.insightsAi) setInsightsAiData(d.insightsAi);
-        if (summaryRes?.meta?.activeEpcDays && !filters.activeEpcDays) {
-          setSavedActiveEpcDays(Number(summaryRes.meta.activeEpcDays));
+      for (let i = 0; i < allTasks.length; i += BATCH_SIZE) {
+        if (controller.signal.aborted || hitRateLimit) break;
+        const batch = allTasks.slice(i, i + BATCH_SIZE);
+        setLoadProgress((prev) => ({
+          ...prev,
+          currentLabel: batch.map((t) => t.label).join(', '),
+        }));
+
+        await Promise.allSettled(
+          batch.map(async (task) => {
+            try {
+              const res = await task.run();
+              if (controller.signal.aborted) {
+                cancelled = true;
+                return;
+              }
+              if (res?.meta?.activeEpcDays && !filters.activeEpcDays) {
+                setSavedActiveEpcDays(Number(res.meta.activeEpcDays));
+              }
+              loaded += 1;
+            } catch (err) {
+              if (axios.isCancel(err) || err?.code === 'ERR_CANCELED' || err?.name === 'AbortError') {
+                cancelled = true;
+                return;
+              }
+              if (err?.response?.status === 429 || err?.message === 'Network Error') {
+                cooldownUntilRef.current = Date.now() + 60000;
+                hitRateLimit = true;
+              }
+              failed += 1;
+            } finally {
+              if (!controller.signal.aborted) {
+                setLoadProgress((prev) => ({
+                  ...prev,
+                  loaded: loaded + failed,
+                  failed,
+                }));
+              }
+            }
+          })
+        );
+      }
+
+      if (!cancelled && !controller.signal.aborted) {
+        if (failed === total) {
+          setError('Failed to load dashboard data. Check database connections.');
+        } else {
+          setLastUpdated(new Date().toISOString());
+          if (hitRateLimit) {
+            setError('Some sections paused due to rate limit. Please wait a moment and retry.');
+          }
         }
-        setLastUpdated(new Date().toISOString());
-        if (abortControllerRef.current === controller) inFlightRef.current = false;
-        return;
-      }
-    } catch (summaryErr) {
-      if (axios.isCancel(summaryErr) || summaryErr?.code === 'ERR_CANCELED' || summaryErr?.name === 'AbortError') {
-        if (abortControllerRef.current === controller) inFlightRef.current = false;
-        return;
-      }
-      if (summaryErr?.response?.status === 429 || summaryErr?.message === 'Network Error') {
-        cooldownUntilRef.current = Date.now() + 60000;
-      }
-      // Only fall back to legacy multi-endpoint mode if /summary endpoint is not present (404)
-      if (summaryErr?.response?.status !== 404) {
-        console.error('[MainDashboard] Load error:', summaryErr);
-        setError(summaryErr.message || 'Failed to load dashboard data. Check database connections.');
-        if (abortControllerRef.current === controller) {
-          setLoading(false);
-          inFlightRef.current = false;
-        }
-        return;
       }
     } finally {
       if (abortControllerRef.current === controller && !controller.signal.aborted) {
         setLoading(false);
-      }
-    }
-
-    // Legacy 404 fallback: load sections independently with allSettled so fast sections render immediately
-    try {
-      setLoading(true);
-      const applyResult = (settled, setter, useFullPayload = false) => {
-        if (settled.status === 'fulfilled' && settled.value?.success) {
-          setter(useFullPayload ? settled.value : settled.value.data || {});
-        }
-      };
-
-      const tasks = [
-        mainDashboardApi.getOverviewKpis(requestParams, reqOpts).then((r) => {
-          if (r?.success) setOverviewKpis(r.data || []);
-        }),
-        mainDashboardApi.getWebsitePerformance(requestParams, reqOpts).then((r) => {
-          if (r?.success) setWebsiteData(r.data || {});
-        }),
-        mainDashboardApi.getEnquiryFunnel(requestParams, reqOpts).then((r) => {
-          if (r?.success) setEnquiryData(r.data || {});
-        }),
-        mainDashboardApi.getEpcNetwork(requestParams, reqOpts).then((r) => {
-          if (r?.success) setEpcData(r.data || {});
-        }),
-        mainDashboardApi.getSalesPipeline(requestParams, reqOpts).then((r) => {
-          if (r?.success) setPipelineData(r.data || {});
-        }),
-        mainDashboardApi.getConversionAnalytics(requestParams, reqOpts).then((r) => {
-          if (r?.success) setConversionData(r.data || {});
-        }),
-        mainDashboardApi.getKitDemand(requestParams, reqOpts).then((r) => {
-          if (r?.success) setDemandData(r.data || {});
-        }),
-        mainDashboardApi.getGeographyAnalytics(requestParams, reqOpts).then((r) => {
-          if (r?.success) setGeographyData(r.data || []);
-        }),
-        mainDashboardApi.getClusterGeographyAnalytics(requestParams, reqOpts).then((r) => {
-          if (r?.success) setClusterGeographyData(r || {});
-        }),
-        mainDashboardApi.getRevenueMargin(requestParams, reqOpts).then((r) => {
-          if (r?.success) setRevenueData(r.data || {});
-        }),
-        mainDashboardApi.getCampaignPerformance(requestParams, reqOpts).then((r) => {
-          if (r?.success) setCampaignData(r.data || {});
-        }),
-        mainDashboardApi.getInsightsAi(requestParams, reqOpts).then((r) => {
-          if (r?.success) setInsightsAiData(r.data || {});
-        }),
-      ];
-
-      const results = await Promise.allSettled(tasks);
-      if (results.every((r) => r.status === 'fulfilled')) {
-        setLastUpdated(new Date().toISOString());
-      } else {
-        const failedCount = results.filter((r) => r.status === 'rejected').length;
-        if (failedCount === results.length) {
-          setError('Failed to load dashboard data. Check database connections.');
-        } else {
-          setLastUpdated(new Date().toISOString());
-        }
-      }
-      void applyResult;
-    } finally {
-      if (abortControllerRef.current === controller) {
-        setLoading(false);
+        setLoadProgress((prev) => ({ ...prev, currentLabel: '' }));
         inFlightRef.current = false;
       }
     }
-  }, [filters]);
+  }, [filters, dashboardPhaseMode]);
 
   // Load bootstrap filter masters on mount
   useEffect(() => {
@@ -358,18 +427,73 @@ export default function Home() {
     document.body.removeChild(link);
   };
 
+  const progressPct = loadProgress.total > 0 ? Math.round((loadProgress.loaded / loadProgress.total) * 100) : 0;
+  const remainingCount = Math.max(0, loadProgress.total - loadProgress.loaded);
+  const ringRadius = 18;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference - (progressPct / 100) * ringCircumference;
+  const isComplete = !loading && progressPct >= 100;
+
   return (
     <div className="w-full max-w-[1700px] mx-auto pb-16">
-      {/* Top Welcome & Subtitle */}
+      {/* Top Welcome & Subtitle + Real-Time Circular Load Progress */}
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
           <h1 className="text-2xl md:text-3xl font-black text-text-primary dark:text-text-primary-dark tracking-tight">
             Main Admin Dashboard
           </h1>
           <p className="text-xs text-text-secondary dark:text-text-secondary-dark mt-0.5">
-            Consolidated enterprise monitoring: Traffic, enquiries, EPC network, sales pipeline, conversion, kit demand, geography & revenue
+            Consolidated enterprise monitoring: Traffic, enquiries, EPC network, sales pipeline, conversion, kit demand, geography &amp; revenue
           </p>
         </div>
+
+        {/* Real-time Progressive Loading Ring */}
+        {loadProgress.total > 0 && (
+          <div className="flex items-center gap-3 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xs">
+            <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+              <svg className="w-11 h-11 -rotate-90" viewBox="0 0 44 44">
+                <circle
+                  cx="22"
+                  cy="22"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                  className="text-slate-200 dark:text-slate-700"
+                />
+                <circle
+                  cx="22"
+                  cy="22"
+                  r={ringRadius}
+                  fill="none"
+                  stroke={isComplete ? '#10b981' : '#2563eb'}
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                  style={{ transition: 'stroke-dashoffset 0.35s ease, stroke 0.3s ease' }}
+                />
+              </svg>
+              <span className={`absolute text-[10px] font-black ${isComplete ? 'text-emerald-600' : 'text-blue-700 dark:text-blue-400'}`}>
+                {progressPct}%
+              </span>
+            </div>
+            <div className="leading-tight min-w-[130px]">
+              <p className={`text-xs font-bold ${isComplete ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-100'}`}>
+                {isComplete
+                  ? loadProgress.failed > 0
+                    ? `Loaded (${loadProgress.failed} failed)`
+                    : 'All Sections Loaded'
+                  : `Loading… ${loadProgress.loaded}/${loadProgress.total}`}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                {isComplete
+                  ? `${loadProgress.total} sections ready`
+                  : `${remainingCount} remaining${loadProgress.currentLabel ? ` • ${loadProgress.currentLabel}` : ''}`}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Error Alert if any */}
